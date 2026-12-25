@@ -46,6 +46,7 @@ export default function AppViewRouter(props) {
     isEstimatingMacros,
     nutritionEstimateAvailable,
     formFocus,
+    formFormat,
     onFormFocusChange,
     onStartEntry,
     saveState,
@@ -96,7 +97,9 @@ export default function AppViewRouter(props) {
   } = props;
 
   if (view === "sessions-v2") {
-    return <SessionV2Editor date={editorDate} getJson={getJson} putJson={putJson} postJson={postJson}
+    return <SessionV2Editor planOnly date={editorDate} getJson={getJson} putJson={putJson} postJson={postJson}
+      onOpenEntry={onStartEntry}
+      nutritionEstimateAvailable={nutritionEstimateAvailable}
       onDirtyChange={onDailyPlanDirtyChange} onBusyChange={onDailyPlanBusyChange}
       onClose={() => onCloseDailyPlan(false)} />;
   }
@@ -151,6 +154,12 @@ export default function AppViewRouter(props) {
   }
 
   if (view === "form") {
+    if (formFormat === "session") {
+      return <SessionV2Editor entryMode date={editorDate} focus={formFocus} onFocusChange={onFormFocusChange}
+        getJson={getJson} putJson={putJson} postJson={postJson} nutritionEstimateAvailable={nutritionEstimateAvailable}
+        onOpenCheckin={onOpenCheckin} onDirtyChange={onDailyPlanDirtyChange} onBusyChange={onDailyPlanBusyChange}
+        onClose={onCloseForm} />;
+    }
     return (
       <DailyActualsForm
         dailyActuals={dailyActuals}
@@ -184,13 +193,16 @@ export default function AppViewRouter(props) {
         authHeaders={authHeaders}
         onPlanChanged={() => setPlanVersion((v) => v + 1)}
         onOpenDailyPlan={onOpenDailyPlan}
+        onOpenV2={onOpenSessionV2}
+        onStartEntry={onStartEntry}
+        onOpenHistory={onOpenHistory}
       />
     );
   }
 
   if (view === "progress") {
     if (historyError?.code === "SESSION_V2_UPGRADE_REQUIRED") {
-      return <SessionTimeline getJson={getJson} onOpenV2={onOpenSessionV2}
+      return <SessionTimeline getJson={getJson} onOpenV2={onStartEntry}
         onEditLegacy={onEditEntry} onDeleteLegacy={onDeleteEntry} />;
     }
     return (

@@ -29,7 +29,7 @@ describe("mixed session timeline", () => {
     render(<SessionTimeline getJson={getJson} onOpenV2={onOpenV2}
       onEditLegacy={onEditLegacy} onDeleteLegacy={vi.fn()} />);
     expect(await screen.findAllByRole("heading", { name: "strength" })).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Einheiten öffnen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Eintrag bearbeiten" }));
     expect(onOpenV2).toHaveBeenCalledWith(v2.date);
     fireEvent.click(screen.getByRole("button", { name: "Ältere Tage laden" }));
     const legacySection = (await screen.findByRole("heading", { name: /bisheriger Eintrag/ })).closest("section");
@@ -52,6 +52,25 @@ describe("mixed session timeline", () => {
     expect(await screen.findByRole("heading", { name: /bisheriger Eintrag/ })).toBeInTheDocument();
   });
 
+  it("shows each actual session and distinguishes unknown values from zero", async () => {
+    const entry = structuredClone(v2);
+    entry.data.observations = { morning_weight_kg: 78, sleep_h: 7 };
+    entry.data.nutrition = { totals_P_g: 0 };
+    entry.data.sessions[0].sets = [
+      { set_id: "one", recorded_name: "Presse", type: "working", reps: 8, load: { value: 0, unit: "kg" } },
+      { set_id: "two", recorded_name: "Presse", type: null, reps: null, load: { value: 20 } },
+    ];
+    render(<SessionTimeline getJson={vi.fn().mockResolvedValue(page([entry], 0, 1, null))}
+      onOpenV2={vi.fn()} onEditLegacy={vi.fn()} onDeleteLegacy={vi.fn()} />);
+    expect(await screen.findByText(/8 Wdh. · Last: 0 kg/)).toBeInTheDocument();
+    expect(screen.getByText(/Wdh. unbekannt · Last: 20 \(Einheit unbekannt\)/)).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "strength" })).toHaveLength(2);
+    fireEvent.click(screen.getByText("Morgenwerte"));
+    fireEvent.click(screen.getByText("Ernährung"));
+    expect(screen.getByText("Körpergewicht (kg): 78")).toBeInTheDocument();
+    expect(screen.getByText("Protein (g): 0")).toBeInTheDocument();
+  });
+
   it("reports malformed responses instead of displaying an empty history", async () => {
     const getJson = vi.fn().mockResolvedValue({ items: [] });
     render(<SessionTimeline getJson={getJson} onOpenV2={vi.fn()} onEditLegacy={vi.fn()} onDeleteLegacy={vi.fn()} />);
@@ -61,11 +80,11 @@ describe("mixed session timeline", () => {
 
   it("routes an explicit legacy-upgrade conflict to the mixed timeline", async () => {
     const getJson = vi.fn().mockResolvedValue(page([v2], 0, 1, null));
-    const onOpenSessionV2 = vi.fn();
-    render(<AppViewRouter view="progress" getJson={getJson} onOpenSessionV2={onOpenSessionV2}
+    const onStartEntry = vi.fn();
+    render(<AppViewRouter view="progress" getJson={getJson} onStartEntry={onStartEntry}
       historyError={{ code: "SESSION_V2_UPGRADE_REQUIRED" }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Einheiten öffnen" }));
-    expect(onOpenSessionV2).toHaveBeenCalledWith(v2.date);
+    fireEvent.click(await screen.findByRole("button", { name: "Eintrag bearbeiten" }));
+    expect(onStartEntry).toHaveBeenCalledWith(v2.date);
     await waitFor(() => expect(getJson).toHaveBeenCalledTimes(1));
   });
 });

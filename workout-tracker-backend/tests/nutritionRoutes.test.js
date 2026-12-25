@@ -60,6 +60,25 @@ describe('nutritionRoutes', () => {
     expect(res.body).toHaveProperty('today');
   });
 
+  test('mixed nutrition preserves unknown values and per-macro denominators', async () => {
+    await runAsync(db, `CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)`);
+    await runAsync(db, `INSERT INTO actuals (user_id, date, data) VALUES (1, '2024-12-31', ?)`,
+      [JSON.stringify({ nutrition: { totals_P_g: 0, totals_C_g: 0, totals_F_g: 0, totals_kcal: 0 } })]);
+    const day = (date, nutrition) => JSON.stringify({ version: 'DAILY_ACTUALS v2', date, sessions: [], nutrition });
+    await runAsync(db, `INSERT INTO session_v2_days VALUES (?, 'actual', ?, ?, 1)`,
+      ['1', '2025-01-03', day('2025-01-03', { totals_P_g: 0, totals_F_g: 30 })]);
+    await runAsync(db, `INSERT INTO session_v2_days VALUES (?, 'actual', ?, ?, 1)`,
+      ['2', '2025-01-04', day('2025-01-04', { totals_P_g: 999 })]);
+    const res = await request(app).get('/api/nutrition/summary')
+      .query({ date: '2025-01-03', include_sessions_v2: '1' }).expect(200);
+    expect(res.body.today).toEqual({ P: 0, C: null, F: 30, kcal: null });
+    expect(res.body.week_avg).toMatchObject({
+      P: 60, C: 180, F: 40, kcal: 1660, days_count: 3, counts: { P: 3, C: 2, F: 3, kcal: 2 },
+    });
+    expect(res.body.status.today.carbs).toBeNull();
+    await request(app).get('/api/nutrition/summary').query({ date: '2025-01-03' }).expect(409);
+  });
+
   test('POST /api/nutrition/estimate returns estimate', async () => {
     const body = { nutrition: { breakfast_desc: 'eggs', lunch_desc: 'rice' } };
     const res = await request(app).post('/api/nutrition/estimate').send(body).expect(200);

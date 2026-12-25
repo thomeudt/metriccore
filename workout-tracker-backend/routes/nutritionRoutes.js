@@ -5,6 +5,7 @@ const { allowAiRequest } = require("../services/aiRequestLimit");
 const { requireUser } = require("../config/auth");
 const { withLegacySnapshot } = require("../services/legacyCompatibility");
 const { all } = require("../services/dailyPlanStore");
+const { readMixedActuals, measuredNumber } = require("../services/mixedActuals");
 const DEFAULT_MACRO_TARGETS = {
     protein_g: 160,
     carbs_g: 250,
@@ -65,6 +66,43 @@ function createNutritionRouter(db) {
         return "red";
     }
 
+    function mixedNutritionSummary(rows, date, startDate) {
+            const keys = { P: "totals_P_g", C: "totals_C_g", F: "totals_F_g", kcal: "totals_kcal" };
+            const totals = (row) => {
+                const result = Object.fromEntries(Object.entries(keys).map(([key, field]) =>
+                    {
+                        const raw = row.data?.nutrition?.[field];
+                        const value = row.source === "v2" && typeof raw !== "number" ? null : measuredNumber(raw);
+                        return [key, row.source === "legacy" && value === 0 ? null : value];
+                    }));
+                if (result.kcal === null && ["P", "C", "F"].every((key) => result[key] !== null)) {
+                    result.kcal = Math.round(result.P * 4 + result.C * 4 + result.F * 9);
+                }
+                return result;
+            };
+            const days = rows.map((row) => ({ date: row.date, ...totals(row) }));
+            const today = days.find((day) => day.date === date) || { P: null, C: null, F: null, kcal: null };
+            const counts = {};
+            const averages = {};
+            for (const key of Object.keys(keys)) {
+                const values = days.map((day) => day[key]).filter((value) => value !== null);
+                counts[key] = values.length;
+                averages[key] = values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+            }
+            const targets = { ...DEFAULT_MACRO_TARGETS };
+            const status = (values) => Object.fromEntries([
+                ["protein", "P", targets.protein_g], ["carbs", "C", targets.carbs_g], ["fat", "F", targets.fat_g],
+            ].map(([kind, key, target]) => [kind, values[key] === null ? null : classifyMacro(kind, values[key], target)]));
+            return {
+                date,
+                targets: { ...targets, kcal: Math.round(targets.protein_g * 4 + targets.carbs_g * 4 + targets.fat_g * 9) },
+                today: { P: today.P, C: today.C, F: today.F, kcal: today.kcal },
+                week_avg: { ...averages, days_count: days.filter((day) => Object.keys(keys).some((key) => day[key] !== null)).length,
+                    counts, range: { start: startDate, end: date } },
+                status: { today: status(today), week_avg: status(averages) },
+            };
+    }
+
     const router = express.Router();
 
     router.get("/api/nutrition/estimate/config", async (req, res) => {
@@ -88,6 +126,10 @@ function createNutritionRouter(db) {
         const startDate = isoAddDaysUtc(date, -6);
 
         try {
+            if (req.query.include_sessions_v2 === "1") {
+                const rows = await readMixedActuals(db, userId, startDate, date);
+                return res.json(mixedNutritionSummary(rows, date, startDate));
+            }
             const rows = await withLegacySnapshot(db, userId, ["actual"], startDate, date,
                 (conn) => all(conn,
                     "SELECT id, date, data FROM actuals WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC",

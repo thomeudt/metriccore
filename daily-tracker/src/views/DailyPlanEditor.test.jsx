@@ -41,6 +41,29 @@ function show() {
 }
 
 describe("daily plan editor", () => {
+  it.each([["2026-03-01", false], [date, true]])(
+    "loads mixed history and guards a recorded v2 session on %s", async (actualDate, blocked) => {
+      const initialGet = getJson.getMockImplementation();
+      const item = { date: actualDate, source: "v2", legacy_id: null, revision: 1,
+        data: { version: "DAILY_ACTUALS v2", date: actualDate,
+          sessions: [{ session_id: "s", sport: "strength", sets: [] }] } };
+      getJson.mockImplementation(async (path) => {
+        if (path.startsWith("/actuals")) throw Object.assign(new Error("upgrade"), { code: "SESSION_V2_UPGRADE_REQUIRED" });
+        if (path.startsWith("/v2/sessions/timeline?")) return {
+          kind: "actual", items: [item],
+          pagination: { offset: 0, limit: 100, total: 1, hasMore: false, nextOffset: null },
+        };
+        return initialGet(path);
+      });
+      show();
+      if (blocked) {
+        expect(await screen.findByRole("alert")).toHaveTextContent("bereits Training erfasst");
+        expect(screen.queryByRole("button", { name: "Plan speichern" })).not.toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("button", { name: "Plan speichern" })).toBeEnabled();
+      }
+    });
+
   it("preserves nutrition, supplements and disabled gym content when saving", async () => {
     show();
     const gym = await screen.findByLabelText("Gym planen");

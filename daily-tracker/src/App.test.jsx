@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 import { todayIso } from "./helpers/todayIso.js";
 import { newDayPlan } from "./helpers/dayPlanEditor.js";
+import { addDaysIso } from "./helpers/format.js";
 
 const today = todayIso();
 const plan = {
@@ -124,7 +125,12 @@ it("protects a v2 editor draft during navigation and browser back", async () => 
   const fetchDefault = fetch.getMockImplementation();
   const v2Plan = { version: "DAY_PLAN v2", date: today, status: "planned",
     sessions: [{ session_id: "p", sport: "strength", objective: "Kraft", exercises: [] }] };
-  const v2Actual = { version: "DAILY_ACTUALS v2", date: today, sessions: [] };
+  const v2Actual = { version: "DAILY_ACTUALS v2", date: today, sessions: [{
+    session_id: "strength", sport: "strength", sets: [
+      { set_id: "a", recorded_name: "Presse", exercise_id: "press", reps: 10 },
+      { set_id: "b", recorded_name: "Beinpresse", reps: 10 },
+    ],
+  }] };
   fetch.mockImplementation((url, options) => {
     const path = String(url).replace(/.*\/api/, "");
     const ok = (body) => Promise.resolve({ ok: true, json: async () => body });
@@ -132,20 +138,33 @@ it("protects a v2 editor draft during navigation and browser back", async () => 
       ok: false, status: 409, headers: { get: () => "application/json" },
       json: async () => ({ error: "upgrade", code: "SESSION_V2_UPGRADE_REQUIRED" }),
     });
+    if (path === `/daily-plans/${today}`) return Promise.resolve({
+      ok: false, status: 409, headers: { get: () => "application/json" },
+      json: async () => ({ error: "upgrade", code: "SESSION_V2_UPGRADE_REQUIRED" }),
+    });
     if (path.startsWith("/v2/sessions/timeline?")) {
       const kind = new URLSearchParams(path.split("?")[1]).get("kind");
       const data = kind === "plan" ? v2Plan : v2Actual;
-      return ok({ kind, items: [{ date: today, source: "v2", legacy_id: null, revision: 1, data }],
-        pagination: { offset: 0, limit: 100, total: 1, hasMore: false, nextOffset: null } });
+      const items = [{ date: today, source: "v2", legacy_id: null, revision: 1, data }];
+      if (kind === "actual") items.unshift({ date: addDaysIso(today, -1), source: "legacy", legacy_id: 7, revision,
+        data: { gym: { done: true, sets: [{ exercise: "Beinpresse", reps: 10 }] } } });
+      return ok({ kind, items,
+        pagination: { offset: 0, limit: 100, total: items.length, hasMore: false, nextOffset: null } });
     }
     if (path === `/v2/sessions/plans/${today}`) return ok({ day: v2Plan, revision: 1 });
     if (path === `/v2/sessions/actuals/${today}`) return ok({ day: v2Actual, revision: 1 });
+    if (path === "/exercises") return ok({ catalog: { exercises: [
+      { id: "press", primary_muscles: ["quadriceps"], variants: [] },
+    ] }, personal: [] });
     return fetchDefault(url, options);
   });
   window.history.replaceState(null, "");
   window.confirm.mockReturnValue(false);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: `Einheiten für ${today} öffnen` }));
+  expect(await screen.findByText(/v2 anhand expliziter IDs/)).toBeInTheDocument();
+  expect(screen.getByTitle("Näherungsweise 2 in 14 Tagen")).toHaveTextContent("~2");
+  expect(screen.getByText(/1 v2-Sätze in 14 Tagen konnten/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: `Tagesplan für ${today} öffnen` }));
   fireEvent.change(await screen.findByLabelText("Ziel 1"), { target: { value: "Entwurf" } });
   fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
   expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
@@ -153,6 +172,59 @@ it("protects a v2 editor draft during navigation and browser back", async () => 
   fireEvent.popState(window, { state: { view: "home", depth: 0 } });
   expect(screen.getByLabelText("Ziel 1")).toHaveValue("Entwurf");
   expect(window.history.state.view).toBe("sessions-v2");
+});
+
+it("opens existing legacy actuals even when the same day has a v2 plan", async () => {
+  stored = [{ id: 7, date: today, data: { date: today, sleep_h: 8 } }];
+  const fetchDefault = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => {
+    const path = String(url).replace(/.*\/api/, "");
+    if (path === `/daily-plans/${today}`) return Promise.resolve({
+      ok: false, status: 409, headers: { get: () => "application/json" },
+      json: async () => ({ error: "upgrade", code: "SESSION_V2_UPGRADE_REQUIRED" }),
+    });
+    return fetchDefault(url, options);
+  });
+  render(<App />);
+  tap("Erfassen");
+  expect(await screen.findByDisplayValue("8")).toBeInTheDocument();
+  expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("ohne Übernahme"));
+  expect(writes).toHaveLength(0);
+});
+
+it("opens the v2 day from the normal recording navigation", async () => {
+  const fetchDefault = fetch.getMockImplementation();
+  const v2Plan = { version: "DAY_PLAN v2", date: today, status: "planned", sessions: [] };
+  const v2Actual = { version: "DAILY_ACTUALS v2", date: today, sessions: [
+    { session_id: "one", sport: "strength", sets: [] },
+  ] };
+  fetch.mockImplementation((url, options) => {
+    const path = String(url).replace(/.*\/api/, "");
+    if (path.startsWith("/actuals")) return Promise.resolve({
+      ok: false, status: 409, headers: { get: () => "application/json" },
+      json: async () => ({ error: "upgrade", code: "SESSION_V2_UPGRADE_REQUIRED" }),
+    });
+    if (path === `/v2/sessions/plans/${today}`) return Promise.resolve({ ok: true, json: async () => ({ day: v2Plan, revision: 1 }) });
+    if (path === `/v2/sessions/actuals/${today}`) return Promise.resolve({ ok: true, json: async () => ({ day: v2Actual, revision: 1 }) });
+    return fetchDefault(url, options);
+  });
+  window.history.replaceState(null, "");
+  window.confirm.mockReturnValue(false);
+  render(<App />);
+  tap("Erfassen");
+  fireEvent.change(await screen.findByLabelText("Erfasst · Schlaf (h)"), { target: { value: "7" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Gym" }));
+  expect(await screen.findByRole("button", { name: "Sätze protokollieren" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
+  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
+  fireEvent.click(screen.getByRole("button", { name: "Morgen" }));
+  expect(screen.getByLabelText("Erfasst · Schlaf (h)")).toHaveValue(7);
+  fireEvent.popState(window, { state: { view: "home", depth: 0 } });
+  expect(screen.getByLabelText("Erfasst · Schlaf (h)")).toHaveValue(7);
+  expect(window.history.state.view).toBe("form");
+  fireEvent.click(screen.getByRole("button", { name: "Check-in mit Maßen und Fotos öffnen" }));
+  expect(screen.getByLabelText("Erfasst · Schlaf (h)")).toHaveValue(7);
+  expect(window.alert).not.toHaveBeenCalled();
 });
 
 async function openGym() {

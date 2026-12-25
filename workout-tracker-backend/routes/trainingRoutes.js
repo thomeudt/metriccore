@@ -11,6 +11,9 @@ const {
 const { safeParseJson, buildPlanContextForUserAndDate, phaseProgress } = require("../services/trainingPlanContext");
 const { withLegacySnapshot } = require("../services/legacyCompatibility");
 const { all } = require("../services/dailyPlanStore");
+const { readMixedActuals } = require("../services/mixedActuals");
+const { mixedTrainingSummary } = require("../services/mixedTrainingSummary");
+const { validDate } = require("../services/isoDate");
 
 function isIsoDateString(s) {
   return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -24,6 +27,23 @@ function createTrainingRouter(db) {
     console.error("loadAllPlans() failed:", e);
   }
 
+  router.get("/api/training/session-summary", async (req, res) => {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const end = req.query.end;
+    if (!validDate(end)) return res.status(400).json({ error: "end must be a valid YYYY-MM-DD date." });
+    const start = new Date(`${end}T00:00:00Z`);
+    start.setUTCDate(start.getUTCDate() - 29);
+    try {
+      const rows = await readMixedActuals(db, user.userId, start.toISOString().slice(0, 10), end);
+      return res.set("Cache-Control", "no-store").json(mixedTrainingSummary(rows, end));
+    } catch (error) {
+      if (error.status === 409) return res.status(409).json({ error: error.message, code: error.code });
+      console.error("Error in mixed session summary:", error);
+      return res.status(500).json({ error: "Could not load session summary." });
+    }
+  });
+
   router.get(["/api/coach/dashboard", "/api/training/dashboard"], async (req, res) => {
     const user = await requireUser(req, res);
     if (!user) return;
@@ -34,14 +54,23 @@ function createTrainingRouter(db) {
       const userPlanVariant = await getUserPlanVariant(db, userId);
       const planContext = userPlanVariant
         ? buildPlanContextForUserAndDate(userPlanVariant, targetDate) : null;
-      const [rawLatest] = await withLegacySnapshot(db, userId, ["actual"], null, null,
-        (conn) => all(conn, "SELECT id, date, data FROM actuals WHERE user_id = ? ORDER BY date DESC LIMIT 1", [userId]));
-      const latestRow = rawLatest ? { ...rawLatest, data: safeParseJson(rawLatest.data) } : null;
+      let latestRow;
+      if (req.query.include_sessions_v2 === "1") {
+        [latestRow] = await readMixedActuals(db, userId, null, null, { latestOnly: true });
+      } else {
+        const [rawLatest] = await withLegacySnapshot(db, userId, ["actual"], null, null,
+          (conn) => all(conn, "SELECT id, date, data FROM actuals WHERE user_id = ? ORDER BY date DESC LIMIT 1", [userId]));
+        latestRow = rawLatest ? { ...rawLatest, data: safeParseJson(rawLatest.data) } : null;
+      }
+      const observations = latestRow?.source === "v2" ? latestRow.data.observations : latestRow?.data;
       const macro = planContext?.macro_phase || null;
       const snapshot = {
         latest_date: latestRow?.date || null,
-        latest_weight_kg: latestRow?.data?.morning_weight_kg ?? null,
-        latest_stress: latestRow?.data?.stress ?? null,
+        latest_weight_kg: latestRow?.source === "v2" &&
+          (typeof observations?.morning_weight_kg !== "number" || !Number.isFinite(observations.morning_weight_kg))
+          ? null : observations?.morning_weight_kg ?? null,
+        latest_stress: latestRow?.source === "v2" && typeof observations?.stress !== "string"
+          ? null : observations?.stress ?? null,
         ftp_target: planContext?.ftp_target ?? null,
       };
       const plan = (userPlanVariant?.data || userPlanVariant) || {};

@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import PlanView from "./PlanView.jsx";
 import { useTrainingWeek } from "../hooks/useTrainingWeek.js";
@@ -15,6 +15,26 @@ function showPlan(dashboard) {
 }
 
 describe("PlanView", () => {
+  it("keeps strategic planning visible and opens mixed session days", async () => {
+    useTrainingWeek.mockReturnValue({
+      dates: [date], byDate: { [date]: { macro_phase: { name: "Aufbau" } } },
+      error: "", loading: false, dailyError: "upgrade", dailyErrorCode: "SESSION_V2_UPGRADE_REQUIRED",
+    });
+    const getJson = vi.fn(async (path) => {
+      const kind = new URLSearchParams(path.split("?")[1]).get("kind");
+      const data = kind === "plan"
+        ? { version: "DAY_PLAN v2", date, sessions: [{ session_id: "p", sport: "strength", exercises: [] }] }
+        : { version: "DAILY_ACTUALS v2", date, sessions: [] };
+      return { kind, items: [{ date, source: "v2", legacy_id: null, revision: 1, data }],
+        pagination: { offset: 0, limit: 100, total: 1, hasMore: false, nextOffset: null } };
+    });
+    const onStartEntry = vi.fn();
+    render(<PlanView date={date} getJson={getJson} onStartEntry={onStartEntry} onOpenHistory={vi.fn()} />);
+    expect(screen.getByText("Aufbau")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: `Training für ${date} erfassen` }));
+    expect(onStartEntry).toHaveBeenCalledWith(date);
+  });
+
   it("shows the FTP target in the existing phase panel", () => {
     showPlan({
       snapshot: { ftp_target: 255 },

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import DailyCard from "./DailyCard.jsx";
+import SessionSummary from "../components/SessionSummary.jsx";
+import SessionDayFields from "../components/SessionDayFields.jsx";
 import { validateTimelinePage } from "../helpers/sessionTimeline.js";
 
 const pageSize = 20;
@@ -73,17 +75,12 @@ export default function SessionTimeline({ getJson, onOpenV2, onEditLegacy, onDel
         </section>
       ) : (
         <section key={`v2-${item.date}`} className="block">
-          <h2>{item.date} · Einheiten v2</h2>
+          <h2>{item.date} · Training</h2>
           {item.data.sessions.length ? item.data.sessions.map((session) => (
-            <article key={session.session_id}>
-              <h3>{session.sport}</h3>
-              <p>{session.sets.length} erfasste Sätze · ID {session.session_id}</p>
-              {session.planned_session_id ? <p>Geplante Einheit: {session.planned_session_id}</p> : null}
-              {session.provider_activity ? <p>Import: {session.provider_activity.provider}</p> : null}
-            </article>
+            <SessionSummary key={session.session_id} session={session} />
           )) : <p>Keine Einheiten in diesem Tag erfasst.</p>}
-          <p className="quiet">Weitere Tagesdaten sind in dieser Übersicht nicht dargestellt.</p>
-          <button type="button" onClick={() => onOpenV2(item.date)}>Einheiten öffnen</button>
+          <SessionDayFields kind="actuals" day={item.data} readOnly />
+          <button type="button" onClick={() => onOpenV2(item.date)}>Eintrag bearbeiten</button>
         </section>
       ))}
       {loading ? <p>Verlauf wird geladen …</p> : null}

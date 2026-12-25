@@ -29,11 +29,12 @@ function activeMovement(set, index, startImmediately, catalog) {
   };
 }
 
-export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart, getJson, postJson, putJson }) {
+export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, historicalLoadCompatible = () => true }) {
   const sets = gym.sets;
   const firstOpen = sets.findIndex((s) => !isSetDone(s));
   const [picked, setPicked] = useState(null);
   const [drafts, setDrafts] = useState({});
+  const [pickerDirty, setPickerDirty] = useState(false);
   const [undoStack, setUndoStack] = useState([]);
   const [catalog, setCatalog] = useState(null);
   const [movement, setMovement] = useState(null);
@@ -42,8 +43,14 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const index = picked != null && picked < sets.length ? picked : Math.max(0, firstOpen);
   const set = sets[index];
   const navigationRef = useRef({ sets, index, catalog });
+  const draftChangeRef = useRef(onDraftChange);
 
   useEffect(() => { navigationRef.current = { sets, index, catalog }; }, [sets, index, catalog]);
+  useEffect(() => { draftChangeRef.current = onDraftChange; }, [onDraftChange]);
+  useEffect(() => {
+    draftChangeRef.current?.(pickerDirty || Object.values(drafts).some((draft) => draft && Object.keys(draft).length));
+  }, [drafts, pickerDirty]);
+  useEffect(() => () => { draftChangeRef.current?.(false); }, []);
   useEffect(() => {
     if (window.history.state?.overlay === MOVEMENT_OVERLAY) {
       const state = { ...window.history.state };
@@ -98,26 +105,31 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     const recent = last?.sets[position] || last?.sets.at(-1);
     // Reihenfolge: vorheriger Satz, dann Plan, dann letztes Mal
     return {
-      load: toNumber(before?.load) ?? firstNumber(set.planned_load) ?? toNumber(recent?.load) ?? 0,
-      reps: toNumber(before?.reps) ?? firstNumber(set.planned_reps) ?? toNumber(recent?.reps) ?? 10,
+      load: (historicalLoadCompatible(set, before) ? toNumber(before?.load) : null) ?? firstNumber(set.planned_load) ??
+        (historicalLoadCompatible(set, recent) ? toNumber(recent?.load) : null) ?? (requireExplicitValues ? "" : 0),
+      reps: toNumber(before?.reps) ?? firstNumber(set.planned_reps) ?? toNumber(recent?.reps) ?? (requireExplicitValues ? "" : 10),
       RIR: toNumber(before?.RIR) ?? firstNumber(set.RIR) ?? toNumber(recent?.RIR),
     };
   }
 
   function addSet(source, at) {
+    if (Object.values(drafts).some((draft) => draft && Object.keys(draft).length) &&
+        !window.confirm("Die aktuellen Satz-Eingaben verwerfen und einen weiteren Satz hinzufügen?")) return false;
     const copy = { exercise: source.exercise, planned_reps: "", planned_load: "", reps: "", load: "", RIR: "", tempo: "", notes: "" };
     for (const key of ["exercise_id", "variant_id", "personal_exercise_id"]) {
       if (source[key] != null) copy[key] = source[key];
     }
-    onNestedChange(["gym", "sets"], [...sets.slice(0, at), copy, ...sets.slice(at)],
-      { op: "insert", index: at, set: copy });
+    if (onNestedChange(["gym", "sets"], [...sets.slice(0, at), copy, ...sets.slice(at)],
+      { op: "insert", index: at, set: copy }) === false) return false;
     // Die Positionen dahinter verschieben sich
     setDrafts({});
     setUndoStack([]);
     setPicked(at);
+    return true;
   }
 
   const addForm = <ExercisePicker history={history} getJson={getJson} postJson={postJson} putJson={putJson}
+    onDraftChange={setPickerDirty}
     onAdd={(exercise) => addSet(exercise, sets.length)} onCatalog={setCatalog} />;
 
   if (!set) return <div className="logger"><p className="quiet">Für diesen Tag sind keine Übungen geplant. Füge die erste hinzu.</p>{addForm}</div>;
@@ -163,7 +175,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function undo() {
     const step = undoStack.at(-1);
     if (!step) return;
-    onActualsChange("gym", "sets", step.before, step.index);
+    if (onActualsChange("gym", "sets", step.before, step.index, { action: "undo" }) === false) return;
     onSetSaved?.();
     setUndoStack((u) => u.slice(0, -1));
     setPicked(step.index);

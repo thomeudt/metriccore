@@ -2,16 +2,18 @@ export const actualGroups = [
   ["Morgenwerte", [
     ["Schlaf (h)", ["observations", "sleep_h"], "number", 24],
     ["Körpergewicht (kg)", ["observations", "morning_weight_kg"], "number"],
-    ["Stress", ["observations", "stress"], "text"],
-    ["Energie", ["observations", "morning_check", "energy"], "text"],
-    ["Muskelkater", ["observations", "morning_check", "soreness"], "text"],
-    ["Beschwerden", ["observations", "morning_check", "discomfort"], "text"],
+    ["Stress", ["observations", "stress"], "choice", ["grün", "gelb", "rot"]],
+    ["Energie", ["observations", "morning_check", "energy"], "choice", ["fit", "mittel", "müde"]],
+    ["Muskelkater", ["observations", "morning_check", "soreness"], "choice", ["keiner", "leicht", "stark"]],
+    ["Beschwerden", ["observations", "morning_check", "discomfort"], "choice", ["keine"]],
+    ["Notizen zum Tag", ["observations", "day_notes"], "text"],
     ["Körperfett % (BIA)", ["observations", "bia_body_fat_percent"], "number"],
     ["Muskelmasse % (BIA)", ["observations", "bia_muscle_mass_percent"], "number"],
     ["Wasser % (BIA)", ["observations", "bia_water_percent"], "number"],
     ["Knochenmasse kg (BIA)", ["observations", "bia_bone_kg"], "number"],
   ]],
   ["Ernährung", [
+    ["Vor dem Training", ["nutrition", "pre_desc"], "text"],
     ["Frühstück", ["nutrition", "breakfast_desc"], "text"],
     ["Mittagessen", ["nutrition", "lunch_desc"], "text"],
     ["Abendessen", ["nutrition", "dinner_desc"], "text"],
@@ -31,14 +33,17 @@ export const actualGroups = [
     ["Oberschenkel rechts 15 cm", ["observations", "body", "quads_15cm_R_cm"], "number"],
     ["Oberschenkel links 50 cm", ["observations", "body", "quads_50_L_cm"], "number"],
     ["Oberschenkel rechts 50 cm", ["observations", "body", "quads_50_R_cm"], "number"],
-    ["Wade links (cm)", ["observations", "body", "calves_max_L_cm"], "number"],
-    ["Wade rechts (cm)", ["observations", "body", "calves_max_R_cm"], "number"],
+    ["Wade links (cm)", ["observations", "body", "calves_L_cm"], "number"],
+    ["Wade rechts (cm)", ["observations", "body", "calves_R_cm"], "number"],
+    ["Wade links maximal (cm)", ["observations", "body", "calves_max_L_cm"], "number"],
+    ["Wade rechts maximal (cm)", ["observations", "body", "calves_max_R_cm"], "number"],
     ["Schultern (cm)", ["observations", "body", "shoulders_cm"], "number"],
     ["Brust (cm)", ["observations", "body", "chest_cm"], "number"],
     ["Taille (cm)", ["observations", "body", "waist_cm"], "number"],
     ["Nabel (cm)", ["observations", "body", "navel_cm"], "number"],
   ]],
   ["Ergänzungen", [
+    ["Kreatin eingenommen (Ja/Nein)", ["supplements", "creatin_taken"], "boolean"],
     ["Kreatin eingenommen", ["supplements", "creatine_5g_taken"], "taken"],
     ["Kreatin-Zeitpunkt", ["supplements", "creatine_time"], "text"],
     ["Tagesnotiz", ["notes"], "text"],
@@ -81,6 +86,24 @@ export function invalidSessionDayField(kind, day, previous) {
       if (compatible && type === "number" && value != null &&
           (!Number.isFinite(value) || value < 0 || (max != null && value > max)) &&
           !Object.is(value, old.value)) return label;
+    }
+  }
+  if (kind === "actuals") {
+    const oldSessions = new Map((previous.sessions || []).map((session) => [session.session_id, session]));
+    for (const session of day.sessions || []) {
+      const old = oldSessions.get(session.session_id)?.measured;
+      for (const field of ["NP_W", "distance_km", "avg_HR", "HR_drift_pct", "HF_drift_pct", "RPE"]) {
+        const value = session.measured?.[field];
+        if (value == null || Object.is(value, old?.[field])) continue;
+        if (typeof value !== "number" || !Number.isFinite(value) ||
+            (field !== "HR_drift_pct" && field !== "HF_drift_pct" && value < 0) ||
+            (field === "RPE" && value > 10)) return field;
+      }
+      for (const field of ["achilles_0_10", "knee_0_10", "shoulder_0_10"]) {
+        const value = session.measured?.feels?.[field];
+        if (value == null || Object.is(value, old?.feels?.[field])) continue;
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 10) return field;
+      }
     }
   }
   return null;

@@ -2,6 +2,7 @@ const express = require("express");
 const { requireUser } = require("../config/auth");
 const { withLegacySnapshot } = require("../services/legacyCompatibility");
 const { all } = require("../services/dailyPlanStore");
+const { readMixedActuals, measuredNumber } = require("../services/mixedActuals");
 
 function createStatsRouter(db) {
     const router = express.Router();
@@ -46,6 +47,19 @@ function createStatsRouter(db) {
         const params = isAll ? [userId, end] : [userId, start, end];
 
         try {
+            if (req.query.include_sessions_v2 === "1") {
+                const rows = await readMixedActuals(db, userId, start, end);
+                const points = rows.flatMap((row) => {
+                    const raw = row.source === "v2" ? row.data.observations?.morning_weight_kg : row.data.morning_weight_kg;
+                    const weight = row.source === "v2" && typeof raw !== "number" ? null : measuredNumber(raw);
+                    return weight !== null && weight > 0 ? [{ date: row.date, weight_kg: weight }] : [];
+                });
+                return res.json({
+                    range: { start: isAll ? (points[0]?.date || rows[0]?.date || null) : start, end, days: isAll ? "all" : days },
+                    count: points.length,
+                    points,
+                });
+            }
             const rows = await withLegacySnapshot(db, userId, ["actual"], start, end,
                 (conn) => all(conn, sql, params));
             const points = (rows || [])
