@@ -1,21 +1,21 @@
 # Movement coverage
 
-Every catalog exercise and variant and the movement it uses. All movements are
-`draft`: angles, equipment and cues are estimates and need technical and
-biomechanical review. The last column names points to settle in addition to that
-general check. Descriptions are in German, as shown in the app.
+Every catalog exercise and variant and the movement it uses. The current
+movements are `approved` following the user's approval. Angles and equipment
+are schematic; the last column records limitations of each depiction.
+Descriptions are in German, as shown in the app.
 
 `lateral-raise/dumbbell` shares the movement of `lateral-raise`, which is
 itself drawn with dumbbells. No other movement is shared.
 
-| Catalog entry | Movement | Name | Ansicht | Dargestellt mit | Offene Punkte |
+| Catalog entry | Movement | Name | Ansicht | Dargestellt mit | Einschränkungen |
 | --- | --- | --- | --- | --- | --- |
 | `back-squat` | `back-squat` | Kniebeuge | Seite | Langhantel | Tiefe und Oberkörperneigung hängen von Körperbau und Hantelposition ab. |
 | `front-squat` | `front-squat` | Frontkniebeuge | Seite | Langhantel | Griffart (Zuggriff oder gekreuzte Arme) ist in der Seitenansicht nicht unterscheidbar. |
 | `goblet-squat` | `goblet-squat` | Goblet-Kniebeuge | Seite | Kurzhantel | Mit Kettlebell ändert sich die Griffhaltung, sie ist nicht eigens dargestellt. |
 | `leg-press` | `leg-press` | Beinpresse | Seite | 45-Grad-Beinpresse | Dargestellt ist eine 45-Grad-Presse mit Schlitten. Horizontale oder geführte Pressen haben einen anderen Weg. Fußposition auf der Platte ist geschätzt. |
-| `leg-extension` | `leg-extension` | Beinstrecker | Seite | Maschine | Pilot: Winkel und Hinweise abgleichen. |
-| `lying-leg-curl` | `lying-leg-curl` | Beinbeuger liegend | Seite | Maschine | Pilot: Winkel und Hinweise abgleichen. |
+| `leg-extension` | `leg-extension` | Beinstrecker | Seite | Maschine | Winkel und Drehachse sind schematisch. |
+| `lying-leg-curl` | `lying-leg-curl` | Beinbeuger liegend | Seite | Maschine | Winkel und Drehachse sind schematisch. |
 | `seated-leg-curl` | `seated-leg-curl` | Beinbeuger sitzend | Seite | Maschine | Startwinkel und Polsterlage unterscheiden sich je nach Maschine. |
 | `romanian-deadlift` | `romanian-deadlift` | Rumänisches Kreuzheben | Seite | Langhantel | Tiefe richtet sich nach der Beweglichkeit und ist hier geschätzt. |
 | `romanian-deadlift/dumbbell` | `romanian-deadlift-dumbbell` | Rumänisches Kreuzheben mit Kurzhanteln | Seite | zwei Kurzhanteln | Hanteln vor oder neben dem Bein: dargestellt ist die Führung neben dem Bein. |
@@ -41,13 +41,13 @@ itself drawn with dumbbells. No other movement is shared.
 | `reverse-fly` | `reverse-fly` | Reverse Fly | vorn | Kurzhanteln, vorgebeugt, Ansicht von vorn | Der vorgebeugte Rumpf ist von vorn stark verkürzt dargestellt. |
 | `reverse-fly/reverse-pec-deck` | `reverse-fly-reverse-pec-deck` | Reverse Pec Deck | oben | Reverse-Pec-Deck, Ansicht von oben | Lage der Drehachsen ist geschätzt. Der Hebel ändert deshalb in der Darstellung leicht seine Länge. |
 | `face-pull` | `face-pull` | Face Pull | oben | Kabelzug mit Seil, Ansicht von oben | Die Außenrotation der Schulter und die Höhe des Kabels sind in der Ansicht von oben nicht sichtbar. |
-| `lat-pulldown` | `lat-pulldown` | Latzug | Seite | Kabelzug mit Griffstange | Pilot: Winkel und Hinweise abgleichen. |
+| `lat-pulldown` | `lat-pulldown` | Latzug | Seite | Kabelzug mit Griffstange | Winkel und Griffweg sind schematisch. |
 | `lat-pulldown/neutral-grip` | `lat-pulldown-neutral-grip` | Latzug neutral | Seite | Kabelzug mit engem Neutralgriff | Dargestellt ist ein enger Griff. Breite Neutralgriffe haben einen anderen Ellbogenweg. |
 | `straight-arm-pulldown` | `straight-arm-pulldown` | Lat-Prayer | Seite | Kabelzug | Lat-Prayer wird oft mit stärker bewegtem Oberkörper ausgeführt. Dargestellt ist die ruhige Variante. |
 | `pull-up` | `pull-up` | Klimmzug im Obergriff | hinten | Körpergewicht, Ansicht von hinten | Griffbreite ist geschätzt. |
 | `chin-up` | `chin-up` | Klimmzug im Untergriff | Seite | Körpergewicht | Winkel und Hinweise abgleichen. |
 | `cable-row` | `cable-row` | Kabelrudern | Seite | Kabelzug | Bewegung der Schulterblätter ist nicht dargestellt. |
-| `chest-supported-row` | `chest-supported-row` | Brustgestütztes Rudern | Seite | Kurzhanteln auf der Schrägbank | An Rudermaschinen mit Brustpolster sind Haltung und Griffweg anders. Vor der Freigabe klären, welches Gerät genutzt wird. |
+| `chest-supported-row` | `chest-supported-row` | Brustgestütztes Rudern | Seite | Kurzhanteln auf der Schrägbank | An Rudermaschinen mit Brustpolster sind Haltung und Griffweg anders. |
 | `barbell-row` | `barbell-row` | Langhantelrudern | Seite | Langhantel | Oberkörperwinkel und Griffart sind geschätzt. |
 | `back-extension` | `back-extension` | Rückenstrecken | Seite | 45-Grad-Rückenstrecker | Dargestellt mit geradem Rücken. Varianten mit bewusst gerundetem Rücken weichen ab. |
 | `biceps-curl` | `biceps-curl` | Bizepscurl | Seite | Kurzhanteln, stehend | Mit Langhantel ist die Seitenansicht gleich, die Griffbreite aber nicht sichtbar. |
@@ -67,5 +67,5 @@ itself drawn with dumbbells. No other movement is shared.
 | `farmer-carry` | `farmer-carry` | Farmer's Walk | Seite | Kurzhanteln | Gezeigt wird ein Schrittwechsel auf der Stelle. Eine Tempoführung nach Wiederholungen passt zu dieser Übung nicht. |
 | `glute-bridge` | `glute-bridge` | Glute Bridge | Seite | Körpergewicht | Zusatzlast mit Langhantel ist nicht dargestellt. |
 | `nordic-hamstring-curl` | `nordic-hamstring-curl` | Nordic Hamstring Curl | Seite | Körpergewicht | Die Übung wird meist nur exzentrisch ausgeführt. Die Tempofolge beginnt dagegen mit dem Aufrichten. |
-| `cable-woodchop` | `cable-woodchop` | Holzhacker am Kabel | vorn | Kabelzug von oben, Ansicht von vorn | Die Drehung von Rumpf und Hüfte ist in der flachen Darstellung nicht sichtbar. Vor der Freigabe prüfen, ob die Ansicht ausreicht. |
+| `cable-woodchop` | `cable-woodchop` | Holzhacker am Kabel | vorn | Kabelzug von oben, Ansicht von vorn | Die Drehung von Rumpf und Hüfte ist in der flachen Darstellung nicht sichtbar. |
 | `shoulder-press-machine` | `shoulder-press-machine` | Schulterpresse an der Maschine | Seite | Maschine | Drehpunkt hinter dem Sitz und Griffweg sind geschätzt. |

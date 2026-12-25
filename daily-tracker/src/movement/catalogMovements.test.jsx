@@ -37,14 +37,18 @@ describe("catalog coverage", () => {
     for (const { key, entry } of entries) users.set(entry.visualization_id, [...(users.get(entry.visualization_id) ?? []), key]);
     expect([...users.values()].filter((keys) => keys.length > 1)).toEqual([["lateral-raise", "lateral-raise/dumbbell"]]);
   });
-  it("finds each movement by its catalog names in development and hides every draft in production", () => {
+  it("resolves catalog names according to each movement's review status", () => {
     for (const { entry } of entries) {
       for (const name of [entry.name.de, entry.name.en, ...entry.aliases]) {
         expect(findExercise({ name }, true)?.id, name).toBe(entry.visualization_id);
-        expect(findExercise({ name }, false), name).toBeNull();
+        const production = findExercise({ name }, false);
+        if (byId.get(entry.visualization_id).review.status === "approved") {
+          expect(production?.id, name).toBe(entry.visualization_id);
+        } else {
+          expect(production, name).toBeNull();
+        }
       }
     }
-    expect(exercises.every((exercise) => exercise.review.status === "draft")).toBe(true);
   });
   it("marks the catalog's primary muscles and provides instructions", () => {
     for (const { key, entry, muscles } of entries) {

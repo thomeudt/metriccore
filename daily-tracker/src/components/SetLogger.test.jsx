@@ -196,7 +196,7 @@ it("stops active guidance on browser back without discarding entered values", as
   fireEvent.click(start);
   const dialog = await screen.findByRole("dialog");
   expect(await within(dialog).findByRole("progressbar", { name: "Fortschritt: Vorbereitung" })).toBeInTheDocument();
-  expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("img")).toBeInTheDocument();
   window.history.back();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(screen.getByLabelText("Wiederholungen")).toHaveValue(11);
