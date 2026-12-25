@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { actualRules, validateChanged } = require("./domainValidation");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const forbidden = new Set(["__proto__", "prototype", "constructor"]);
@@ -89,6 +90,7 @@ async function patchDay(db, userId, date, changes, append) {
       delta = { ...changes, gym: { ...changes.gym, sets: [...(sets ?? []), ...changes.gym.sets] } };
     }
     const { value, before } = merge(old, delta);
+    validateChanged(value, old, actualRules);
     const data = JSON.stringify(value);
     if (Buffer.byteLength(data) > 256 * 1024) throw failure(413, "A training entry exceeds 256 KiB.");
     if (!row) {

@@ -46,6 +46,7 @@ export default function AppViewRouter(props) {
     onFormFocusChange,
     onStartEntry,
     saveState,
+    saveError,
     onSetSaved,
 
     // Progress
@@ -150,6 +151,7 @@ export default function AppViewRouter(props) {
         onFocusChange={onFormFocusChange}
         history={historyItems}
         saveState={saveState}
+        saveError={saveError}
         onSetSaved={onSetSaved}
       />
     );

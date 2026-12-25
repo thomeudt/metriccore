@@ -1,4 +1,5 @@
 const sqlite3 = require("sqlite3");
+const { planRules, validateChanged } = require("./domainValidation");
 
 const queues = new WeakMap();
 
@@ -89,6 +90,7 @@ async function save(db, userId, plan, expected) {
   return transaction(db, async (conn) => {
     const row = await rowFor(conn, userId, plan.date);
     checkRevision(row, expected);
+    validateChanged(plan, row ? JSON.parse(row.data) : undefined, planRules);
     const revision = await nextRevision(conn);
     await run(conn, `INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, ?)
       ON CONFLICT(user_id, date) DO UPDATE SET data = excluded.data, revision = excluded.revision`,
