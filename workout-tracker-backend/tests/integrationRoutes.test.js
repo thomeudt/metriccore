@@ -62,6 +62,34 @@ describe("per-user encrypted Intervals.icu integration", () => {
     expect(row.encrypted_api_key).not.toContain("secret-api-key");
   });
 
+  test("reads a missing FTP only when requested, without changing stored data", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "secret-api-key" }).expect(200);
+    fetchImpl.mockImplementation(async (url) => ({
+      ok: true, status: 200,
+      json: async () => url.endsWith("/sport-settings/Ride")
+        ? { id: 5, indoor_ftp: 200 }
+        : { weight: 75 },
+    }));
+    const all = promisify(db.all.bind(db));
+    const before = (await all("SELECT total_changes() AS n"))[0].n;
+    await request(app).get("/api/integrations/intervals/profile").set("X-Test-User", "owner").expect(502);
+    await request(app).get("/api/integrations/intervals/profile?allow_missing_ftp=false")
+      .set("X-Test-User", "owner").expect(502);
+    await request(app).get("/api/integrations/intervals/profile?allow_missing_ftp=true")
+      .set("X-Test-User", "owner").expect(200)
+      .expect(({ body }) => expect(body.profile).toMatchObject({ ftp: null, indoor_ftp: 200 }));
+    expect((await all("SELECT total_changes() AS n"))[0].n).toBe(before);
+  });
+
+  test("reads an absent integration schema without creating it", async () => {
+    await promisify(db.run.bind(db))("DROP TABLE user_integrations");
+    const all = promisify(db.all.bind(db));
+    await request(app).get("/api/integrations/intervals/config").set("X-Test-User", "new")
+      .expect(200).expect(({ body }) => expect(body.connected).toBe(false));
+    expect(await all("SELECT name FROM sqlite_master WHERE name='user_integrations'")).toEqual([]);
+  });
+
   test("tests the saved connection only against Intervals.icu and never returns the key", async () => {
     await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
       .send({ athleteId: "athlete-1", apiKey: "secret-api-key" }).expect(200);

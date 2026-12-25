@@ -85,8 +85,29 @@ not deploy or access production data as part of this work.
   from `workout-tracker-backend`. MCP-only changes are not automatically tested
   against MetricCore until a MetricCore CI run occurs.
 
-## Separate documentation cleanup — ready for review
+## Separate documentation cleanup — merged
 
 - Give both repositories a clearer introduction and move detailed instructions
   into linked guides without mixing documentation work into the reliability
   increments.
+
+## Unified coaching context — in review
+
+- Add a read-only MetricCore aggregation and a versioned Zwift-MCP
+  `get_coaching_context` tool. MetricCore owns plan and training interpretation;
+  MCP combines it with user-scoped Intervals data and reports partial failures.
+- Historical reference dates exclude MetricCore actuals and measurements:
+  recording and update times cannot be reliably reconstructed. Current
+  strategy, plans, FTP and provider profile are not historical snapshots.
+  Exercise-level counts are not muscle-group volumes or verified working sets.
+  Provider activities without unambiguous timestamps are excluded, making
+  weekly totals unknown. See the MCP assumptions documentation for definitions.
+- MetricCore CI continues to test the current MCP `main`; once that branch
+  contains the context tool, the contract automatically exercises it. Before
+  then, build the matching MCP feature branch and run the contract locally with
+  `EXPECT_COACHING_CONTEXT=1 MCP_REPO=/path/to/zwift-mcp npm test -- --testMatch '**/tests/*.contract.js'`
+  from `workout-tracker-backend`. The flag fails if that build lacks the tool.
+- A separately approved rollout must update MetricCore before Zwift-MCP. No
+  production database access, provider writes, or deployment is part of this
+  increment. Authentication may maintain identities or rotate tokens; training
+  and plan reads do not persist changes.

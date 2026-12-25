@@ -8,21 +8,10 @@ const {
   upsertUserPlan,
   loadAllPlans,
 } = require("../config/plans");
-const { safeParseJson, buildPlanContextForUserAndDate } = require("../services/trainingPlanContext");
+const { safeParseJson, buildPlanContextForUserAndDate, phaseProgress } = require("../services/trainingPlanContext");
 
 function isIsoDateString(s) {
   return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
-}
-
-function diffDays(aIso, bIso) {
-  return Math.floor((new Date(bIso + "T00:00:00Z") - new Date(aIso + "T00:00:00Z")) / 86400000);
-}
-
-function phaseProgress(phase, todayIso) {
-  if (!phase?.start_date || !phase?.end_date) return null;
-  const total = diffDays(phase.start_date, phase.end_date) + 1;
-  const elapsed = Math.min(Math.max(diffDays(phase.start_date, todayIso) + 1, 0), total);
-  return { total_days: total, elapsed_days: elapsed, remaining_days: Math.max(total - elapsed, 0), pct: total ? Math.round((elapsed / total) * 100) : null };
 }
 
 function createTrainingRouter(db) {

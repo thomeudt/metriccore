@@ -27,6 +27,7 @@ describe('trainingRoutes', () => {
     jest.doMock('../services/trainingPlanContext', () => ({
       safeParseJson: JSON.parse,
       buildPlanContextForUserAndDate: () => null,
+      phaseProgress: jest.requireActual('../services/trainingPlanContext').phaseProgress,
     }));
 
     jest.doMock('../config/plans', () => ({
@@ -84,6 +85,12 @@ describe('trainingRoutes', () => {
       performance_goals: null,
       override: null,
     });
+  });
+
+  test('dashboard falls back to today when the date parameter is repeated', async () => {
+    const response = await request(app)
+      .get('/api/training/dashboard?date=2026-01-01&date=2026-02-01').expect(200);
+    expect(response.body.date).toBe(new Date().toISOString().slice(0, 10));
   });
 
   test('GET /api/coach/plan/selection returns plan_id', async () => {

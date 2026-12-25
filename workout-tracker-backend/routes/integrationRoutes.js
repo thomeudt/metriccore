@@ -206,7 +206,10 @@ function createIntegrationRouter(db, {
   router.get("/api/integrations/intervals/profile", async (req, res) => {
     const user = await currentUser(req, res);
     if (!user) return;
-    if (!exactQuery(req.query)) return res.status(400).json({ error: "Query parameters are not supported" });
+    if (!exactQuery(req.query, ["allow_missing_ftp"]) ||
+        (req.query.allow_missing_ftp !== undefined && !["true", "false"].includes(req.query.allow_missing_ftp))) {
+      return res.status(400).json({ error: "Invalid profile query" });
+    }
     let config;
     try {
       config = await loadConfig(user.userId, res);
@@ -228,11 +231,12 @@ function createIntegrationRouter(db, {
       if (!athlete || typeof athlete !== "object" || Array.isArray(athlete) ||
           !sport || typeof sport !== "object" || Array.isArray(sport) ||
           !Number.isSafeInteger(sport.id) ||
-          typeof sport.ftp !== "number" || !Number.isFinite(sport.ftp) || sport.ftp <= 0 ||
+          !((req.query.allow_missing_ftp === "true" && (sport.ftp === null || sport.ftp === undefined)) ||
+            (typeof sport.ftp === "number" && Number.isFinite(sport.ftp) && sport.ftp > 0)) ||
           (weight !== null && (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0))) {
         return res.status(502).json({ error: "Intervals.icu returned an invalid response" });
       }
-      const profile = { id: sport.id, ftp: sport.ftp, weight };
+      const profile = { id: sport.id, ftp: sport.ftp ?? null, weight };
       for (const field of ["indoor_ftp", "power_zones", "power_zone_names", "hr_zones"]) {
         if (sport[field] !== undefined) profile[field] = sport[field];
       }
