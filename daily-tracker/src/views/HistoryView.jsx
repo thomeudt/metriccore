@@ -108,7 +108,7 @@ const HistoryView = forwardRef(function HistoryView(
                 key={entry.id}
                 entry={entry}
                 onEdit={plan && entry.id === actuals?.id
-                  ? () => onStartFromSavedPlan(plan, entry)
+                  ? () => onStartFromSavedPlan(plan, entry, true)
                   : onEditEntry}
                 onDelete={onDeleteEntry}
               />

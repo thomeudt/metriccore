@@ -5,6 +5,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const { importActuals } = require("./services/importActuals");
+const { patchDay, version: actualVersion } = require("./services/actuals");
 const { validDate } = require("./services/isoDate");
 
 const db = require("./db/connection");
@@ -144,14 +145,24 @@ function computeGymVolumeKg(gym) {
 
 function formatActual(row) {
   let data;
+  let valid = true;
   try {
     data = JSON.parse(row.data);
   } catch (error) {
     console.warn("Konnte actuals.data nicht parsen, id:", row.id, error);
     data = {};
+    valid = false;
   }
-  if (data.gym) data.gym.volume_kg = computeGymVolumeKg(data.gym);
-  return { ...row, data };
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    console.warn("Ungueltige actuals.data, id:", row.id);
+    data = {};
+    valid = false;
+  }
+  if (data.date !== undefined && data.date !== row.date) valid = false;
+  if (data.gym && typeof data.gym === "object" && !Array.isArray(data.gym)) {
+    data.gym.volume_kg = computeGymVolumeKg(data.gym);
+  }
+  return { ...row, data, revision: valid ? actualVersion(row) : null };
 }
 
 
@@ -212,6 +223,7 @@ app.get("/api/actuals", async (req, res) => {
 
             return res.json({
               items,
+              actuals_write_version: 1,
               pagination: {
                 limit,
                 offset,
@@ -250,17 +262,21 @@ app.post('/api/actuals', async (req, res) => {
     return res.status(400).json({ error: 'Ungueltige Daten. Ein Datum ist erforderlich.' });
   }
 
-  const sql = 'INSERT INTO actuals (date, data, user_id) VALUES (?, ?, ?)';
-  const params = [dailyActuals.date, JSON.stringify(dailyActuals), userId];
+  const data = JSON.stringify(dailyActuals);
+  const sql = `INSERT INTO actuals (date, data, user_id)
+    SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM actuals WHERE user_id = ? AND date = ?)`;
+  const params = [dailyActuals.date, data, userId, userId, dailyActuals.date];
 
   db.run(sql, params, function (err) {
     if (err) {
       res.status(500).json({ error: err.message });
       return;
     }
+    if (!this.changes) return res.status(409).json({ error: "Ein Eintrag fuer diesen Tag existiert bereits." });
     res.status(201).json({
       message: 'Erfolgreich gespeichert!',
       id: this.lastID,
+      revision: actualVersion({ id: this.lastID, date: dailyActuals.date, data }),
     });
   });
 });
@@ -304,7 +320,27 @@ app.post('/api/actuals/import', async (req, res) => {
     res.json({ message: 'Import abgeschlossen', ...counts });
   } catch (error) {
     console.error('Actuals-Import fehlgeschlagen:', error.message);
+    if (error.status === 409) return res.status(409).json({ error: error.message });
     res.status(500).json({ error: 'Import fehlgeschlagen.' });
+  }
+});
+
+app.patch("/api/actuals/by-date/:date", async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+  if (!validDate(req.params.date)) return res.status(400).json({ error: "Invalid date" });
+  const body = req.body;
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some((key) => !["changes", "append"].includes(key))) {
+    return res.status(400).json({ error: "Invalid actuals update." });
+  }
+  try {
+    return res.json(await patchDay(db, user.userId, req.params.date, body.changes,
+      body.append === undefined ? false : body.append));
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    console.error("Actuals update failed:", error.message);
+    return res.status(500).json({ error: "Actuals update failed." });
   }
 });
 
@@ -319,19 +355,30 @@ app.put('/api/actuals/:id', async (req, res) => {
     return res.status(400).json({ error: 'Ungueltige Daten.' });
   }
 
-  const sql = 'UPDATE actuals SET data = ?, date = ? WHERE id = ? AND user_id = ?';
-  const params = [JSON.stringify(dailyActuals), dailyActuals.date, id, userId];
-
-  db.run(sql, params, function (err) {
-    if (err) {
-      return res.status(500).json({ error: err.message });
+  const match = req.get("If-Match");
+  if (match !== undefined && !/^"[a-f0-9]{64}"$/.test(match)) {
+    return res.status(400).json({ error: "Invalid actuals revision." });
+  }
+  db.get("SELECT id, date, data FROM actuals WHERE id = ? AND user_id = ?", [id, userId], (error, row) => {
+    if (error) return res.status(500).json({ error: error.message });
+    if (!row) return res.status(404).json({ error: 'Eintrag nicht gefunden.' });
+    if (match && match !== `"${actualVersion(row)}"`) {
+      return res.status(409).json({ error: "Der Eintrag wurde zwischenzeitlich geaendert." });
     }
-    if (this.changes === 0) {
-      return res.status(404).json({ error: 'Eintrag nicht gefunden.' });
-    }
-    res.json({
-      message: 'Erfolgreich aktualisiert!',
-      changes: this.changes,
+    const data = JSON.stringify(dailyActuals);
+    const sql = `UPDATE actuals SET data = ?, date = ? WHERE id = ? AND user_id = ?
+      AND (? = date OR NOT EXISTS (SELECT 1 FROM actuals AS other WHERE other.user_id = ? AND other.date = ? AND other.id <> ?))
+      ${match ? "AND date = ? AND data = ?" : ""}`;
+    const params = [data, dailyActuals.date, id, userId, dailyActuals.date, userId, dailyActuals.date, id,
+      ...(match ? [row.date, row.data] : [])];
+    db.run(sql, params, function (err) {
+      if (err) return res.status(500).json({ error: err.message });
+      if (!this.changes) return res.status(409).json({ error: "Der Eintrag wurde geaendert oder ein Eintrag fuer diesen Tag existiert bereits." });
+      return res.json({
+        message: 'Erfolgreich aktualisiert!',
+        changes: this.changes,
+        revision: actualVersion({ id: row.id, date: dailyActuals.date, data }),
+      });
     });
   });
 });
@@ -344,15 +391,22 @@ app.delete('/api/actuals/:id', async (req, res) => {
   const { userId } = user;
   const { id } = req.params;
 
-  const sql = 'DELETE FROM actuals WHERE id = ? AND user_id = ?';
-  db.run(sql, [id, userId], function (err) {
-    if (err) {
-      return res.status(500).json({ error: err.message });
+  const match = req.get("If-Match");
+  if (match !== undefined && !/^"[a-f0-9]{64}"$/.test(match)) {
+    return res.status(400).json({ error: "Invalid actuals revision." });
+  }
+  db.get("SELECT id, date, data FROM actuals WHERE id = ? AND user_id = ?", [id, userId], (error, row) => {
+    if (error) return res.status(500).json({ error: error.message });
+    if (!row) return res.status(404).json({ error: 'Eintrag nicht gefunden.' });
+    if (match && match !== `"${actualVersion(row)}"`) {
+      return res.status(409).json({ error: "Der Eintrag wurde zwischenzeitlich geaendert." });
     }
-    if (this.changes === 0) {
-      return res.status(404).json({ error: 'Eintrag nicht gefunden.' });
-    }
-    res.json({ message: 'Erfolgreich geloescht!', id: Number(id) });
+    const sql = `DELETE FROM actuals WHERE id = ? AND user_id = ? ${match ? "AND date = ? AND data = ?" : ""}`;
+    db.run(sql, [id, userId, ...(match ? [row.date, row.data] : [])], function (err) {
+      if (err) return res.status(500).json({ error: err.message });
+      if (!this.changes) return res.status(match ? 409 : 404).json({ error: "Eintrag wurde geaendert oder nicht gefunden." });
+      return res.json({ message: 'Erfolgreich geloescht!', id: Number(id) });
+    });
   });
 });
 

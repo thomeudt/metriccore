@@ -18,9 +18,11 @@ not deploy or access production data as part of this work.
   changing those effects.
 - Existing in-memory server integration fixtures emit a daily-plan transaction
   initialization error even though their tests pass. Investigate that test
-  blind spot separately; a production failure has not been established.
+  blind spot separately; a production failure has not been established. A
+  section-3 full test run also hit this race in the startup failure test; that
+  test and the full suite passed on rerun.
 
-## 2. Reliable workout scheduling — ready for review
+## 2. Reliable workout scheduling — merged
 
 - Intervals documents opt-in `upsertOnUid` for event creation; the existing
   create-only proxy could create duplicates on retries and FTP rescheduling.
@@ -31,17 +33,28 @@ not deploy or access production data as part of this work.
   scaling; each repository tests its side of the proxy contract.
 - Existing duplicate UIDs and simultaneous provider requests still need manual
   review; provider-side atomicity has not been established. No live provider
-  writes or deployment were performed.
+  writes or deployment were performed during development; the user reports
+  that both changes have since been deployed.
 - Update MetricCore before Zwift-MCP in any separately approved rollout. A new
   MCP against an old backend is rejected before upload; an old MCP against a
   new backend still uses create-only behavior.
 
-## 3. Actuals data integrity
+## 3. Actuals data integrity — ready for review
 
-- Verify current read-modify-write behavior and legacy duplicates.
-- Introduce backwards-compatible optimistic concurrency, atomic partial
-  updates and appends, and duplicate prevention without losing existing data.
-- Update both clients together and test concurrent and legacy cases.
+- The frontend and MCP used read-modify-write replacements; concurrent edits
+  could overwrite one another and concurrent creates could add duplicate days.
+- Use content-version checks for frontend replacements and deletions and atomic server-side
+  partial updates and appends for MCP. Prevent duplicate dates on supported
+  writes without deleting or combining existing rows.
+- Existing duplicate dates block automatic date-based writes; individual rows
+  remain editable by ID. Invalid legacy records require manual recovery.
+- Legacy clients that omit version checks remain capable of overwriting newer
+  data. Content versions do not track intermediate changes that are reverted.
+  Appends are not idempotent; verify an uncertain result before retrying.
+  Duplicate prevention covers API writes, not direct database modifications.
+- Update MetricCore first in a separately approved rollout. The new MCP refuses
+  writes against an old backend; old clients retain their prior behavior.
+- Tests use synthetic databases, including concurrent SQLite connections.
 
 ## 4. MCP contracts and cycling metrics
 
@@ -55,3 +68,8 @@ not deploy or access production data as part of this work.
 - Add semantic validation at write boundaries while retaining historical and
   partially completed records and distinguishing missing from invalid values.
 - Add cross-repository API contract tests without changing public contracts.
+
+## Separate documentation cleanup
+
+- Make both repositories' READMEs clearer and more approachable in a separate
+  reviewable change, without mixing it into the reliability increments.

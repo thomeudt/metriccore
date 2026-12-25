@@ -11,7 +11,7 @@ import { blankActuals, initializeActualsFromPlan, mergePlanIntoEntry, sanitizeJs
 import { useAuth } from "./hooks/useAuth.jsx";
 import { useApi } from "./hooks/useApi.js";
 import { useViewHistory } from "./hooks/useViewHistory.js";
-import { useDraft } from "./hooks/useDraft.js";
+import { useDraft, validRevision } from "./hooks/useDraft.js";
 import { useActualsHistory } from "./hooks/useActualsHistory.js";
 import GoogleLoginButton from "./components/GoogleLoginButton.jsx";
 import AppHeader from "./components/AppHeader.jsx";
@@ -253,8 +253,8 @@ function App() {
     }
   }
 
-  function openDraft(data, id = null, focus = "morning") {
-    draft.open(data, id);
+  function openDraft(data, id = null, focus = "morning", revision = null) {
+    draft.open(data, id, revision);
     setFormFocus(focus);
     navigate("form");
   }
@@ -271,23 +271,28 @@ function App() {
     try {
       const [plan, actuals] = await Promise.all([
         givenPlan ?? getJson(`/daily-plans/${encodeURIComponent(date)}`).then((res) => res.plan),
-        getJson("/actuals?limit=100&offset=0"),
+        getJson(`/actuals?from=${encodeURIComponent(date)}&to=${encodeURIComponent(date)}&limit=2&offset=0`),
       ]);
       const items = actuals?.items;
       if (!Array.isArray(items)) throw new Error("Backend hat kein items-Array geliefert.");
-      const dateOf = (item) => item.date ?? item.data?.date;
-      const entry = items.find((item) => dateOf(item) === date);
-
-      // Aelter als die geladenen Tage: ein vorhandener Eintrag wuerde sonst doppelt angelegt
-      if (!entry && actuals.pagination?.hasMore && items.every((item) => dateOf(item) > date)) {
-        alert("Dieser Tag liegt weit zurück. Öffne ihn über den Verlauf.");
+      if (actuals.actuals_write_version !== 1) {
+        alert("Das Backend unterstützt noch keine sichere Speicherung. Bitte aktualisiere MetricCore.");
         return;
+      }
+      if (!Number.isSafeInteger(actuals.pagination?.total)) throw new Error("Backend liefert keine Gesamtzahl.");
+      if (actuals.pagination.total > 1) {
+        alert("Für diesen Tag gibt es mehrere Einträge. Bitte bearbeite den gewünschten Eintrag einzeln im Verlauf.");
+        return;
+      }
+      const entry = items[0];
+      if (items.length !== actuals.pagination.total || (entry && entry.date !== date)) {
+        throw new Error("Widerspruechliche Tagesdaten.");
       }
 
       if (plan?.version === "DAY_PLAN v1" && plan.date === date) {
         startFromPlan(plan, entry, focus);
       } else if (entry) {
-        openDraft(withDraftSections(entry.data), entry.id, focus);
+        openDraft(withDraftSections({ ...entry.data, date: entry.data.date ?? entry.date }), entry.id, focus, entry.revision);
       } else {
         openDraft(blankActuals(date), null, focus);
       }
@@ -443,7 +448,11 @@ function App() {
     if (!ok) return;
 
     try {
-      const out = await deleteJson(`/actuals/${entry.id}`);
+      if (!validRevision(entry.revision)) {
+        alert("Der Eintrag kann ohne gültigen Versionsstand nicht sicher gelöscht werden. Bitte lade den Verlauf erneut.");
+        return;
+      }
+      const out = await deleteJson(`/actuals/${entry.id}`, { "If-Match": `"${entry.revision}"` });
       alert(out.message);
 
       if (editingId === entry.id) {
@@ -456,12 +465,21 @@ function App() {
       setView("progress");
     } catch (e) {
       console.error(e);
-      alert("Loeschen fehlgeschlagen. Bitte Konsole pruefen.");
+      alert(e?.status === 409
+        ? "Der Eintrag wurde zwischenzeitlich geändert und nicht gelöscht. Bitte lade den Verlauf erneut."
+        : "Loeschen fehlgeschlagen. Bitte Konsole pruefen.");
     }
   };
 
-  const handleStartFromSavedPlan = async (plan, entry) => {
-    if (await finishDraft()) startFromPlan(plan, entry);
+  const handleStartFromSavedPlan = async (plan, entry, selected = false) => {
+    if (!(await finishDraft())) return;
+    if (!selected) return openDay(plan.date, undefined, plan);
+    try {
+      startFromPlan(plan, entry);
+    } catch (error) {
+      console.error("Eintrag konnte nicht geoeffnet werden:", error);
+      alert("Der Eintrag konnte nicht sicher geladen werden. Bitte aktualisiere das Backend.");
+    }
   };
 
   const startFromPlan = (plan, entry, focus) => {
@@ -472,9 +490,9 @@ function App() {
     day.gym.sets = day.gym.sets.map((set) => ({ ...set, reps: "", load: "", RIR: "" }));
     day.ride = { ...day.ride, done: false, type: plan.ride?.type || "", duration_min: 0, RPE: 0 };
 
-    const previous = entry?.data;
+    const previous = entry ? { ...entry.data, date: entry.data.date ?? entry.date } : null;
     if (previous) {
-      openDraft(mergePlanIntoEntry(day, previous), entry.id, focus);
+      openDraft(mergePlanIntoEntry(day, previous), entry.id, focus, entry.revision);
     } else {
       openDraft(day, null, focus ?? (plan.gym?.planned ? "gym" : plan.ride?.planned ? "ride" : "morning"));
     }
@@ -664,7 +682,12 @@ function App() {
 
   const handleEditEntry = async (entryToEdit) => {
     if (!(await finishDraft())) return;
-    openDraft(withDraftSections(entryToEdit.data), entryToEdit.id);
+    try {
+      openDraft(withDraftSections({ ...entryToEdit.data, date: entryToEdit.data.date ?? entryToEdit.date }), entryToEdit.id, "morning", entryToEdit.revision);
+    } catch (error) {
+      console.error("Eintrag konnte nicht geoeffnet werden:", error);
+      alert("Der Eintrag konnte nicht sicher geladen werden. Bitte aktualisiere das Backend.");
+    }
   };
 
   const handleCloseForm = async () => {
