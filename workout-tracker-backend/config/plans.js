@@ -485,6 +485,35 @@ async function getUserPlanVariant(db, userId) {
   return plan ? { ...plan, selectedId } : null;
 }
 
+// Unlike the normal plan reader, this never initializes a snapshot or schema.
+async function getUserPlanVariantReadOnly(db, userId) {
+  const tables = await new Promise((resolve, reject) => db.all(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('user_settings', 'masterplan_versions')",
+    (error, rows) => error ? reject(error) : resolve(new Set(rows.map((row) => row.name))),
+  ));
+  const settings = tables.has("user_settings")
+    ? await dbGet(db, "SELECT plan_id FROM user_settings WHERE user_id = ?", [userId])
+    : null;
+  const edited = !settings?.plan_id && !DEFAULT_PLAN_ID && tables.has("masterplan_versions")
+    ? await dbGet(db, `SELECT plan_id FROM masterplan_versions
+        WHERE user_id = ? AND version > 1 ORDER BY created_at DESC LIMIT 1`, [userId])
+    : null;
+  const wantedId = settings?.plan_id || DEFAULT_PLAN_ID || edited?.plan_id || TEMPLATE_PLAN_ID;
+  const variants = getPlanVariants();
+  async function find(id) {
+    if (!id) return null;
+    const stored = tables.has("masterplan_versions")
+      ? await dbGet(db, `SELECT snapshot, version, created_at FROM masterplan_versions
+          WHERE user_id = ? AND plan_id = ? ORDER BY version DESC LIMIT 1`, [userId, id])
+      : null;
+    if (stored) return { ...JSON.parse(stored.snapshot), version: stored.version, created_at: stored.created_at };
+    return Object.hasOwn(variants, id)
+      ? { ...variants[id], version: null, created_at: null }
+      : null;
+  }
+  return (await find(wantedId)) || (await find(Object.keys(variants).sort()[0]));
+}
+
 
 module.exports = {
   loadAllPlans,
@@ -494,4 +523,5 @@ module.exports = {
   getUserSettings,
   upsertUserPlan,
   getUserPlanVariant,
+  getUserPlanVariantReadOnly,
 };

@@ -9,6 +9,8 @@ your progress over time.
 - **Plan:** keep a masterplan and save daily plans, including rest days.
 - **Record:** log sets, rides, sleep, nutrition, and body measurements.
 - **Review:** see the dashboard and history, or compare plans with actuals.
+- **Share context:** let a connected MCP client read a compact, user-scoped
+  coaching overview without changing training data.
 
 The React app and Express API live here. The optional
 [Zwift-MCP](https://github.com/thomeudt/zwift-mcp) connects an AI client to

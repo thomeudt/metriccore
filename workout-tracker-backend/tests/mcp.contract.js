@@ -51,10 +51,14 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
       env: {
         MCP_REPO: process.env.MCP_REPO,
         CONTRACT_URL: `http://127.0.0.1:${address.port}`,
+        ...(process.env.EXPECT_COACHING_CONTEXT ? { EXPECT_COACHING_CONTEXT: "1" } : {}),
       },
       timeout: 15000,
     });
-    expect(stdout.trim()).toBe("contract passed");
+    expect(stdout.trim()).toMatch(/(?:^|\n)contract passed$/);
+    if (stdout.includes("coaching context contract not run")) {
+      console.warn("Coaching context contract not run: the MCP build predates this tool.");
+    }
   } finally {
     if (listener) await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
     await promisify(db.close.bind(db))();

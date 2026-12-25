@@ -77,10 +77,16 @@ function decryptApiKey(encrypted, userId, key = getEncryptionKey()) {
 }
 
 async function getIntervalsConfig(db, userId) {
-  await ensureIntegrationSchema(db);
+  const columns = await new Promise((resolve, reject) => db.all(
+    "PRAGMA table_info(user_integrations)",
+    (error, rows) => error ? reject(error) : resolve(rows),
+  ));
+  if (!columns.length) return null;
+  const workoutType = columns.some((column) => column.name === "workout_type")
+    ? "workout_type" : "'WORKOUT'";
   const row = await get(db, `
     SELECT athlete_id AS athleteId, encrypted_api_key AS encryptedApiKey,
-      workout_type AS workoutType, updated_at AS updatedAt
+      ${workoutType} AS workoutType, updated_at AS updatedAt
     FROM user_integrations WHERE user_id = ? AND provider = 'intervals.icu'
   `, [userId]);
   if (!row) return null;

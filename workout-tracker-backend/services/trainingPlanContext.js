@@ -260,6 +260,14 @@ function isoInRange(dateIso, startIso, endIso) {
   return dateIso >= startIso && dateIso <= endIso;
 }
 
+function phaseProgress(phase, date) {
+  if (!phase?.start_date || !phase?.end_date) return null;
+  const diff = (from, to) => Math.floor((new Date(to + "T00:00:00Z") - new Date(from + "T00:00:00Z")) / 86400000);
+  const total = diff(phase.start_date, phase.end_date) + 1;
+  const elapsed = Math.min(Math.max(diff(phase.start_date, date) + 1, 0), total);
+  return { total_days: total, elapsed_days: elapsed, remaining_days: Math.max(total - elapsed, 0), pct: total ? Math.round((elapsed / total) * 100) : null };
+}
+
 function pickActivePhase(macrocycle, dateIso) {
   const phases = Array.isArray(macrocycle) ? macrocycle : [];
 
@@ -286,6 +294,8 @@ module.exports = {
   getWeekdayKey,
   deriveNutritionTargetsForDay,
   normalizePlanVariant,
+  parsePhaseRange,
   pickActivePhase,
   isoInRange,
+  phaseProgress,
 };
