@@ -79,6 +79,7 @@ identity provider; starting the app alone does not bypass sign-in.
 
 - [Setup, configuration, plans, API notes, and troubleshooting](docs/guide.md)
 - [OpenAPI specification](workout-tracker-backend/openapi.yaml)
+- [Movement visualization pilot and review workflow](docs/movement-visualization.md)
 - [Identity, integrations, backup, and recovery](docs/identity-and-integrations-rollout.md)
 - [Reliability roadmap](docs/ROADMAP.md) shared with Zwift-MCP
 - [Contributing and local checks](CONTRIBUTING.md) · [Security](SECURITY.md) ·

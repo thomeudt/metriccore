@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import { exercises } from "./exercises.js";
+import { findExercise, normalizeExerciseName } from "./exerciseIndex.js";
+import { exerciseGeometry } from "./geometry.js";
+import { createTempoClock, parseTempo, positionAt, tempoAt, tempoEventsBetween } from "./tempo.js";
+
+const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+describe("movement geometry", () => {
+  for (const exercise of exercises) {
+    it(`preserves limb lengths and finite coordinates for ${exercise.name}`, () => {
+      for (let step = 0; step <= 100; step++) {
+        const geometry = exerciseGeometry(exercise, step / 100);
+        const json = JSON.stringify(geometry);
+        expect(json).not.toContain("null");
+        if (exercise.motion.joint === "knee") {
+          expect(distance(exercise.pose.knee, geometry.movingEnd)).toBeCloseTo(exercise.motion.length, 8);
+        } else {
+          expect(distance(exercise.pose.shoulder, geometry.joint)).toBeCloseTo(exercise.motion.upperArm, 8);
+          expect(distance(geometry.joint, geometry.movingEnd)).toBeCloseTo(exercise.motion.forearm, 8);
+        }
+      }
+      expect(exerciseGeometry(exercise, 0).targetEnd).toEqual(exerciseGeometry(exercise, 1).movingEnd);
+    });
+  }
+  it("uses the prescribed endpoints and pulls the lat bar down", () => {
+    const lat = exercises.find((exercise) => exercise.id === "lat-pulldown");
+    expect(exerciseGeometry(lat, 0).movingEnd).toEqual(lat.motion.start);
+    expect(exerciseGeometry(lat, 1).movingEnd).toEqual(lat.motion.end);
+    expect(lat.motion.end[1]).toBeGreaterThan(lat.motion.start[1]);
+    const extension = exercises.find((exercise) => exercise.id === "leg-extension");
+    expect(exerciseGeometry(extension, 1).movingEnd[0]).toBeGreaterThan(exerciseGeometry(extension, 0).movingEnd[0]);
+    expect(() => exerciseGeometry(extension, NaN)).toThrow(TypeError);
+  });
+});
+
+describe("exercise matching", () => {
+  it("normalizes explicit aliases and known suffixes without guessing variants", () => {
+    expect(findExercise({ name: "  LYING-leg  curl (Back-off Set) " }, true)?.id).toBe("lying-leg-curl");
+    expect(findExercise({ name: "Beinbeuger liegend Top" }, true)?.id).toBe("lying-leg-curl");
+    expect(findExercise({ name: "Beinbeuger sitzend" }, true)).toBeNull();
+    expect(findExercise({ name: "Beinbeuger" }, true)).toBeNull();
+    expect(findExercise({ id: "unknown", name: "Beinstrecker" }, true)).toBeNull();
+    expect(findExercise({ id: "leg-extension", name: "unknown" }, true)?.id).toBe("leg-extension");
+    expect(normalizeExerciseName("Übung Ö Ä ß")).toBe(normalizeExerciseName("Uebung Oe Ae ss"));
+  });
+  it("does not expose draft exercises in production", () => {
+    for (const exercise of exercises) {
+      expect(exercise.review.status).toBe("draft");
+      expect(findExercise({ id: exercise.id }, false)).toBeNull();
+      expect(findExercise({ name: exercise.name }, false)).toBeNull();
+    }
+  });
+});
+
+describe("tempo playback", () => {
+  it("plays concentric, target hold, eccentric and starting hold in that order", () => {
+    const tempo = parseTempo("3121");
+    expect(tempo.phases.map((phase) => phase.key)).toEqual(["concentric", "target", "eccentric", "start"]);
+    expect(positionAt(tempo, 0).position).toBe(0);
+    expect(positionAt(tempo, 2.5 / 7).position).toBe(1);
+    expect(positionAt(tempo, 4.5 / 7).position).toBeCloseTo(0.5);
+    expect(positionAt(tempo, 6.5 / 7).position).toBe(0);
+  });
+  it("interprets X as one second and uses a labelled fallback for invalid movement durations", () => {
+    expect(parseTempo("X01X")).toMatchObject({ label: "X01X", fallback: false, total: 3 });
+    for (const value of ["", null, "abcd", "0010", "2000", "201", "  "]) {
+      expect(parseTempo(value)).toMatchObject({ label: "2010", fallback: true, total: 3 });
+    }
+    expect(parseTempo("3011").phases.map((phase) => phase.seconds)).toEqual([1, 1, 3]);
+  });
+  it("reports exact phase and repetition boundaries for future consumers", () => {
+    const tempo = parseTempo("3011");
+    expect(tempoAt(tempo, 1000, true)).toMatchObject({
+      phase: "target", phaseProgress: 0, cycleProgress: 0.2, guidedRepetition: 1,
+      holdDurationMs: 1000, elapsedSetMs: 1000, playing: true,
+    });
+    expect(tempoAt(tempo, 5000)).toMatchObject({ phase: "concentric", guidedRepetition: 2, position: 0 });
+    expect(tempoEventsBetween(tempo, -100, 5000)).toEqual([
+      { type: "repetition-boundary", repetition: 1, atMs: 0 },
+      { type: "phase-transition", phase: "concentric", repetition: 1, atMs: 0 },
+      { type: "phase-transition", phase: "target", repetition: 1, atMs: 1000 },
+      { type: "phase-transition", phase: "eccentric", repetition: 1, atMs: 2000 },
+      { type: "repetition-boundary", repetition: 2, atMs: 5000 },
+      { type: "phase-transition", phase: "concentric", repetition: 2, atMs: 5000 },
+    ]);
+  });
+  it("preserves countdown and elapsed time across pause, resume and seeking", () => {
+    const clock = createTempoClock(-3000);
+    clock.play(100);
+    expect(clock.read(2100)).toBe(-1000);
+    expect(clock.pause(2100)).toBe(-1000);
+    expect(clock.read(50000)).toBe(-1000);
+    clock.play(50000);
+    expect(clock.read(51000)).toBe(0);
+    clock.seek(1500, 51000);
+    expect(clock.read(51500)).toBe(2000);
+    expect(clock.pause(51500)).toBe(2000);
+  });
+});

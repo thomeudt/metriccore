@@ -1,24 +1,28 @@
 import React, { useEffect, useState } from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import SetLogger from "./SetLogger.jsx";
+import { useViewHistory } from "../hooks/useViewHistory.js";
 
 const open = (exercise, planned_load = "") => ({ exercise, planned_reps: "8-10", planned_load, reps: "", load: "", RIR: "", tempo: "" });
 const history = [{ id: 1, date: "2026-12-18", data: { date: "2026-12-18", gym: { sets: [{ exercise: "Rudern", reps: 12, load: 54, RIR: 2 }] } } }];
 let current;
 const record = (gym) => { current = gym; };
 
-function Harness({ sets, onState }) {
+function Harness({ sets, onState, onBack, restSince, onRestStart }) {
   const [gym, setGym] = useState({ done: false, sets });
   useEffect(() => onState(gym), [gym, onState]);
+  useViewHistory("form", onBack ?? (() => {}));
   return (
-    <SetLogger
+    <div className="App"><SetLogger
       gym={gym}
       date="2026-12-24"
       history={history}
       onNestedChange={([, field], value) => setGym((g) => ({ ...g, [field]: value }))}
       onActualsChange={(_, __, patch, i) => setGym((g) => ({ ...g, sets: g.sets.map((s, k) => (k === i ? { ...s, ...patch } : s)) }))}
-    />
+      restSince={restSince}
+      onRestStart={onRestStart}
+    /></div>
   );
 }
 
@@ -40,6 +44,169 @@ it("schlaegt Planwerte vor, uebernimmt den vorherigen Satz und nimmt Saetze zuru
 
   fireEvent.click(screen.getByRole("button", { name: "Letzten Satz zurücknehmen" }));
   expect(current.sets[1]).toMatchObject({ reps: "", load: "" });
+});
+
+it("closes the movement view on browser back without losing a draft or changing the app view", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const onBack = vi.fn();
+  render(<Harness onState={record} onBack={onBack} restSince={Date.now() - 3000} sets={[open("Beinstrecker")]} />);
+  fireEvent.change(screen.getByLabelText("Gewicht"), { target: { value: "42" } });
+  const trigger = screen.getByRole("button", { name: /Bewegung für Beinstrecker/ });
+  trigger.focus();
+  fireEvent.click(trigger);
+  fireEvent.click(trigger);
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  expect(document.querySelector(".App")).toHaveAttribute("inert");
+  expect(await screen.findByText("Beispieltempo:")).toBeInTheDocument();
+  const depth = window.history.state.depth;
+  expect(depth).toBe(1);
+  window.history.back();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(window.history.state.depth).toBe(depth - 1);
+  expect(onBack).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Gewicht")).toHaveValue(42);
+  expect(screen.getByRole("timer")).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  expect(document.querySelector(".App")).not.toHaveAttribute("inert");
+  window.history.forward();
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Zurück zum Satz" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(window.history.state.depth).toBe(depth - 1);
+  expect(screen.getByLabelText("Gewicht")).toHaveValue(42);
+});
+
+it("respects reduced motion, confines focus and returns it on Escape", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  render(<Harness onState={record} sets={[open("Beinbeuger liegend")]} />);
+  const trigger = screen.getByRole("button", { name: /Bewegung für Beinbeuger/ });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog");
+  expect(await screen.findByRole("button", { name: "Abspielen" })).toBeInTheDocument();
+  const close = screen.getByRole("button", { name: "Zurück zum Satz" });
+  const play = screen.getByRole("button", { name: "Abspielen" });
+  expect(close).toHaveFocus();
+  fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+  expect(play).toHaveFocus();
+  fireEvent.keyDown(document, { key: "Tab" });
+  expect(close).toHaveFocus();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(trigger).toHaveFocus();
+  vi.unstubAllGlobals();
+});
+
+it("pauses on background and cancels animation when closed", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const request = vi.spyOn(window, "requestAnimationFrame");
+  const cancel = vi.spyOn(window, "cancelAnimationFrame");
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  render(<Harness onState={record} sets={[open("Latzug")]} />);
+  fireEvent.click(screen.getByRole("button", { name: /Bewegung für Latzug/ }));
+  expect(await screen.findByRole("button", { name: "Pause" })).toBeInTheDocument();
+  await waitFor(() => expect(request).toHaveBeenCalled());
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.getByRole("button", { name: "Abspielen" })).toBeInTheDocument();
+  expect(cancel).toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  fireEvent.click(screen.getByRole("button", { name: "Abspielen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Zurück zum Satz" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(cancel.mock.calls.length).toBeGreaterThanOrEqual(2);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("guides an unsupported exercise without recording repetitions until the athlete completes it", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const frames = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+  const onRestStart = vi.fn();
+  render(<Harness onState={record} onRestStart={onRestStart} sets={[open("Rudern", "40")]} />);
+  fireEvent.change(screen.getByLabelText("Gewicht"), { target: { value: "42" } });
+  fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "9" } });
+  fireEvent.click(screen.getByRole("button", { name: "3" }));
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByRole("progressbar", { name: "Fortschritt: Vorbereitung" })).toBeInTheDocument();
+  expect(within(dialog).getByText("Vorbereitung")).toBeInTheDocument();
+  expect(within(dialog).getByText("Tempoanleitung · Wiederholungen manuell erfassen")).toBeInTheDocument();
+  expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
+  expect(within(dialog).getByText("Beispieltempo:")).toBeInTheDocument();
+  expect(within(dialog).getByText("8-10")).toBeInTheDocument();
+  expect(within(dialog).getByText("40")).toBeInTheDocument();
+  await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+  now.mockReturnValue(3100);
+  act(() => frames.shift()(3100));
+  expect(within(dialog).getByText("Geführter Takt:")).toBeInTheDocument();
+  now.mockReturnValue(6200);
+  act(() => frames.shift()(6200));
+  expect(within(dialog).getByText("Geführter Takt:").parentElement).toHaveTextContent("2");
+  expect(current.sets[0]).toMatchObject({ reps: "", load: "" });
+  expect(onRestStart).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(current.sets[0]).toMatchObject({ reps: 9, load: 42, RIR: 3 });
+  expect(onRestStart).toHaveBeenCalledOnce();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("stops active guidance on browser back without discarding entered values", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const onBack = vi.fn();
+  render(<Harness onState={record} onBack={onBack} sets={[open("Beinstrecker")]} />);
+  fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "11" } });
+  const start = screen.getByRole("button", { name: "Satz beginnen" });
+  start.focus();
+  fireEvent.click(start);
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByRole("progressbar", { name: "Fortschritt: Vorbereitung" })).toBeInTheDocument();
+  expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
+  window.history.back();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Wiederholungen")).toHaveValue(11);
+  expect(current.sets[0].reps).toBe("");
+  expect(onBack).not.toHaveBeenCalled();
+  expect(start).toHaveFocus();
+  window.history.forward();
+  const restored = await screen.findByRole("dialog");
+  expect(await within(restored).findByRole("button", { name: "Starten" })).toBeInTheDocument();
+  expect(within(restored).getByText("Vorbereitung")).toBeInTheDocument();
+  window.history.back();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Wiederholungen")).toHaveValue(11);
+});
+
+it("allows an explicitly selected prefilled set and explains that completion updates it", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { ...open("Latzug", "40"), reps: 8, load: 0, RIR: 2 };
+  render(<Harness onState={record} sets={[set]} />);
+  fireEvent.click(screen.getByRole("button", { name: /^Latzug/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText(/aktualisiert den bereits erfassten Satz/)).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(current.sets[0]).toMatchObject({ reps: 8, load: 0, RIR: 2 });
+});
+
+it("clears a stale movement marker on reload so a new set can be started", async () => {
+  window.history.replaceState({ view: "form", depth: 1, overlay: "movement", overlayData: { mode: "active", setIndex: 0 } }, "");
+  render(<Harness onState={record} sets={[open("Rudern")]} />);
+  expect(window.history.state.overlay).toBeUndefined();
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByRole("progressbar", { name: "Fortschritt: Vorbereitung" })).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Anleitung stoppen" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
 it("legt ohne Plan eine erste Uebung an", () => {

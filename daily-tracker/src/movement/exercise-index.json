@@ -1,0 +1,5 @@
+[
+  { "id": "leg-extension", "name": "Beinstrecker", "aliases": ["Leg Extension", "Beinstrecken"], "review": { "status": "draft" } },
+  { "id": "lying-leg-curl", "name": "Beinbeuger liegend", "aliases": ["Lying Leg Curl", "Leg Curl liegend"], "review": { "status": "draft" } },
+  { "id": "lat-pulldown", "name": "Latzug", "aliases": ["Lat Pulldown", "Lat Pull Down"], "review": { "status": "draft" } }
+]

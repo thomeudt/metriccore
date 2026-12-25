@@ -112,13 +112,29 @@ not deploy or access production data as part of this work.
   increment. Authentication may maintain identities or rotate tokens; training
   and plan reads do not persist changes.
 
-## Exercise registry, session model and movement pilot — design review
+## Exercise registry, session model and movement pilot — phased delivery
 
 - [Phase 0 architecture and migration proposal](session-model-proposal.md)
   records the verified baseline, versioned domain, coverage gate, migration,
   compatibility, rollback and proposed sequence.
-- Phase 3 is an optional frontend-only pilot independent of data migration;
-  its three draft visualizations must not appear in production before review.
+- Phase 3 is a frontend-only pilot independent of data migration; its three
+  draft visualizations must not appear in production before review. Optional
+  active-set guidance shares the preview tempo engine, is not a measurement
+  and never records repetitions automatically. Unapproved movements use
+  tempo-only guidance. See the [movement guide](movement-visualization.md).
+- Phase 1 must add a versioned, curated starter catalog of roughly 40–60
+  commonly performed, functionally distinct exercises across major muscle
+  groups and free weights, machines, cables and bodyweight. Provide German and
+  English names or aliases, primary and secondary muscles, equipment and
+  concise descriptions. The size limit does not apply to historical exercises.
+- Keep shared definitions declarative and version-controlled in MetricCore,
+  with a documented schema and CI validation of IDs, aliases and references.
+  Stable IDs and idempotent imports must preserve personal identities,
+  variations, settings and historical records. Never automatically map
+  ambiguous historical names. Animations are optional and require review.
+- The future frontend should provide selection, search, details and optional
+  visualization while continuing to accept custom names. Catalog maintenance
+  remains repository-level work; no catalog or animation editor is planned.
 - Phases 1, 2 and 4 require separately approved implementation. Each phase is
   a reviewable milestone with one PR per affected repository; no production
   migration, deployment or cross-phase work is authorized by this proposal.
