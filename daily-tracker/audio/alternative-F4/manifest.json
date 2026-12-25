@@ -1,0 +1,102 @@
+{
+  "language": "de-DE",
+  "voice": "Supertonic 3 F4 (sid 3)",
+  "speed": 1.0,
+  "steps": 16,
+  "method": "Each phrase was synthesised inside a German carrier sentence and cut at the pauses; best of several takes chosen by speech recognition and pitch/harmonicity measurements.",
+  "processing": "70 Hz high-pass, trimmed, 5 ms fade-in, 30 ms fade-out, constant gain to -18.0 LUFS, look-ahead limiter at -2 dBTP for isolated peaks only, no compressor",
+  "formats": {
+    "wav": "44.1 kHz, 24 bit, mono",
+    "mp3": "44.1 kHz, 96 kbit/s, mono"
+  },
+  "licence": {
+    "model": "Supertonic 3 (Supertone Inc.), via sherpa-onnx 2.0.4, int8 model of 2026-05-11, run offline",
+    "code_licence": "MIT",
+    "model_licence": "BigScience Open RAIL-M (use-based restrictions; not an OSI open-source licence)",
+    "output": "Per a mirror's summary of the licence, the licensor claims no rights in generated output; publishing it requires disclosing that it is machine-generated. Original licence text not read; check before publishing.",
+    "suggested_notice": "Voice prompts are machine-generated with Supertonic 3 (Supertone Inc.)."
+  },
+  "clips": [
+    {
+      "file": "ready.mp3",
+      "transcript": "Bereit.",
+      "duration_s": 0.6,
+      "loudness_lufs": -18.4,
+      "peak_dbtp": -2.9,
+      "recognised": "Bereit?",
+      "master": "ready.wav"
+    },
+    {
+      "file": "set-start.mp3",
+      "transcript": "Satz beginnen.",
+      "duration_s": 0.95,
+      "loudness_lufs": -18.7,
+      "peak_dbtp": -2.4,
+      "recognised": "Satz beginnen.",
+      "master": "set-start.wav"
+    },
+    {
+      "file": "concentric.mp3",
+      "transcript": "Heben.",
+      "duration_s": 0.53,
+      "loudness_lufs": -18.5,
+      "peak_dbtp": -3.2,
+      "recognised": "Heben.",
+      "master": "concentric.wav"
+    },
+    {
+      "file": "hold.mp3",
+      "transcript": "Halten.",
+      "duration_s": 0.56,
+      "loudness_lufs": -18.5,
+      "peak_dbtp": -2.4,
+      "recognised": "Halten.",
+      "master": "hold.wav"
+    },
+    {
+      "file": "eccentric.mp3",
+      "transcript": "Absenken.",
+      "duration_s": 0.97,
+      "loudness_lufs": -18.6,
+      "peak_dbtp": -2.4,
+      "recognised": "Absenken",
+      "master": "eccentric.wav"
+    },
+    {
+      "file": "set-complete.mp3",
+      "transcript": "Satz beendet.",
+      "duration_s": 1.13,
+      "loudness_lufs": -18.5,
+      "peak_dbtp": -2.4,
+      "recognised": "Satz beendet.",
+      "master": "set-complete.wav"
+    },
+    {
+      "file": "rest-ten-seconds.mp3",
+      "transcript": "Noch zehn Sekunden.",
+      "duration_s": 1.48,
+      "loudness_lufs": -18.4,
+      "peak_dbtp": -2.6,
+      "recognised": "Noch zehn Sekunden.",
+      "master": "rest-ten-seconds.wav"
+    },
+    {
+      "file": "next-set.mp3",
+      "transcript": "Nächster Satz.",
+      "duration_s": 1.02,
+      "loudness_lufs": -18.4,
+      "peak_dbtp": -2.4,
+      "recognised": "Nächster Satz",
+      "master": "next-set.wav"
+    },
+    {
+      "file": "workout-complete.mp3",
+      "transcript": "Training abgeschlossen.",
+      "duration_s": 1.32,
+      "loudness_lufs": -18.4,
+      "peak_dbtp": -2.4,
+      "recognised": "Training abgeschlossen.",
+      "master": "workout-complete.wav"
+    }
+  ]
+}
