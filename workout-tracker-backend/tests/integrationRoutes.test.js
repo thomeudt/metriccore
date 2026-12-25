@@ -123,6 +123,52 @@ describe("per-user encrypted Intervals.icu integration", () => {
     expect(JSON.stringify(response.body)).not.toContain("secret-api-key");
   });
 
+  test("opt-in UID upsert reconciles a lost response and isolates athletes", async () => {
+    for (const [user, athleteId] of [["owner", "athlete-1"], ["other", "athlete-2"]]) {
+      await request(app).put("/api/integrations/intervals").set("X-Test-User", user)
+        .send({ athleteId, apiKey: "secret-api-key" }).expect(200);
+    }
+    const events = new Map();
+    let responseLost = true;
+    fetchImpl.mockImplementation(async (url, options) => {
+      const providerUrl = new URL(url);
+      expect(providerUrl.searchParams.get("upsertOnUid")).toBe("true");
+      const body = JSON.parse(options.body);
+      const key = `${providerUrl.pathname}:${body.uid}`;
+      const id = events.get(key)?.id ?? events.size + 1;
+      events.set(key, { id, ...body });
+      if (responseLost) {
+        responseLost = false;
+        throw new Error("response lost after provider commit");
+      }
+      return { ok: true, status: 200, json: async () => ({ id }) };
+    });
+    const post = (user, xml) => request(app).post("/api/integrations/intervals/events?upsert=true")
+      .set("X-Test-User", user)
+      .send({ uid: "stable", date: "2026-12-24", name: "Test", zwo_xml: xml });
+
+    await post("owner", "<workout/>").expect(502);
+    await post("owner", "<workout/>").expect(200)
+      .expect(({ body }) => expect(body.id).toBe(1));
+    await post("owner", "<workout>updated</workout>").expect(200)
+      .expect(({ body }) => expect(body.id).toBe(1));
+    await post("other", "<workout/>").expect(200)
+      .expect(({ body }) => expect(body.id).toBe(2));
+    expect(events.size).toBe(2);
+    expect(events.get("/api/v1/athlete/athlete-1/events:stable").file_contents)
+      .toBe("<workout>updated</workout>");
+  });
+
+  test("rejects malformed upsert parameters before contacting Intervals", async () => {
+    for (const query of ["upsert=maybe", "upsert=true&upsert=false", "upsert=true&extra=1"]) {
+      await request(app).post(`/api/integrations/intervals/events?${query}`)
+        .set("X-Test-User", "owner")
+        .send({ uid: "stable", date: "2026-12-24", name: "Test", zwo_xml: "<workout/>" })
+        .expect(400);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   test.each(["RACE", "OTHER"])("rejects ambiguous %s category without making an upstream request", async (workoutType) => {
     await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
       .send({ athleteId: "athlete-1", apiKey: "secret-api-key", workoutType }).expect(200);

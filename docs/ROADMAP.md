@@ -20,14 +20,21 @@ not deploy or access production data as part of this work.
   initialization error even though their tests pass. Investigate that test
   blind spot separately; a production failure has not been established.
 
-## 2. Reliable workout scheduling — proposed next increment
+## 2. Reliable workout scheduling — ready for review
 
-- Verify Intervals.icu event creation, update, and UID behavior against the
-  documented provider contract and existing clients.
-- Design retry-safe scheduling and FTP rescheduling, including explicit partial
-  failures; disable any verified unsafe automatic rescheduling until safe.
-- Add realistic provider mocks and cross-repository regression tests. No live
-  provider writes or public-contract changes without separate approval.
+- Intervals documents opt-in `upsertOnUid` for event creation; the existing
+  create-only proxy could create duplicates on retries and FTP rescheduling.
+- Add backwards-compatible opt-in UID upsert to MetricCore and use it in
+  Zwift-MCP, report uncertain and partial writes, and disable automatic FTP
+  rescheduling before any FTP change.
+- Provider mocks exercise lost responses, repeat requests, isolation and FTP
+  scaling; each repository tests its side of the proxy contract.
+- Existing duplicate UIDs and simultaneous provider requests still need manual
+  review; provider-side atomicity has not been established. No live provider
+  writes or deployment were performed.
+- Update MetricCore before Zwift-MCP in any separately approved rollout. A new
+  MCP against an old backend is rejected before upload; an old MCP against a
+  new backend still uses create-only behavior.
 
 ## 3. Actuals data integrity
 
