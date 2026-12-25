@@ -328,9 +328,16 @@ paths:
       description: >
         Sends the ZWO file as a cycling event. WORKOUT and NOTE are supported;
         RACE and OTHER must be changed in integration settings before scheduling.
-        This creates an event without upserting by UID; check the calendar before
-        retrying an upload with an uncertain outcome.
+        With upsert=true, the provider updates an existing event with the same
+        UID, including overwriting manual changes. The default preserves
+        create-only behavior. Existing duplicate UIDs and concurrent provider
+        requests require manual review.
       x-required-scope: intervals:write
+      parameters:
+        - in: query
+          name: upsert
+          required: false
+          schema: { type: boolean, default: false }
       requestBody:
         required: true
         content:
@@ -346,7 +353,7 @@ paths:
                 zwo_xml: { type: string, minLength: 1, maxLength: 524288 }
       responses:
         '200':
-          description: Created provider event identifier
+          description: Created or, when upserting, updated provider event identifier
           content:
             application/json:
               schema:

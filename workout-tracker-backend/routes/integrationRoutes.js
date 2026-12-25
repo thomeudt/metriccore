@@ -264,7 +264,10 @@ function createIntegrationRouter(db, {
   router.post("/api/integrations/intervals/events", async (req, res) => {
     const user = await currentUser(req, res);
     if (!user) return;
-    if (!exactQuery(req.query)) return res.status(400).json({ error: "Query parameters are not supported" });
+    if (!exactQuery(req.query, ["upsert"]) ||
+        (req.query.upsert !== undefined && !["true", "false"].includes(req.query.upsert))) {
+      return res.status(400).json({ error: "Invalid upsert parameter" });
+    }
     const body = req.body;
     if (!exactObject(body, ["uid", "date", "name", "zwo_xml"]) ||
         !UID_PATTERN.test(body.uid || "") || !isDate(body.date) ||
@@ -287,7 +290,7 @@ function createIntegrationRouter(db, {
     }
     return proxy(req, res, config, `/athlete/${encodeURIComponent(config.athleteId)}/events`, {
       method: "POST",
-      query: { upsertOnUid: false },
+      query: { upsertOnUid: req.query.upsert === "true" },
       body: {
         uid: body.uid,
         start_date_local: `${body.date}T00:00:00`,

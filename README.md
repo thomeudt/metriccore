@@ -216,8 +216,14 @@ credentials, and `DELETE` removes them. Configure
 `METRICCORE_INTEGRATION_ENCRYPTION_KEY` before enabling credential storage.
 Scheduling ZWO files supports the `WORKOUT` and `NOTE` event types; `RACE` and
 `OTHER` must be changed before scheduling because they do not map directly to
-Intervals.icu categories. Uploads do not upsert by UID, so check the calendar
-before retrying an upload whose result is uncertain.
+Intervals.icu categories. `POST /api/integrations/intervals/events?upsert=true`
+upserts by UID: reusing a UID updates the existing event and can overwrite
+manual changes. Without this opt-in, the endpoint creates an event as before.
+Check the calendar for pre-existing duplicates or an uncertain result before
+retrying. Provider-side atomicity for simultaneous upserts has not been
+established. For a separately approved rollout, update MetricCore before
+Zwift-MCP: older MetricCore rejects the MCP's upsert request before upload,
+whereas an older MCP still uses create-only behavior.
 
 See [identity and integrations rollout](docs/identity-and-integrations-rollout.md)
 for the staged deployment, account-linking boundaries, backup guidance, and
