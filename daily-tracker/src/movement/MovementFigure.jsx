@@ -8,13 +8,41 @@ function Shape({ shape, ...props }) {
   if (shape.kind === "circle") {
     return <circle cx={shape.center[0]} cy={shape.center[1]} r={shape.radius} {...props} />;
   }
+  if (shape.kind === "ring") {
+    return <circle cx={shape.center[0]} cy={shape.center[1]} r={shape.radius} strokeWidth={shape.width} {...props} fill="none" />;
+  }
   return <rect x={shape.x} y={shape.y} width={shape.width} height={shape.height} {...props} />;
 }
 
+const TONES = {
+  ink: "var(--ink)", figure: "var(--figure)", far: "var(--figure-far)", muscle: "var(--gym)", surface: "var(--surface)",
+};
+
+function Layer({ tone, shapes }) {
+  if (tone === "axis") return shapes.map((shape, i) => <Shape key={i} shape={shape} fill="var(--surface)" stroke="var(--ink)" strokeWidth="1.5" />);
+  // Kontur der Zielposition: erst blau und breiter, dann mit dem Hintergrund gefuellt
+  const passes = tone === "ghost" ? [["muscle", 5], ["surface", 0]] : [[tone, 0]];
+  return passes.map(([color, extra]) => (
+    <g key={color} stroke={TONES[color]} fill={TONES[color]} strokeLinecap="round" strokeLinejoin="round">
+      {shapes.map((shape, i) => (
+        <Shape key={i} shape={!extra ? shape : shape.kind === "circle" ? { ...shape, radius: shape.radius + extra / 2 } : { ...shape, width: shape.width + extra }} />
+      ))}
+    </g>
+  ));
+}
+
 export default function MovementFigure({ exercise, position }) {
-  const { equipment, body, bodyFar, ghost, detail, muscle, axis } = exerciseGeometry(exercise, position);
+  const { layers, equipment, body, bodyFar, ghost, detail, muscle, axis } = exerciseGeometry(exercise, position);
+  const label = `${exercise.name}: aktuelle Position und Umriss der Zielposition`;
+  if (layers) {
+    return (
+      <svg viewBox="0 0 400 300" role="img" aria-label={label}>
+        {layers.map((layer, i) => <Layer key={i} {...layer} />)}
+      </svg>
+    );
+  }
   return (
-    <svg viewBox="0 0 400 300" role="img" aria-label={`${exercise.name}: aktuelle Position und Umriss der Zielposition`}>
+    <svg viewBox="0 0 400 300" role="img" aria-label={label}>
       <g stroke="var(--ink)" fill="var(--ink)" strokeLinecap="round" strokeLinejoin="round">
         {equipment.map((shape, i) => <Shape key={i} shape={shape} />)}
       </g>
