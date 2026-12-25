@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>MetricCore Bewegungskonzept</title>
+<meta name="claude:search" content="Interaktives Konzept für Übungsanimationen in der Trainings-App MetricCore. Man sieht Beinstrecker, Beinbeuger liegend und Latzug als flache geometrische Figur in Bewegung, wechselt Übung und Tempo, spult von Hand und sieht die Einbindung in zwei Handy-Ansichten. Blau, Grau und Schwarz, Bauhaus-Stil. Motion Design, Exercise Animation, Styleguide.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Tokens aus MetricCore index.css, ergänzt um zwei Figurtöne */
+:root{color-scheme:light dark;--ground:light-dark(#f1f2f4,#0e0f12);--surface:light-dark(#fff,#1c1e23);--ink:light-dark(#0c0d10,#f4f5f7);--on-ink:light-dark(#fff,#0e0f12);--muted:light-dark(#4a4f5a,#a9aeb9);--line:light-dark(#cdd1d8,#3a3e47);--gym:light-dark(#1d3fbb,#6e8cff);--on-gym:light-dark(#fff,#0e0f12);--fig:light-dark(#aab0bc,#69707f);--far:light-dark(#d3d7de,#434955)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.5 "Neue Haas Unica","Inter Tight","Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0}ul,ol{padding:0;list-style:none}
+h1{font-size:clamp(34px,5.4vw,52px);line-height:1.05;letter-spacing:-.03em;font-weight:600;text-wrap:balance}
+h2{font-size:clamp(27px,3.6vw,38px);line-height:1.1;letter-spacing:-.025em;font-weight:600;text-wrap:balance}
+h3{font-size:19px;line-height:1.3;font-weight:600}
+p{max-width:66ch}.quiet{color:var(--muted)}
+.band{padding:clamp(36px,5vw,68px) max(5vw,16px)}.in{max-width:1180px;margin:auto}
+.white{background:var(--surface)}
+button{font:inherit;font-weight:600;color:inherit;border-radius:0;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+svg{display:block;width:100%;height:auto}
+.seg{display:flex}.seg button{flex:1;min-height:46px;padding:0 10px;border:2px solid var(--ink);background:none;font-size:15px}.seg button+button{border-left:0}.seg [aria-pressed=true]{background:var(--ink);color:var(--on-ink)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{display:grid;gap:22px clamp(24px,4vw,56px)}
+.hero .lead{margin-top:14px}.hero .stage{background:var(--surface);padding:10px}
+.ctl{display:grid;gap:18px;align-content:start}
+.ctl label,.ctl .lab{display:block;font-size:15px;font-weight:600;margin-bottom:6px}
+.tempo{display:flex;height:44px;position:relative;border:2px solid var(--ink)}
+.tempo div{display:grid;place-items:center;font-size:13px;font-weight:600;overflow:hidden;white-space:nowrap;border-right:2px solid var(--ink)}.tempo div:nth-last-child(2){border-right:0}
+.tempo .on{background:var(--gym);color:var(--on-gym)}
+.tempo i{position:absolute;top:-8px;bottom:-8px;width:3px;background:var(--ink)}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--gym)}
+.go{min-height:52px;border:0;background:var(--ink);color:var(--on-ink)}
+.check{display:flex!important;align-items:center;gap:10px;min-height:44px;margin:0!important}.check input{width:22px;height:22px;accent-color:var(--gym)}
+@media(min-width:860px){.hero{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}.hero .top{grid-column:1/-1;display:grid;grid-template-columns:inherit;gap:inherit;align-items:end}.hero .lead{margin:0}}
+</style>
+<section class="band"><div class="in hero">
+  <div class="top">
+    <h1>Übungen als bewegte Geometrie</h1>
+    <p class="lead">Eine flache Figur aus wenigen Formen zeigt den Ablauf. Blau markiert den Zielmuskel, die Kontur zeigt, wohin die Bewegung führt. Sie läuft im Tempo aus deinem Plan.</p>
+  </div>
+  <figure class="stage"><svg id="main" viewBox="0 0 400 300" role="img" aria-label=""></svg></figure>
+  <div class="ctl">
+    <div><span class="lab">Übung</span><div class="seg" id="ex" role="group" aria-label="Übung"></div></div>
+    <div><span class="lab">Tempo</span><div class="seg" id="tp" role="group" aria-label="Tempo"></div></div>
+    <div><span class="lab" id="phase">Phase</span><div class="tempo" id="bar" aria-hidden="true"></div></div>
+    <div><label for="scrub">Von Hand bewegen</label><input id="scrub" type="range" min="0" max="1000" value="0"></div>
+    <label class="check" for="ghost"><input id="ghost" type="checkbox" checked>Zielposition als Kontur zeigen</label>
+    <button class="go" id="play" type="button">Anhalten</button>
+  </div>
+</div></section>
+
+<style>
+.verdict{display:grid;gap:28px clamp(24px,5vw,72px)}
+.cmp{width:100%;border-collapse:collapse;font-size:15px}.cmp th,.cmp td{padding:12px 14px 12px 0;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}.cmp thead th{border-bottom:2px solid var(--ink)}.cmp td:nth-child(2){font-weight:600}
+@media(max-width:640px){.cmp thead{display:none}.cmp tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}.cmp th,.cmp td{display:block;border:0;padding:2px 0}.cmp td::before{content:attr(data-l) ": ";font-weight:400;color:var(--muted)}}
+@media(min-width:860px){.verdict{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}}
+</style>
+<section class="band white"><div class="in verdict">
+  <div>
+    <h2>Empfehlung: programmatisch ja, 3D vorerst nein</h2>
+    <p style="margin-top:14px">Der Vorschlag, Bewegungen in Code zu definieren, ist richtig. Ein gerendertes 3D-Mannequin bringt aber eine zweite Bildsprache in eine App, die aus Quadrat, Kreis, Kontur und Fläche besteht.</p>
+    <p style="margin-top:12px">Dieselben Gelenkwinkel können später auch ein 3D-Modell antreiben. Der Einstieg in 2D verbaut also nichts.</p>
+  </div>
+  <table class="cmp">
+    <thead><tr><th>Kriterium</th><th>2D aus Gelenkdaten</th><th>3D aus Blender</th><th>KI-Video</th></tr></thead>
+    <tbody>
+      <tr><th>Passt zur App</th><td data-l="2D">Nutzt Farben und Zeichen direkt</td><td data-l="3D">Eigener Look mit Licht und Material</td><td data-l="KI-Video">Schwer einheitlich zu halten</td></tr>
+      <tr><th>Hell und Dunkel</th><td data-l="2D">Automatisch</td><td data-l="3D">Zwei Fassungen oder Transparenz</td><td data-l="KI-Video">Zwei Fassungen</td></tr>
+      <tr><th>Tempo aus dem Plan</th><td data-l="2D">Exakt, auch mit Pausen</td><td data-l="3D">Nur mit Tricks beim Abspielen</td><td data-l="KI-Video">Nur mit Tricks beim Abspielen</td></tr>
+      <tr><th>Korrektur</th><td data-l="2D">Winkel ändern, fertig</td><td data-l="3D">Winkel ändern, neu rendern</td><td data-l="KI-Video">Neu erzeugen und hoffen</td></tr>
+      <tr><th>Schwäche</th><td data-l="2D">Zeigt nur eine Ebene</td><td data-l="3D">Hoher Aufwand vor der ersten Übung</td><td data-l="KI-Video">Bewegung kann falsch sein</td></tr>
+    </tbody>
+  </table>
+</div></section>
+
+<style>
+.signs{display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));margin-top:30px}
+.signs svg{background:var(--surface);margin-bottom:12px}
+</style>
+<section class="band"><div class="in">
+  <h2>Die Zeichensprache der App gilt weiter</h2>
+  <ul class="signs" id="signs"></ul>
+  <p class="quiet" style="margin-top:26px">Rot kommt nie vor, es bleibt für Rad und Fehler reserviert. Keine Schatten, keine Verläufe, kein Gesicht, keine Kleidung.</p>
+</div></section>
+
+<style>
+.app{display:grid;gap:36px clamp(28px,5vw,64px)}
+.phones{display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+.phone{background:var(--ground);border:2px solid var(--ink);display:flex;flex-direction:column;height:600px;max-width:350px;width:100%;margin:auto}
+.phone .body{padding:16px;flex:1;overflow:hidden}
+.phone h3{font-size:24px;line-height:1.15;letter-spacing:-.02em}
+.sq{display:flex;gap:4px}.sq i{width:16px;height:16px;border:2px solid var(--gym)}.sq .d{background:var(--gym)}
+.cur{background:var(--surface);margin:12px -16px 0;padding:14px 16px 18px}
+.ttl{display:grid;grid-template-columns:minmax(0,1fr) 108px;gap:12px;align-items:start}
+.still{border:2px solid var(--line);background:none;padding:2px}
+.stp{display:grid;grid-template-columns:58px 1fr 58px;align-items:center;margin-top:14px;text-align:center}.stp b{height:54px;border:2px solid var(--ink);display:grid;place-items:center;font-size:28px;font-weight:500}.stp b:last-child{background:var(--ink);color:var(--on-ink)}.stp span{font-size:36px;font-weight:600;line-height:1.1}.stp small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
+.act{margin:0 16px 16px;min-height:54px;background:var(--gym);color:var(--on-gym);display:grid;place-items:center;font-weight:600}
+.sheet{background:var(--surface);border-top:2px solid var(--ink);margin-top:56px;flex:1;padding:12px 16px 16px;display:flex;flex-direction:column;gap:10px}
+.sheet .hd{display:flex;justify-content:space-between;gap:12px;align-items:start}.sheet ol{display:grid;gap:7px;font-size:15px;line-height:1.35}.sheet li{padding-left:20px;position:relative}.sheet li::before{content:"";position:absolute;left:0;top:5px;width:9px;height:9px;background:var(--gym)}
+.sheet .cl{margin-top:auto;min-height:50px;border:2px solid var(--ink);display:grid;place-items:center;font-weight:600}
+figcaption{margin:12px auto 0;max-width:350px;font-size:15px;color:var(--muted)}
+.rules{display:grid;gap:18px;align-content:start}
+@media(min-width:980px){.app{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}}
+</style>
+<section class="band white"><div class="in app">
+  <div class="rules">
+    <h2>Im Training zuerst der Satz, dann das Bild</h2>
+    <div><h3>Ruhig, bis du tippst</h3><p class="quiet">Neben dem Übungsnamen steht ein Standbild. Es zeigt Start und Ziel in einem Bild und bewegt sich nicht, während du Werte einträgst.</p></div>
+    <div><h3>Ein Tipp öffnet den Ablauf</h3><p class="quiet">Die Ansicht legt sich über die Eingabe, die Werte bleiben erhalten. Die Pause läuft weiter.</p></div>
+    <div><h3>Keine Lücke bei eigenen Übungen</h3><p class="quiet">Ohne passende Animation fehlt das Standbild einfach. Kein Platzhalter, kein falsches Ersatzbild.</p></div>
+    <div><h3>Bewegung ist abschaltbar</h3><p class="quiet">Ist am iPhone „Bewegung reduzieren“ aktiv, startet nichts von selbst. Der Ablauf bleibt über den Regler bedienbar.</p></div>
+  </div>
+  <div class="phones">
+    <figure><div class="phone"><div class="body">
+      <div class="sq"><i class="d"></i><i class="d"></i><i></i><i></i><i></i><i></i></div>
+      <p style="display:flex;justify-content:space-between;margin-top:6px;font-size:15px"><span>2 von 6 Sätzen</span><b>1:24</b></p>
+      <div class="cur"><div class="ttl"><div><h3 class="nm"></h3><p class="quiet" style="font-size:15px;margin-top:4px">Satz 3 von 3, Plan 10 bis 12 Wdh.</p></div><button class="still" id="open" type="button" aria-label="Ablauf in der rechten Ansicht abspielen"><svg id="still" viewBox="0 0 400 300" aria-hidden="true"></svg></button></div>
+        <div class="stp"><b>−</b><span>45<small>Kilogramm</small></span><b>+</b></div>
+        <div class="stp"><b>−</b><span>11<small>Wiederholungen</small></span><b>+</b></div>
+      </div></div><div class="act">Satz fertig</div></div>
+      <figcaption>Erfassen: Standbild neben dem Namen. „Satz fertig“ bleibt in Daumenreichweite. Beispielwerte.</figcaption></figure>
+    <figure><div class="phone"><div class="sheet"><div class="hd"><h3 class="nm"></h3></div><svg id="sheet" viewBox="0 0 400 300" role="img" aria-label="Ablauf der gewählten Übung"></svg><p style="font-weight:600;font-size:15px" id="mus"></p><ol id="cues"></ol><div class="cl">Zurück zum Satz</div></div></div>
+      <figcaption>Ablauf: groß, im geplanten Tempo, dazu drei kurze Hinweise.</figcaption></figure>
+  </div>
+</div></section>
+
+<style>
+.two{display:grid;gap:32px clamp(24px,5vw,64px);margin-top:28px}
+pre{margin:10px 0 0;padding:16px;background:var(--surface);overflow-x:auto;font:14px/1.55 ui-monospace,Menlo,Consolas,monospace}
+.copy{min-height:44px;padding:0 14px;border:2px solid var(--ink);background:none}
+.facts{display:grid;gap:18px}
+@media(min-width:860px){.two{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}}
+</style>
+<section class="band"><div class="in">
+  <h2>Eine Übung ist ein kleiner Datensatz</h2>
+  <div class="two">
+    <div><button class="copy" id="copy" type="button">Beispiel kopieren</button>
+<pre id="code">{
+  "id": "leg-extension",
+  "name": "Beinstrecker",
+  "aliases": ["Leg Extension", "Beinstrecken"],
+  "view": "side",
+  "machine": "leg-extension",
+  "muscles": { "primary": ["quadriceps"] },
+  "pose": { "hip": 0, "torso": -14 },
+  "motion": [
+    { "joint": "knee", "start": 95, "end": 8 }
+  ],
+  "cues": [
+    "Kniegelenk auf Höhe der Drehachse",
+    "Rücken bleibt an der Lehne",
+    "Kontrolliert ablassen"
+  ],
+  "review": { "status": "draft", "by": null }
+}</pre></div>
+    <div class="facts">
+      <div><h3>Eine Figur für alles</h3><p class="quiet">Körpermaße, Farben und Zeichenregeln liegen an einer Stelle. Eine Änderung wirkt auf jede Übung.</p></div>
+      <div><h3>Geräte als Baukasten</h3><p class="quiet">Sitz, Lehne, Hebel, Polster, Seilzug und Gewichtsblock sind einzelne Bauteile. Eine V-Squat oder eine zweite Beinpresse ist eine Variante, keine Neuzeichnung.</p></div>
+      <div><h3>Verknüpfung über Alias</h3><p class="quiet">Übungsnamen sind heute Freitext. Zugeordnet wird nur bei eindeutigem Treffer, gespeicherte Trainings bleiben unverändert.</p></div>
+      <div><h3>Tempo kommt aus dem Satz</h3><p class="quiet">„3011“ heißt hier: 3 Sekunden ablassen, 0 halten, 1 bewegen, 1 halten. Fehlt die Angabe oder ist sie unklar, gilt 2010.</p></div>
+      <div><h3>Zwei Ansichten reichen lange</h3><p class="quiet">Seitlich für Drücken, Ziehen, Beugen und Strecken. Von vorn für Seitheben und Abduktion. Erst wenn eine Übung in beiden unverständlich bleibt, lohnt sich 3D.</p></div>
+    </div>
+  </div>
+</div></section>
+
+<style>
+.steps{display:grid;gap:0;margin-top:28px;border-top:2px solid var(--ink)}
+.steps li{display:grid;gap:4px 32px;padding:18px 0;border-bottom:1px solid var(--line)}
+@media(min-width:760px){.steps li{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}}
+</style>
+<section class="band white"><div class="in">
+  <h2>Erst drei Übungen beweisen, dann erweitern</h2>
+  <ol class="steps">
+    <li><h3>Referenz filmen</h3><p>Beinstrecker, Beinbeuger liegend und Latzug an deinen Geräten, je drei Wiederholungen genau von der Seite. Die Videos dienen nur als Vorlage für Winkel und Proportionen und landen nicht in der App.</p></li>
+    <li><h3>Winkel abgleichen</h3><p>Start- und Endposition über das Standbild des Videos legen und korrigieren. Die Winkel auf dieser Seite sind geschätzt und noch nicht fachlich geprüft.</p></li>
+    <li><h3>Hinweise prüfen lassen</h3><p>Ein Sprachmodell darf Texte entwerfen. Sichtbar werden sie erst, wenn eine Person mit Trainingserfahrung sie freigegeben hat.</p></li>
+    <li><h3>Im Gym testen</h3><p>Der Pilot gilt als gelungen, wenn jemand die Übung ohne Text erkennt, der Zielmuskel sofort klar ist, „Satz fertig“ nicht verrutscht und die Ansicht auf dem iPhone flüssig läuft.</p></li>
+    <li><h3>Übungsfamilien ausbauen</h3><p>Danach Beinpresse und Kniebeuge, Rudern und Brustpresse, Curls und Trizepsdrücken, zuletzt die Frontansicht für Seitheben. Reihenfolge nach dem, was du am häufigsten trainierst.</p></li>
+  </ol>
+</div></section>
+
+<script>
+{
+const $=i=>document.getElementById(i),R=Math.PI/180;
+const add=(a,b,k=1)=>[a[0]+b[0]*k,a[1]+b[1]*k],pol=(o,l,d)=>[o[0]+l*Math.cos(d*R),o[1]+l*Math.sin(d*R)],mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),lerp=(a,b,t)=>a+(b-a)*t;
+const f=p=>p.map(v=>v.toFixed(1)).join(' ');
+const L=(a,b,w,c)=>`<path d="M${f(a)}L${f(b)}" stroke="var(--${c})" stroke-width="${w}" stroke-linecap="round" fill="none"/>`;
+const E=(a,b,w=4,c='ink')=>`<path d="M${f(a)}L${f(b)}" stroke="var(--${c})" stroke-width="${w}" stroke-linecap="square" fill="none"/>`;
+const C=(p,r,c)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${r}" fill="var(--${c})"/>`;
+const B=(x,y,w,h,c='ink')=>`<rect x="${x}" y="${y.toFixed(1)}" width="${w}" height="${h}" fill="var(--${c})"/>`;
+// Kontur einer Gliedmaße: außen Blau, innen Hintergrund
+const O=(a,b,w)=>L(a,b,w,'gym')+L(a,b,w-5,'surface');
+function ik(a,c,l1,l2,s){const dx=c[0]-a[0],dy=c[1]-a[1],d=Math.min(Math.hypot(dx,dy),l1+l2-.5),k=(l1*l1-l2*l2+d*d)/(2*d),h=Math.sqrt(Math.max(0,l1*l1-k*k)),ux=dx/d,uy=dy/d;return[a[0]+ux*k-uy*h*s,a[1]+uy*k+ux*h*s]}
+// Muskel als Segment auf einer Seite der Gliedmaße
+function M(a,b,s,h,t1=.08,t2=.92){const d=Math.hypot(b[0]-a[0],b[1]-a[1]),n=[-(b[1]-a[1])/d*s,(b[0]-a[0])/d*s],p=mix(a,b,t1),q=mix(a,b,t2);return`<path d="M${f(p)}C${f(add(mix(p,q,.15),n,h*1.3))} ${f(add(mix(p,q,.8),n,h*1.3))} ${f(q)}Z" fill="var(--gym)"/>`}
+function stack(x,y,t,lift=34){let s=E([x-6,y-96],[x-6,y+44],3)+E([x+42,y-96],[x+42,y+44],3);for(let i=0;i<7;i++)s+=B(x,y+i*6.4-(i<3?lift*t:0),36,5);return s+E([x+18,y-lift*t],[x+18,y-96],2)}
+const floor=E([10,284],[390,284],4);
+const S=76,T=80;
+const EX=[
+{id:'ext',name:'Beinstrecker',mus:'Zielmuskel: vorderer Oberschenkel',alt:'Figur sitzt im Beinstrecker und streckt die Unterschenkel aus den Knien nach vorn',
+ cues:['Kniegelenk auf Höhe der Drehachse einstellen','Rücken und Gesäß bleiben am Polster','Ohne Schwung strecken, langsam ablassen'],
+ draw(t,g){const hip=[168,190],kn=add(hip,[T,0]),sh=[143,98],leg=p=>{const a=lerp(95,8,p),an=pol(kn,S,a),n=[Math.sin(a*R),-Math.cos(a*R)];return{an,n,ft:add(an,n,24)}},c=leg(t),e=leg(1),pad=add(mix(kn,c.an,.84),c.n,20),hand=[196,196],el=ik(sh,hand,54,56,1);
+ return floor+stack(46,190,t)+E([64,94],[64,82],2)+E([64,82],[112,82],2)+E([112,82],[112,268],5)+E([112,268],[248,268],5)+E([232,268],[232,216],5)
+ +E([118,84],[146,204],11)+B(140,207,96,11)
+ +(g?O(kn,e.an,22)+O(e.an,e.ft,13):'')
+ +L(sh,hip,40,'fig')+C([152,58],19,'fig')+L(hip,kn,33,'fig')+L(kn,c.an,23,'fig')+L(c.an,c.ft,13,'fig')
+ +M(hip,kn,-1,lerp(15,19,t))+L(sh,el,17,'far')+L(el,hand,14,'far')
+ +E(kn,add(mix(kn,c.an,.84),c.n,20),4)+C(pad,10,'ink')+C(kn,7,'ink')+C(kn,3,'surface')}},
+{id:'curl',name:'Beinbeuger liegend',mus:'Zielmuskel: hinterer Oberschenkel',alt:'Figur liegt bäuchlings auf der Bank und zieht die Fersen zum Gesäß',
+ cues:['Knie knapp hinter der Polsterkante, auf Höhe der Achse','Hüfte bleibt auf der Bank','Polster knapp über der Ferse'],
+ draw(t,g){const hip=[178,172],kn=add(hip,[T,0]),sh=[86,172],leg=p=>{const a=lerp(6,-112,p),an=pol(kn,S,a),n=[Math.sin(a*R),-Math.cos(a*R)];return{an,n,ft:add(add(an,n,-20),[Math.cos(a*R),Math.sin(a*R)],9)}},c=leg(t),e=leg(1),pad=add(mix(kn,c.an,.86),c.n,20),hand=[108,236],el=ik(sh,hand,50,42,1);
+ return floor+stack(336,192,t)+E([354,96],[354,84],2)+B(58,193,184,12)+E([92,205],[92,280],5)+E([214,205],[214,280],5)+E([214,262],[330,262],5)+E([100,238],[118,238],5)
+ +(g?O(kn,e.an,22)+O(e.an,e.ft,13):'')
+ +L(sh,hip,38,'fig')+C([44,166],19,'fig')+L(hip,kn,33,'fig')+L(kn,c.an,23,'fig')+L(c.an,c.ft,13,'fig')
+ +M(hip,kn,-1,lerp(15,20,t))+L(sh,el,17,'far')+L(el,hand,14,'far')
+ +E(kn,pad,4)+C(pad,10,'ink')+C(kn,7,'ink')+C(kn,3,'surface')}},
+{id:'lat',name:'Latzug',mus:'Zielmuskel: breiter Rückenmuskel',alt:'Figur sitzt am Latzug und zieht die Stange von oben zur oberen Brust',
+ cues:['Oberschenkel fest unter das Polster','Ellbogen nach unten führen, Stange zur oberen Brust','Oberkörper ruhig halten, kein Schwung'],
+ draw(t,g){const hip=[150,214],kn=add(hip,[T,0]),an=[232,272],sh=[136,124],arm=p=>{const h=mix([176,28],[170,120],p);return{h,el:ik(sh,h,54,52,1)}},c=arm(t),e=arm(1);
+ return floor+E([310,14],[310,280],5)+E([174,14],[354,14],5)+stack(336,186,t,44)+E([354,90],[354,14],2)+E([176,16],[c.h[0],c.h[1]],2)
+ +B(118,231,82,11)+E([158,242],[158,280],6)+E([234,192],[310,192],5)+B(206,186,42,11)
+ +L(sh,hip,40,'fig')+C([148,82],19,'fig')
+ +M(add(sh,[2,4]),add(hip,[2,-6]),1,lerp(19,23,t),.02,.86)
+ +(g?O(e.el,e.h,15)+O(sh,e.el,18):'')
+ +L(hip,kn,32,'fig')+L(kn,an,22,'fig')+L(an,add(an,[24,2]),13,'fig')
+ +L(sh,c.el,18,'fig')+L(c.el,c.h,15,'fig')+B(c.h[0]-9,c.h[1]-9,18,18)}}
+];
+const TP=['3011','2010','4020'],names=['Ablassen','Halten','Bewegen','Halten'];
+let x=EX[0],tp=TP[0],u=0,run=!matchMedia('(prefers-reduced-motion:reduce)').matches,last=0;
+// Schleife beginnt mit der Bewegung: bewegen, oben halten, ablassen, unten halten
+const plan=()=>{const d=[...tp].map(Number);return[[2,d[2]],[3,d[3]],[0,d[0]],[1,d[1]]].filter(p=>p[1]>0)};
+const total=()=>plan().reduce((s,p)=>s+p[1],0);
+const ease=v=>(1-Math.cos(v*Math.PI))/2;
+function at(sec){let s=sec;for(const[k,d]of plan()){if(s<=d)return{k,t:k===2?ease(s/d):k===3?1:k===0?1-ease(s/d):0};s-=d}return{k:plan().at(-1)[0],t:0}}
+function frame(){const a=at(u*total());$('main').innerHTML=x.draw(a.t,$('ghost').checked);$('sheet').innerHTML=x.draw(a.t,true);
+ const ps=plan();[...$('bar').children].forEach((n,i)=>{if(n.tagName==='DIV')n.className=ps[i][0]===a.k?'on':''});$('bar').lastChild.style.left=`calc(${u*100}% - 1px)`;$('phase').textContent=`Phase: ${names[a.k]}`;if(document.activeElement!==$('scrub')||run)$('scrub').value=u*1000}
+function build(){for(const b of $('ex').children)b.setAttribute('aria-pressed',EX[+b.dataset.i]===x);for(const b of $('tp').children)b.setAttribute('aria-pressed',b.textContent===tp);
+ $('bar').innerHTML=plan().map(([k,d])=>`<div style="flex:${d} 0 0">${d} s</div>`).join('')+'<i></i>';
+ $('main').setAttribute('aria-label',x.alt);$('still').innerHTML=x.draw(0,true);$('mus').textContent=x.mus;$('cues').innerHTML=x.cues.map(c=>`<li>${c}</li>`).join('');document.querySelectorAll('.nm').forEach(n=>n.textContent=x.name);$('play').textContent=run?'Anhalten':'Abspielen';frame()}
+$('ex').innerHTML=EX.map((e,i)=>`<button type="button" data-i="${i}">${e.name}</button>`).join('');
+$('tp').innerHTML=TP.map(t=>`<button type="button">${t}</button>`).join('');
+$('ex').onclick=e=>{const b=e.target.closest('button');if(b){x=EX[+b.dataset.i];u=0;build()}};
+$('tp').onclick=e=>{const b=e.target.closest('button');if(b){tp=b.textContent;u=0;build()}};
+$('play').onclick=()=>{run=!run;last=0;build()};$('open').onclick=()=>{run=true;u=0;last=0;build();$('sheet').scrollIntoView({block:'center'})};
+$('scrub').oninput=e=>{run=false;u=e.target.value/1000;$('play').textContent='Abspielen';frame()};$('ghost').onchange=frame;
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('code').textContent);$('copy').textContent='Kopiert'}catch{$('copy').textContent='Bitte von Hand markieren'}};
+const G=(s,h,p)=>`<li><svg viewBox="0 0 240 130" aria-hidden="true">${s}</svg><h3>${h}</h3><p class="quiet">${p}</p></li>`;
+$('signs').innerHTML=G(L([60,65],[180,65],42,'fig')+M([60,65],[180,65],-1,24),'Blau ist der Zielmuskel','Immer genau eine Muskelgruppe. Beteiligte Muskeln stehen im Text, nicht im Bild.')
++G(L([60,90],[120,90],24,'fig')+L([120,90],[122,112],20,'fig')+O([120,90],[190,60],24),'Kontur ist das Ziel','Wie beim geplanten Training: offen heißt vorgesehen, gefüllt heißt da.')
++G(E([50,30],[50,110],10)+E([50,104],[150,104],10)+C([180,60],14,'ink')+E([110,60],[180,60],5)+C([110,60],10,'ink')+C([110,60],4,'surface'),'Schwarz ist das Gerät','Nur Teile, die man einstellen oder bewegen muss. Der helle Punkt zeigt die Drehachse.')
++G(L([70,34],[70,96],30,'far')+L([120,34],[120,96],30,'fig')+C([176,65],26,'fig'),'Grau ist der Körper','Zwei Töne trennen vorn und hinten. Keine Person, kein Geschlecht, kein Ideal.');
+function loop(n){if(run){if(last)u=(u+Math.min(.1,(n-last)/1000)/total())%1;last=n;frame()}requestAnimationFrame(loop)}
+build();requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
