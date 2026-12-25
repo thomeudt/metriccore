@@ -69,7 +69,7 @@ not deploy or access production data as part of this work.
 - Tests use synthetic provider responses only; no live provider writes or
   production deployments were performed.
 
-## 5. Domain validation — ready for review
+## 5. Domain validation — merged and deployed
 
 - Validate known actuals, daily-plan targets and measurements at write boundaries:
   reject negative quantities, sleep outside 0–24 hours and RPE outside 0–10.
@@ -85,7 +85,8 @@ not deploy or access production data as part of this work.
   from `workout-tracker-backend`. MCP-only changes are not automatically tested
   against MetricCore until a MetricCore CI run occurs.
 
-## Separate documentation cleanup
+## Separate documentation cleanup — ready for review
 
-- Make both repositories' READMEs clearer and more approachable in a separate
-  reviewable change, without mixing it into the reliability increments.
+- Give both repositories a clearer introduction and move detailed instructions
+  into linked guides without mixing documentation work into the reliability
+  increments.
