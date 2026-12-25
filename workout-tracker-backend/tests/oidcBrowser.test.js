@@ -67,6 +67,20 @@ describe("OIDC browser authorization code flow", () => {
     }
   });
 
+  test("limits auth requests without counting unrelated API traffic", async () => {
+    app.get("/api/probe", (_req, res) => res.sendStatus(204));
+    for (let i = 0; i < 35; i++) await agent.get("/api/probe").expect(204);
+    for (let i = 0; i < 30; i++) await agent.get("/auth/config").expect(200);
+    await agent.get("/auth/config").expect(429);
+  });
+
+  test("rate limits account linking independently of unrelated API traffic", async () => {
+    app.get("/api/probe", (_req, res) => res.sendStatus(204));
+    for (let i = 0; i < 35; i++) await agent.get("/api/probe").expect(204);
+    for (let i = 0; i < 30; i++) await agent.post("/api/auth/link/google").expect(401);
+    await agent.post("/api/auth/link/google").expect(429);
+  });
+
   test("uses PKCE, state and nonce; validates ID token before creating an HTTP-only session", async () => {
     process.env.OIDC_ADMIN_GROUPS = "metriccore-admins";
     const jwk = pair.publicKey.export({ format: "jwk" });

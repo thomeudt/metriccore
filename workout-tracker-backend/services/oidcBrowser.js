@@ -59,7 +59,7 @@ function safeEqual(left, right) {
 
 function createOidcRouter(db) {
   const router = require("express").Router();
-  router.use(createRateLimiter({ limit: 30 }));
+  router.use("/auth", createRateLimiter({ limit: 30 }));
 
   router.get("/auth/config", (_req, res) => {
     res.set("Cache-Control", "no-store").json({

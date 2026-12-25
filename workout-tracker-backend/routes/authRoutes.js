@@ -10,7 +10,7 @@ const {
 
 function createAuthRouter(db) {
   const router = express.Router();
-  router.use(createRateLimiter({ limit: 30 }));
+  router.use(["/auth", "/api/auth"], createRateLimiter({ limit: 30 }));
 
   router.get("/auth/session", async (req, res) => {
     try {
