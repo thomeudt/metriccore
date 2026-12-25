@@ -32,6 +32,8 @@ const actualRules = {
   "body.quads_50_R_cm": null,
   "body.calves_max_L_cm": null,
   "body.calves_max_R_cm": null,
+  "body.calves_L_cm": null,
+  "body.calves_R_cm": null,
   "body.shoulders_cm": null,
   "body.chest_cm": null,
   "body.waist_cm": null,
