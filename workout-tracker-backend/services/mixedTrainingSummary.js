@@ -2,6 +2,10 @@ const { measuredNumber } = require("./mixedActuals");
 
 const cycling = new Set(["ride", "cycling", "bike", "rad"]);
 const strength = new Set(["strength", "gym", "kraft"]);
+const classifySport = (sport) => {
+  const normalized = sport.trim().toLowerCase();
+  return cycling.has(normalized) ? "ride" : strength.has(normalized) ? "strength" : "other";
+};
 
 function signedNumber(value) {
   if ((typeof value !== "number" && typeof value !== "string") ||
@@ -22,9 +26,8 @@ function summarize(rows, start, end) {
     let sessions;
     if (row.source === "v2") {
       sessions = row.data.sessions.map((session) => {
-        const sport = session.sport.trim().toLowerCase();
         return {
-          kind: cycling.has(sport) ? "ride" : strength.has(sport) ? "strength" : "other",
+          kind: classifySport(session.sport),
           duration: session.duration_min, values: session.measured, sets: session.sets,
         };
       });
@@ -96,4 +99,4 @@ function mixedTrainingSummary(rows, end) {
   return { week: summarize(rows, shift(end, -6), end), month: summarize(rows, shift(end, -29), end) };
 }
 
-module.exports = { mixedTrainingSummary };
+module.exports = { mixedTrainingSummary, classifySport };

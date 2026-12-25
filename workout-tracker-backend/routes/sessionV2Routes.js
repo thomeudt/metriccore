@@ -8,6 +8,12 @@ const { getIntervalsConfig } = require("../services/integrationConfigStore");
 const { requestIntervals } = require("../services/intervalsRequest");
 
 const activeWorkoutOperations = new Set();
+function validReviewedOperation(value) {
+  return value === undefined || value === null ||
+    (typeof value === "object" && !Array.isArray(value) &&
+      Object.keys(value).length === 2 && typeof value.operation_id === "string" && !!value.operation_id &&
+      ["prepared", "inflight", "uncertain", "failed", "completed", "released"].includes(value.state));
+}
 
 function revision(req) {
   const header = req.get("If-Match");
@@ -43,7 +49,14 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
   });
 
   router.get("/capabilities", (_req, res) => {
-    res.json({ versions: ["DAY_PLAN v2", "DAILY_ACTUALS v2"], import_idempotency: true });
+    res.json({
+      versions: ["DAY_PLAN v2", "DAILY_ACTUALS v2"],
+      import_idempotency: true,
+      write_access: "experimental",
+      write_operations: Object.fromEntries([
+        "plan", "actual", "import", "workout_link", "move", "workout_sync", "workout_recovery",
+      ].map((operation) => [operation, "experimental"])),
+    });
   });
   router.get("/export", async (_req, res) => {
     res.json(await store.exportDays(db, res.locals.userId));
@@ -103,18 +116,26 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     res.json({ operation: await store.workoutSyncStatus(db, res.locals.userId, req.params.sessionId) });
   });
   router.post("/plans/:date/sessions/:sessionId/workout-sync", async (req, res) => {
-    if (!req.body || Object.keys(req.body).length !== 1 || req.body.confirmed !== true) {
-      return res.status(400).json({ error: "Explicit confirmation is required." });
+    if (!req.body || Object.keys(req.body).some((key) => !["confirmed", "athlete_id", "workout_type", "reviewed_operation"].includes(key)) ||
+        req.body.confirmed !== true || (req.body.athlete_id !== undefined &&
+        (typeof req.body.athlete_id !== "string" || !req.body.athlete_id)) ||
+        (req.body.workout_type !== undefined && !["WORKOUT", "NOTE"].includes(req.body.workout_type)) ||
+        !validReviewedOperation(req.body.reviewed_operation)) {
+      return res.status(400).json({ error: "Explicit confirmation and a valid reviewed account are required." });
     }
     const expected = revision(req);
     const config = await loadIntervalsConfig(db, res.locals.userId);
     if (!config) return res.status(404).json({ error: "Intervals.icu is not configured." });
+    if ((req.body.athlete_id !== undefined && config.athleteId !== req.body.athlete_id) ||
+        (req.body.workout_type !== undefined && config.workoutType !== req.body.workout_type)) {
+      return res.status(409).json({ error: "Intervals account or workout type changed; review the upload again." });
+    }
     if (!["WORKOUT", "NOTE"].includes(config.workoutType)) {
       return res.status(400).json({ error: "Intervals.icu workout type must be Workout or Note." });
     }
     await ensurePlannerSchema(db);
     const op = await store.beginWorkoutSync(db, res.locals.userId, req.params.date, req.params.sessionId,
-      expected, config.athleteId, config.workoutType);
+      expected, config.athleteId, config.workoutType, req.body.reviewed_operation);
     activeWorkoutOperations.add(op.operation_id);
     try {
       if (op.event_id != null) {
@@ -160,7 +181,9 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     }
   });
   router.post("/plans/:date/sessions/:sessionId/workout-sync/delete", async (req, res) => {
-    if (!req.body || Object.keys(req.body).length !== 4 || req.body.confirmed !== true ||
+    if (!req.body || Object.keys(req.body).some((key) =>
+        !["confirmed", "uid", "athlete_id", "event_id", "reviewed_operation"].includes(key)) ||
+        req.body.confirmed !== true || !validReviewedOperation(req.body.reviewed_operation) ||
         typeof req.body.uid !== "string" || !req.body.uid || typeof req.body.athlete_id !== "string" ||
         !req.body.athlete_id ||
         !Number.isSafeInteger(req.body.event_id) || req.body.event_id < 1) {
@@ -173,7 +196,7 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     }
     await ensurePlannerSchema(db);
     const op = await store.beginWorkoutDeletion(db, res.locals.userId, req.params.date, req.params.sessionId,
-      revision(req), config.athleteId, config.workoutType, req.body.uid, req.body.event_id);
+      revision(req), config.athleteId, config.workoutType, req.body.uid, req.body.event_id, req.body.reviewed_operation);
     activeWorkoutOperations.add(op.operation_id);
     try {
       const eventPath = `/athlete/${encodeURIComponent(config.athleteId)}/events/${op.event_id}`;
@@ -227,13 +250,19 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     return res.json({ released: true, external_outcome: "unknown" });
   });
   router.post("/plans/:date/sessions/:sessionId/workout-sync/reconcile", async (req, res) => {
-    if (!req.body || Object.keys(req.body).length !== 2 || req.body.confirmed !== true ||
+    if (!req.body || Object.keys(req.body).some((key) => !["confirmed", "event_id", "operation_id"].includes(key)) ||
+        req.body.confirmed !== true ||
+        (req.body.operation_id !== undefined &&
+          (typeof req.body.operation_id !== "string" || !req.body.operation_id)) ||
         !Number.isSafeInteger(req.body.event_id) || req.body.event_id < 1) {
       return res.status(400).json({ error: "Explicit confirmation and an event ID are required." });
     }
     const op = await store.workoutSyncStatus(db, res.locals.userId, req.params.sessionId);
     if (!op || op.date !== req.params.date || op.state !== "uncertain") {
       return res.status(409).json({ error: "No unresolved synchronization exists for this session." });
+    }
+    if (req.body.operation_id !== undefined && req.body.operation_id !== op.operation_id) {
+      return res.status(409).json({ error: "The operation changed; review its status again." });
     }
     if (activeWorkoutOperations.has(op.operation_id)) {
       return res.status(409).json({ error: "This operation is still active in this server process." });

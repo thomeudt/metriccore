@@ -33,8 +33,15 @@ const put = (path, body, rev = "0") => api.put(`/api/v2/sessions${path}`)
 
 test("requires authentication and revisions while isolating linked plan and actual days", async () => {
   await api.get("/api/v2/sessions/capabilities").expect(401);
-  await get("/capabilities").expect(200).expect(({ body }) =>
-    expect(body.versions).toContain("DAY_PLAN v2"));
+  await get("/capabilities").expect(200).expect(({ body }) => {
+    expect(body.versions).toContain("DAY_PLAN v2");
+    expect(body.write_access).toBe("experimental");
+    expect(body.write_operations).toEqual({
+      plan: "experimental", actual: "experimental", import: "experimental",
+      workout_link: "experimental", move: "experimental", workout_sync: "experimental",
+      workout_recovery: "experimental",
+    });
+  });
   await api.put(`/api/v2/sessions/plans/${date}`).set("X-Test-User", "one").send(plan).expect(400);
   await put(`/plans/${date}`, plan, "bad").expect(400);
   const saved = await put(`/plans/${date}`, plan).expect(200);
@@ -105,8 +112,16 @@ test("synchronizes two cycling sessions with distinct event identities and revis
     .post(`/api/v2/sessions/plans/${date}/sessions/${id}/workout-sync`)
     .set("X-Test-User", "one").set("If-Match", String(rev)).send(body);
   await sync("ride-1", saved.revision, {}).expect(400);
+  await sync("ride-1", saved.revision,
+    { confirmed: true, athlete_id: "different", workout_type: "WORKOUT" }).expect(409);
+  await sync("ride-1", saved.revision,
+    { confirmed: true, athlete_id: "athlete", workout_type: "NOTE" }).expect(409);
+  await sync("ride-1", saved.revision,
+    { confirmed: true, reviewed_operation: { operation_id: "stale", state: "completed" } }).expect(409);
   expect(fetchImpl).not.toHaveBeenCalled();
-  const first = (await sync("ride-1", saved.revision).expect(200)).body;
+  const first = (await sync("ride-1", saved.revision,
+    { confirmed: true, athlete_id: "athlete", workout_type: "WORKOUT", reviewed_operation: null }).expect(200)).body;
+  await sync("ride-1", first.revision, { confirmed: true, reviewed_operation: null }).expect(409);
   await sync("ride-2", saved.revision).expect(409);
   const second = (await sync("ride-2", first.revision).expect(200)).body;
   expect(calls).toHaveLength(2);
@@ -137,6 +152,9 @@ test("blocks uncertain retries and only reconciles the exact verified event", as
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const reconcile = () => api.post(`/api/v2/sessions${path}/reconcile`).set("X-Test-User", "one")
       .send({ confirmed: true, event_id: 17 });
+    await api.post(`/api/v2/sessions${path}/reconcile`).set("X-Test-User", "one")
+      .send({ confirmed: true, event_id: 17, operation_id: "stale" }).expect(409);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
     const event = { id: 17, uid: status.uid, start_date_local: `${date}T00:00:00`,
       name: "Synthetic ride", category: "WORKOUT" };
     fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => event })
@@ -283,6 +301,7 @@ test("deletes only the reviewed event after approval, preserving the local worko
   await remove({ uid, event_id: 25, athlete_id: "other", confirmed: true }).expect(409);
   await remove({ uid, event_id: 26, confirmed: true }).expect(409);
   await remove({ uid, event_id: 25, confirmed: true }, linked.revision).expect(409);
+  await remove({ uid, event_id: 25, confirmed: true, reviewed_operation: null }).expect(409);
   await run(db, "UPDATE session_v2_workout_sync SET athlete_id='previous-account' WHERE user_id='one'");
   await remove({ uid, event_id: 25, confirmed: true }).expect(409);
   await run(db, "UPDATE session_v2_workout_sync SET athlete_id='athlete' WHERE user_id='one'");

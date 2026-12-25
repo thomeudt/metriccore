@@ -16,9 +16,9 @@ paths:
     get:
       operationId: getSessionV2Capabilities
       summary: Experimental session capabilities (disabled by default)
-      description: Available only when METRICCORE_SESSION_V2_EXPERIMENTAL is true. For isolated synthetic testing only.
+      description: Available only when METRICCORE_SESSION_V2_EXPERIMENTAL is true. For isolated synthetic testing only. The write_access and per-operation write_operations fields are experimental; they are not production approval.
       responses:
-        '200': { description: Supported versions and import idempotency }
+        '200': { description: Supported versions, import idempotency and experimental write access }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '503': { description: Session storage is unavailable }
 
@@ -145,7 +145,11 @@ paths:
               type: object
               additionalProperties: false
               required: [confirmed]
-              properties: { confirmed: { const: true } }
+              properties:
+                confirmed: { const: true }
+                athlete_id: { type: string, minLength: 1, description: Optional reviewed account; a mismatch prevents upload. }
+                workout_type: { enum: [WORKOUT, NOTE], description: Optional reviewed provider category; a mismatch prevents upload. }
+                reviewed_operation: { $ref: '#/components/schemas/ReviewedWorkoutOperation' }
       responses:
         '200': { description: Confirmed plan day and revision }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -179,6 +183,7 @@ paths:
               properties:
                 confirmed: { const: true }
                 event_id: { type: integer, minimum: 1 }
+                operation_id: { type: string, minLength: 1, description: Optional reviewed operation ID; a mismatch prevents reconciliation. }
       responses:
         '200': { description: Confirmed plan day and revision }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -214,6 +219,7 @@ paths:
                 athlete_id: { type: string }
                 uid: { type: string }
                 event_id: { type: integer, minimum: 1 }
+                reviewed_operation: { $ref: '#/components/schemas/ReviewedWorkoutOperation' }
       responses:
         '200': { description: Confirmed plan day and revision; local workout is retained }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -2392,7 +2398,10 @@ paths:
         training data. For historical reference dates, actuals and measurements
         are excluded because recording and update times cannot be reconstructed
         reliably. Future reference dates are rejected. Current plans and FTP are
-        not historical snapshots.
+        not historical snapshots. V1 and v2 are read without conversion; v2
+        sessions include explicit plan and provider identities only. Legacy
+        strength aggregates and v2 sessions are reported separately. Duplicate
+        actual dates are excluded, and coverage and truncation are disclosed.
       x-required-scope: metriccore:read
       parameters:
         - name: date
@@ -2851,6 +2860,16 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    ReviewedWorkoutOperation:
+      description: Optional reviewed operation ID and state, or null if no operation existed. A change prevents the action.
+      oneOf:
+        - type: 'null'
+        - type: object
+          additionalProperties: false
+          required: [operation_id, state]
+          properties:
+            operation_id: { type: string, minLength: 1 }
+            state: { enum: [prepared, inflight, uncertain, failed, completed, released] }
     SessionV2Move:
       type: object
       required: [destination, targetRevision, swap]

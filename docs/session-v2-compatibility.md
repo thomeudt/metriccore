@@ -1,7 +1,7 @@
 # Session v2 workflow assessment
 
-Assessment of the code in this branch and Zwift-MCP `0d5ea06`, using synthetic
-tests only. "Partial" means a v2 capability exists but does not yet replace the
+Assessment of the MS4 worktrees, using synthetic tests only. "Partial" means a
+v2 capability exists but does not yet replace the
 corresponding complete v1 workflow. It is not a production-readiness claim.
 
 | Workflow | v2 support | Evidence and remaining gap |
@@ -10,13 +10,13 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
 | Masterplan and periodization | Supported | The planner can explicitly select an owned `strategy_ref` revision and optional phase. Reading the dashboard can initialize a first masterplan revision, as the UI explains. |
 | Training recording | Supported | V1 and v2 use the same recording navigation and tabs, with format-specific adapters. Saved planned sessions can be started explicitly without treating prescriptions as measurements; mixed plan/actual formats remain independently editable. V2 day changes autosave with revision checks; unfinished logger and exercise-picker drafts suspend autosave. |
 | SetLogger and Active Set | Supported with explicit ambiguity limits | V2 uses the existing [SetLogger](../daily-tracker/src/components/SetLogger.jsx) and [Active Set](../daily-tracker/src/movement/ActiveSetView.jsx) through an adapter, with explicit values and revision-checked day saves. Unclear names and non-kg loads require the set details editor. Mixed history suggestions require matching personal exercise identities; historical loads also require matching explicit conventions and labels. Ambiguous same-day sessions disable suggestions for the affected identity. |
-| Exercise catalog and variants | Partial | The v2 editor and store accept catalog and personal exercise identities, validating references. MCP lacks the complete registry-query workflow required to select identities reliably. |
-| Workout scheduling | Supported in the v2 editor with explicit recovery limits | Separate cycling sessions have local links, move/swap previews and explicitly confirmed Intervals uploads, updates and deletions. Uncertain results block retries; matching provider events can be reconciled. A manually authorized release is available with the residual risk below. [MCP tools](https://github.com/thomeudt/zwift-mcp/blob/0d5ea06/src/mcp/tools.ts) do not yet implement this lifecycle. |
+| Exercise catalog and variants | Supported | The v2 editor and store accept catalog and personal exercise identities, validating references. MCP can read the complete catalog, variants and user-scoped personal exercises without inferring identities from names. |
+| Workout scheduling | Supported in the v2 editor and MCP worktree with explicit recovery limits | Separate cycling sessions have local links, move/swap previews and explicitly confirmed Intervals uploads, updates and deletions. MCP previews the exact workout and account and binds approval to the plan revision and operation state. Uncertain results block retries; matching provider events can be reconciled. A manually authorized release has the residual risk below. |
 | Nutrition and supplements | Supported | Normal recording exposes known [day fields](../daily-tracker/src/helpers/sessionDayFields.js), preserves other fields, and previews an explicitly requested nutrition estimate before applying it. The estimate sends meal descriptions to the configured external service. |
 | Morning check and body measurements | Supported | Known observations are editable in normal recording and visible in mixed history and weight statistics; missing values remain unknown. |
 | Dashboard, history and statistics | Supported with explicit ambiguity limits | [Week](../daily-tracker/src/views/SessionWeek.jsx) and [timeline](../daily-tracker/src/views/SessionTimeline.jsx) display both formats and separate sessions. Mixed weight, nutrition and 7/30-day training summaries use user-scoped snapshots and reject ambiguous same-day actuals. Legacy zero placeholders are unknown in mixed nutrition and ride metrics; explicit v2 zero remains a value. The existing muscle-group approximation uses legacy names and, for v2, explicit catalog IDs and coarse current catalog muscle groups; unrecognized identities are reported and some fine-grained groups remain unavailable. Timeline pagination is not a cross-request snapshot. |
-| Coaching context | Partial | [Coaching context](../workout-tracker-backend/services/coachingContext.js) reads legacy plans and actuals and fails closed on overlapping v2 days; it does not yet summarize v2 sessions or plan/actual links. |
-| MCP and approval app | Partial | Versioned read, save, import, link and move tools exist, but [approval UI](https://github.com/thomeudt/zwift-mcp/blob/0d5ea06/src/ui/approval.ts) is v1-only. Capabilities do not distinguish experimental and approved production writes and do not automatically block experimental writes. |
+| Coaching context | Supported with explicit ambiguity limits | [Coaching context](../workout-tracker-backend/services/coachingContext.js) reads both formats, excludes ambiguous actual dates, and reports multiple v2 sessions, explicit plan/actual and provider identities, known observations and mixed training summaries. Legacy strength progression remains separate from v2; historical actuals remain excluded. MCP composition and cross-repository behavior have isolated synthetic coverage. |
+| MCP and approval app | Supported in worktrees; review pending | Versioned read, save, import, link, move and workout lifecycle tools exist. The v2 plan approval card displays the complete old and proposed plans and saves only after confirmation. The backend advertises experimental writes per operation; MCP blocks those by default and fails closed when a capability or version is absent. Its explicit test-only opt-in is not production approval. |
 | Import, export, backup and restore | Partial | Session export includes v1/v2 day data but explicitly is **not a restorable backup**. Legacy imports use a revision-checked preview and cannot replace v2 actuals. [Backup/restore guidance](identity-and-integrations-rollout.md) and isolated tests exist, but a full v2 restore rehearsal and migration tool are still required. |
 
 ## Integrity and compatibility limits
@@ -83,8 +83,8 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
   delayed writes can still overwrite changes or create duplicates. The server
   rejects release while the operation is active in its own process but cannot
   detect activity in other processes. The v2 editor shows this warning and
-  reports the outcome as unknown. Do not retry blindly. End-to-end MCP support
-  is tracked separately.
+  reports the outcome as unknown. Do not retry blindly. MCP lifecycle tools
+  in the worktree follow the same limits.
 - Full restore with uploads, keys, identities, provider associations and
   idempotency records, plus a migration dry run and isolated restore rehearsal,
   remain release blockers. No production data was accessed for this assessment.
