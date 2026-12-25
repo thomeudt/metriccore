@@ -1,6 +1,7 @@
 // src/GymSection.jsx
 import React from "react";
 import SetLogger from "../components/SetLogger.jsx";
+import GymFeedbackFields from "../components/GymFeedbackFields.jsx";
 
 function GymSection({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart, getJson, postJson, putJson }) {
   if (!gym) return null;
@@ -149,80 +150,7 @@ function GymSection({ gym, date, history, onNestedChange, onActualsChange, onSet
       </div>
       </details>
 
-      <div className="form-grid" style={{ marginTop: "12px" }}>
-        <div className="form-group">
-          <label>RPE (0-10)</label>
-          <input
-            type="number" inputMode="decimal"
-            min="0"
-            max="10"
-            step="0.5"
-            value={gym.RPE}
-            onChange={(e) =>
-              onNestedChange(["gym", "RPE"], parseFloat(e.target.value || 0))
-            }
-          />
-        </div>
-        <div className="form-group">
-          <label>Achilles (0-10)</label>
-          <input
-            type="number" inputMode="decimal"
-            min="0"
-            max="10"
-            step="1"
-            value={gym.feels.achilles_0_10}
-            onChange={(e) =>
-              onNestedChange(
-                ["gym", "feels", "achilles_0_10"],
-                parseInt(e.target.value || 0, 10)
-              )
-            }
-          />
-        </div>
-        <div className="form-group">
-          <label>Knie (0-10)</label>
-          <input
-            type="number" inputMode="decimal"
-            min="0"
-            max="10"
-            step="1"
-            value={gym.feels.knee_0_10}
-            onChange={(e) =>
-              onNestedChange(
-                ["gym", "feels", "knee_0_10"],
-                parseInt(e.target.value || 0, 10)
-              )
-            }
-          />
-        </div>
-        <div className="form-group">
-          <label>Schulter (0-10)</label>
-          <input
-            type="number" inputMode="decimal"
-            min="0"
-            max="10"
-            step="1"
-            value={gym.feels.shoulder_0_10}
-            onChange={(e) =>
-              onNestedChange(
-                ["gym", "feels", "shoulder_0_10"],
-                parseInt(e.target.value || 0, 10)
-              )
-            }
-          />
-        </div>
-      </div>
-
-      <div className="form-group" style={{ marginTop: "8px" }}>
-        <label>Notizen zum Pump und zur Einheit</label>
-        <textarea
-          rows="2"
-          value={gym.pump_notes}
-          onChange={(e) =>
-            onNestedChange(["gym", "pump_notes"], e.target.value)
-          }
-        />
-      </div>
+      <GymFeedbackFields values={gym} onChange={(path, value) => onNestedChange(["gym", ...path], value)} />
     </section>
   );
 }

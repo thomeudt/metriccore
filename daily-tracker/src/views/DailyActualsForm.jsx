@@ -6,16 +6,9 @@ import GymSection from "./GymSection.jsx";
 import RideSection from "./RideSection.jsx";
 import SuppsSection from "./SuppsSection.jsx";
 import NutritionSection from "./NutritionSection.jsx";
-import { fmtDayMonth, fmtWeekday, fmtWeekdayShort } from "../helpers/format.js";
+import EntryFormShell from "../components/EntryFormShell.jsx";
 
 const SAVE_TEXT = { saving: "Speichert …", saved: "Gespeichert" };
-
-const TABS = [
-  { key: "morning", label: "Morgen" },
-  { key: "gym", label: "Gym" },
-  { key: "ride", label: "Rad" },
-  { key: "food", label: "Essen" },
-];
 
 function DailyActualsForm({
   dailyActuals,
@@ -44,18 +37,7 @@ function DailyActualsForm({
   const pickTab = onFocusChange ?? setLocalTab;
   const isoDate = dailyActuals.date || "";
 
-  return (
-    <div className={`page form-page is-${tab}`}>
-      <header className="form-head">
-        <button type="button" className="icon-button" aria-label="Schließen" onClick={onClose}>
-          <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3 3l16 16M19 3L3 19" /></svg>
-        </button>
-        <h1>
-          {isoDate ? <><span className="wide-only">{fmtWeekday(isoDate)}, </span><span className="narrow-only">{fmtWeekdayShort(isoDate)}, </span>{fmtDayMonth(isoDate)}</> : "Tag erfassen"}
-        </h1>
-        <span className="save-state" role="status">{SAVE_TEXT[saveState]}</span>
-      </header>
-
+  const notices = <>
       {saveState === "error" ? (
         <p className="notice is-error" role="alert">
           Speichern nicht vollständig abgeschlossen. Deine Eingaben sind noch hier, lade die Seite nicht neu.{" "}
@@ -75,13 +57,11 @@ function DailyActualsForm({
           Sichere sie und öffne den Tag erneut, um den Speicherstand zu prüfen.
         </p>
       ) : null}
+    </>;
 
-      <div className="segmented form-tabs" role="group" aria-label="Bereich">
-        {TABS.map((t) => (
-          <button key={t.key} type="button" aria-pressed={t.key === tab} onClick={() => pickTab(t.key)}>{t.label}</button>
-        ))}
-      </div>
-
+  return (
+    <EntryFormShell date={isoDate} tab={tab} onPickTab={pickTab} onClose={onClose}
+      saveStatus={SAVE_TEXT[saveState]} notices={notices}>
       {tab === "morning" ? (
         <>
           <GeneralDataSection dailyActuals={dailyActuals} onNestedChange={onNestedChange} />
@@ -112,7 +92,7 @@ function DailyActualsForm({
           <SuppsSection supps={dailyActuals.supps} onNestedChange={onNestedChange} />
         </>
       ) : null}
-    </div>
+    </EntryFormShell>
   );
 }
 

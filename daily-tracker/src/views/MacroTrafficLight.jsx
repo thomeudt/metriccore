@@ -26,12 +26,14 @@ export default function MacroTrafficLight({ summary, planTargets, onLog }) {
   const { today, week_avg: week } = summary;
   const rows = ROWS.map((r) => ({
     ...r,
-    value: toNumber(today?.[r.key]) ?? 0,
+    value: toNumber(today?.[r.key]),
     range: targetRange(planTargets, summary.targets, r.target),
   })).filter((r) => r.range);
-  const kcal = toNumber(today?.kcal) ?? 0;
+  const kcal = toNumber(today?.kcal);
   const kcalRange = [0, 1].map((i) => rows.reduce((sum, r) => sum + r.range[i] * r.kcal, 0));
-  const isLogged = kcal > 0 || rows.some((r) => r.value > 0);
+  const isLogged = week?.counts
+    ? kcal !== null || rows.some((r) => r.value !== null)
+    : kcal > 0 || rows.some((r) => r.value > 0);
   const weekDays = week?.days_count || 0;
 
   return (
@@ -43,10 +45,10 @@ export default function MacroTrafficLight({ summary, planTargets, onLog }) {
             {rows.map((r) => (
               <li key={r.key}>
                 <div className="macro-head">
-                  <span>{r.label} <small>{macroStatus(r.key, r.value, r.range)}</small></span>
+                  <span>{r.label} <small>{r.value === null ? "Nicht erfasst" : macroStatus(r.key, r.value, r.range)}</small></span>
                   <strong>{fmtNum(r.value, 0)} <small>von {rangeText(r.range, "g")}</small></strong>
                 </div>
-                <div className="bar" aria-hidden="true"><span style={{ width: `${Math.min(100, (r.value / r.range[0]) * 100)}%` }} /></div>
+                {r.value !== null ? <div className="bar" aria-hidden="true"><span style={{ width: `${Math.min(100, (r.value / r.range[0]) * 100)}%` }} /></div> : null}
               </li>
             ))}
             <li className="macro-head">
@@ -61,8 +63,10 @@ export default function MacroTrafficLight({ summary, planTargets, onLog }) {
         )}
         {weekDays > 0 ? (
           <p className="quiet">
-            Schnitt aus {weekDays} {weekDays === 1 ? "erfassten Tag" : "erfassten Tagen"} der letzten Woche: {fmtNum(week.P, 0)} g Protein,{" "}
-            {fmtNum(week.C, 0)} g Kohlenhydrate, {fmtNum(week.F, 0)} g Fett.
+            Schnitt der letzten Woche: {fmtNum(week.P, 0)} g Protein{week.counts ? ` (${week.counts.P} Tage)` : ""},{" "}
+            {fmtNum(week.C, 0)} g Kohlenhydrate{week.counts ? ` (${week.counts.C} Tage)` : ""},{" "}
+            {fmtNum(week.F, 0)} g Fett{week.counts ? ` (${week.counts.F} Tage)` : ""}.
+            {!week.counts ? ` Aus ${weekDays} ${weekDays === 1 ? "erfasstem Tag" : "erfassten Tagen"}.` : ""}
           </p>
         ) : null}
         {onLog ? <button type="button" className="secondary wide" onClick={onLog}>Mahlzeit erfassen</button> : null}

@@ -87,6 +87,44 @@ describe('trainingRoutes', () => {
     });
   });
 
+  test('mixed dashboard reads the latest v2 observations without changing the legacy contract', async () => {
+    await runAsync(db, "INSERT INTO actuals (user_id, date, data) VALUES ('1', '2025-01-01', ?)",
+      [JSON.stringify({ morning_weight_kg: 80 })]);
+    await runAsync(db, "CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)");
+    await runAsync(db, "INSERT INTO session_v2_days VALUES ('1', 'actual', '2025-01-02', ?, 1)",
+      [JSON.stringify({ version: 'DAILY_ACTUALS v2', date: '2025-01-02', sessions: [],
+        observations: { morning_weight_kg: 78, stress: 'low' } })]);
+    await request(app).get('/api/training/dashboard?date=2025-01-02').expect(409);
+    const response = await request(app).get('/api/training/dashboard?date=2025-01-02&include_sessions_v2=1').expect(200);
+    expect(response.body.snapshot).toMatchObject({ latest_date: '2025-01-02', latest_weight_kg: 78, latest_stress: 'low' });
+  });
+
+  test('summarizes mixed sessions separately and exposes incomplete measurements', async () => {
+    await runAsync(db, "INSERT INTO actuals (user_id, date, data) VALUES ('1', '2025-01-01', ?)", [
+      JSON.stringify({ ride: { done: true, duration_min: 60, NP_W: 160, RPE: 0 },
+        gym: { done: true, sets: [{ reps: 8 }, { reps: 0 }] } }),
+    ]);
+    await runAsync(db, "CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)");
+    const data = { version: 'DAILY_ACTUALS v2', date: '2025-01-02', sessions: [
+      { session_id: 'bike1', sport: 'cycling', duration_min: 45, measured: { NP_W: 200, RPE: 7 }, sets: [] },
+      { session_id: 'bike2', sport: 'cycling', measured: { NP_W: '100', HR_drift_pct: 1, HF_drift_pct: 2 }, sets: [] },
+      { session_id: 'gym', sport: 'strength', sets: [{ set_id: 's1', recorded_name: 'Presse', reps: 10 },
+        { set_id: 's2', recorded_name: 'Presse', reps: null }] },
+      { session_id: 'other', sport: 'other', sets: [] },
+    ] };
+    await runAsync(db, "INSERT INTO session_v2_days VALUES ('1', 'actual', '2025-01-02', ?, 1)", [JSON.stringify(data)]);
+    await runAsync(db, "INSERT INTO session_v2_days VALUES ('2', 'actual', '2025-01-03', ?, 1)",
+      [JSON.stringify({ version: 'DAILY_ACTUALS v2', date: '2025-01-03', sessions: [] })]);
+    const response = await request(app).get('/api/training/session-summary?end=2025-01-03').expect(200);
+    expect(response.body.week).toMatchObject({
+      rides: 3, known_duration_min: 105, duration_count: 2,
+      np_w: { average: 180, count: 2 }, drift_pct: { average: null, count: 0 }, rpe: { average: 7, count: 1 },
+      strength_sessions: 2, recorded_sets: 2, sets_with_unknown_reps: 2, unclassified_sessions: 1,
+    });
+    expect(response.body.month).toMatchObject({ rides: 3, recorded_sets: 2 });
+    await request(app).get('/api/training/session-summary?end=2025-02-30').expect(400);
+  });
+
   test('dashboard falls back to today when the date parameter is repeated', async () => {
     const response = await request(app)
       .get('/api/training/dashboard?date=2026-01-01&date=2026-02-01').expect(200);

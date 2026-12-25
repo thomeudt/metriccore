@@ -35,6 +35,7 @@ function App() {
   const [nutritionEstimateAvailable, setNutritionEstimateAvailable] = useState(false);
   const [checkinDate, setCheckinDate] = useState(todayIso());
   const [formFocus, setFormFocus] = useState("morning"); // "morning" | "gym" | "ride" | "food"
+  const [formFormat, setFormFormat] = useState("legacy");
   const [homeKey, setHomeKey] = useState(0);
   const [editorDate, setEditorDate] = useState(null);
   const [lastDailyPlanDate, setLastDailyPlanDate] = useState(null);
@@ -100,12 +101,12 @@ function App() {
   }, []);
 
   const confirmPlanExit = () => {
-    if (view !== "plan-editor" && view !== "sessions-v2") return true;
+    if (view !== "plan-editor" && view !== "sessions-v2" && !(view === "form" && formFormat === "session")) return true;
     if (editorBusyRef.current) {
       window.alert("Bitte warte, bis die Aktion abgeschlossen ist.");
       return false;
     }
-    return !editorDirtyRef.current || window.confirm("Der Tagesplan enthält ungespeicherte Änderungen. Verwerfen?");
+    return !editorDirtyRef.current || window.confirm("Der Tag enthält ungespeicherte Änderungen. Verwerfen?");
   };
 
   useEffect(() => {
@@ -121,7 +122,7 @@ function App() {
   const goBack = useViewHistory(view, (previous) => {
     if (!confirmPlanExit()) return false;
     // Ein geschlossener Entwurf laesst sich nicht wieder aufrufen
-    const target = (previous === "form" && !dailyActuals) ||
+    const target = (previous === "form" && (formFormat === "session" ? view !== "checkin" : !dailyActuals)) ||
       previous === "plan-editor" || previous === "sessions-v2" ? "home" : previous;
     if (target === "progress") loadInitial();
     setError("");
@@ -258,7 +259,8 @@ function App() {
 
   function openDraft(data, id = null, focus = "morning", revision = null, setOperations = []) {
     draft.open(data, id, revision, setOperations);
-    setFormFocus(focus);
+    setFormFormat("legacy");
+    setFormFocus(["morning", "gym", "ride", "food"].includes(focus) ? focus : "morning");
     navigate("form");
   }
 
@@ -272,10 +274,12 @@ function App() {
   // givenPlan ersetzt den gespeicherten Tagesplan (Import von Hand).
   async function openDay(date, focus, givenPlan = null) {
     try {
-      const [plan, actuals] = await Promise.all([
+      const [planResult, actualsResult] = await Promise.allSettled([
         givenPlan ?? getJson(`/daily-plans/${encodeURIComponent(date)}`).then((res) => res.plan),
         getJson(`/actuals?from=${encodeURIComponent(date)}&to=${encodeURIComponent(date)}&limit=2&offset=0`),
       ]);
+      if (actualsResult.status === "rejected") throw actualsResult.reason;
+      const actuals = actualsResult.value;
       const items = actuals?.items;
       if (!Array.isArray(items)) throw new Error("Backend hat kein items-Array geliefert.");
       if (actuals.actuals_write_version !== 2) {
@@ -291,6 +295,13 @@ function App() {
       if (items.length !== actuals.pagination.total || (entry && entry.date !== date)) {
         throw new Error("Widerspruechliche Tagesdaten.");
       }
+      if (planResult.status === "rejected") {
+        if (givenPlan || planResult.reason?.code !== "SESSION_V2_UPGRADE_REQUIRED" || !entry) {
+          throw planResult.reason;
+        }
+        alert("Der vorhandene Eintrag wird ohne Übernahme des v2-Tagesplans geöffnet.");
+      }
+      const plan = planResult.status === "fulfilled" ? planResult.value : null;
 
       if (plan?.version === "DAY_PLAN v1" && plan.date === date) {
         startFromPlan(plan, entry, focus);
@@ -300,17 +311,27 @@ function App() {
         openDraft(blankActuals(date), null, focus);
       }
     } catch (e) {
+      if (e?.code === "SESSION_V2_UPGRADE_REQUIRED" && !givenPlan) {
+        setEditorDate(date);
+        setHomeDate(date);
+        setFormFormat("session");
+        setFormFocus(focus);
+        navigate("form");
+        return;
+      }
       console.error("Tag konnte nicht geoeffnet werden:", e);
       alert("Der Tag konnte nicht geladen werden. Prüfe die Verbindung und versuche es noch einmal.");
     }
   }
 
   const handleStartEntry = async (dateIso, focus = "morning") => {
+    if (!confirmPlanExit()) return;
     const date = dateIso || todayIso();
     if (await finishDraft()) await openDay(date, focus);
   };
 
   const handleNavigate = (nextView) => {
+    if (nextView === "form" && view === "form" && formFormat === "session") return;
     if (!confirmPlanExit()) return;
     if (nextView === "form") {
       // Offene Eingaben fortsetzen, sonst den heutigen Tag frisch laden
@@ -743,6 +764,10 @@ function App() {
   };
 
   const handleCloseForm = async () => {
+    if (formFormat === "session") {
+      goBack();
+      return;
+    }
     if (!(await finishDraft())) return;
     draft.close();
     setPlanJson("");
@@ -820,6 +845,7 @@ function App() {
           nutritionEstimateAvailable={nutritionEstimateAvailable}
           isEstimatingMacros={isEstimatingMacros}
           formFocus={formFocus}
+          formFormat={formFormat}
           onFormFocusChange={setFormFocus}
           onStartEntry={handleStartEntry}
           saveState={draft.saveState}
@@ -853,14 +879,31 @@ function App() {
 
           // Check-in navigation
           checkinDate={checkinDate}
-          onOpenCheckin={handleOpenCheckin}
+          onOpenCheckin={(date) => { if (confirmPlanExit()) handleOpenCheckin(date); }}
           onCloseCheckin={goBack}
           onOpenPlan={() => navigate("plan")}
           homeKey={homeKey}
           editorDate={editorDate}
           lastDailyPlanDate={lastDailyPlanDate}
           homeDate={homeDate}
-          onOpenDailyPlan={(date) => { setEditorDate(date); setHomeDate(date); navigate("plan-editor"); }}
+          onOpenDailyPlan={async (date) => {
+            if (!(await finishDraft())) return;
+            try {
+              await getJson(`/daily-plans/${encodeURIComponent(date)}`);
+              setEditorDate(date);
+              setHomeDate(date);
+              navigate("plan-editor");
+            } catch (error) {
+              if (error?.code === "SESSION_V2_UPGRADE_REQUIRED") {
+                setEditorDate(date);
+                setHomeDate(date);
+                navigate("sessions-v2");
+              } else {
+                console.error("Tagesplan konnte nicht geöffnet werden:", error);
+                alert("Der Tagesplan konnte nicht geladen werden. Prüfe die Verbindung und versuche es noch einmal.");
+              }
+            }
+          }}
           onOpenSessionV2={async (date) => {
             if (!(await finishDraft())) return;
             setEditorDate(date);

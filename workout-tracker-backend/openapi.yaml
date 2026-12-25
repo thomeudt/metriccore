@@ -1729,6 +1729,7 @@ paths:
             description: >-
               Number of days including end, limited to 7 through 180. Use 0 or all to retrieve the full
               history.
+        - $ref: '#/components/parameters/IncludeSessionsV2'
       responses:
         '200':
           description: Success
@@ -1740,6 +1741,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The legacy range contains v2 days, or the mixed range has ambiguous same-day actuals.
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -1750,21 +1753,29 @@ paths:
       operationId: getNutritionSummary
       summary: Get daily values and the seven-day average
       description: >-
-        The average includes only entries with a positive macro total. P, C, and F represent protein,
-        carbohydrates, and fat in grams.
+        P, C, and F represent protein, carbohydrates, and fat in grams. Without the opt-in the
+        legacy average includes entries with a positive macro total. With the opt-in, each nutrient
+        is averaged over its known values, including explicit v2 zero; ambiguous legacy zero placeholders
+        are unknown. Counts give each denominator and unknown values and statuses are null. Calories
+        are derived only when all three macros are known.
       parameters:
         - $ref: '#/components/parameters/Date'
+        - $ref: '#/components/parameters/IncludeSessionsV2'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/NutritionSummary'
+                anyOf:
+                  - $ref: '#/components/schemas/NutritionSummary'
+                  - $ref: '#/components/schemas/MixedNutritionSummary'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The legacy range contains v2 days, or the mixed range has ambiguous same-day actuals.
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -2144,6 +2155,39 @@ paths:
         '413': { description: Too many historical records; reduce the history window }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /api/training/session-summary:
+    get:
+      tags: [Training]
+      operationId: getMixedSessionSummary
+      summary: Summarize legacy and v2 training sessions for the last 7 and 30 days
+      description: >-
+        Uses a single user-scoped snapshot. Rides and strength sessions are counted separately.
+        For v2, recognized sport names are ride, cycling, bike, rad, strength, gym and kraft.
+        Numeric NP_W, HR_drift_pct (or HF_drift_pct), and RPE are read from v2 measured when present;
+        contradictory drift aliases are unknown.
+        Legacy zero placeholders are unknown. Each metric includes its known-value count;
+        unclassified sessions and incomplete legacy statuses are reported separately.
+      parameters:
+        - name: end
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Mixed training summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [week, month]
+                properties:
+                  week: { $ref: '#/components/schemas/MixedTrainingWindow' }
+                  month: { $ref: '#/components/schemas/MixedTrainingWindow' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: Actuals on the same date are ambiguous. }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /api/training/dashboard:
     get: &trainingDashboard
       tags:
@@ -2158,6 +2202,7 @@ paths:
           schema:
             type: string
             format: date
+        - $ref: '#/components/parameters/IncludeSessionsV2'
       responses:
         '200':
           description: Success
@@ -2167,6 +2212,8 @@ paths:
                 $ref: '#/components/schemas/Dashboard'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Legacy data requires v2 support or the latest mixed day is ambiguous.
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -2445,6 +2492,12 @@ components:
       name: metriccore_session
       description: Opaque HttpOnly MetricCore browser session cookie.
   parameters:
+    IncludeSessionsV2:
+      name: include_sessions_v2
+      in: query
+      required: false
+      description: Set to 1 to request mixed legacy and v2 actuals; omitted retains legacy fail-closed behavior.
+      schema: { type: string, enum: ['1'] }
     SessionV2IfMatch:
       name: If-Match
       in: header
@@ -3080,6 +3133,92 @@ components:
               $ref: '#/components/schemas/MacroStatus'
             week_avg:
               $ref: '#/components/schemas/MacroStatus'
+    MixedTrainingWindow:
+      type: object
+      required: [range, rides, known_duration_min, duration_count, np_w, drift_pct, rpe,
+        strength_sessions, recorded_sets, sets_with_unknown_reps, strength_sessions_without_sets,
+        unclassified_sessions, uncertain_legacy_days]
+      properties:
+        range:
+          type: object
+          required: [start, end]
+          properties:
+            start: { type: string, format: date }
+            end: { type: string, format: date }
+        rides: { type: integer, minimum: 0 }
+        known_duration_min: { type: number, minimum: 0 }
+        duration_count: { type: integer, minimum: 0 }
+        np_w: { $ref: '#/components/schemas/MixedTrainingMetric' }
+        drift_pct: { $ref: '#/components/schemas/MixedTrainingMetric' }
+        rpe: { $ref: '#/components/schemas/MixedTrainingMetric' }
+        strength_sessions: { type: integer, minimum: 0 }
+        recorded_sets: { type: integer, minimum: 0 }
+        sets_with_unknown_reps: { type: integer, minimum: 0 }
+        strength_sessions_without_sets: { type: integer, minimum: 0 }
+        unclassified_sessions: { type: integer, minimum: 0 }
+        uncertain_legacy_days: { type: integer, minimum: 0 }
+    MixedTrainingMetric:
+      type: object
+      required: [average, count]
+      properties:
+        average: { type: number, nullable: true }
+        count: { type: integer, minimum: 0 }
+    MixedMacros:
+      type: object
+      required: [P, C, F, kcal]
+      properties:
+        P: { type: number, nullable: true }
+        C: { type: number, nullable: true }
+        F: { type: number, nullable: true }
+        kcal: { type: number, nullable: true }
+    MixedMacroStatus:
+      type: object
+      required: [protein, carbs, fat]
+      properties:
+        protein: { type: string, nullable: true, enum: [green, yellow, red, null] }
+        carbs: { type: string, nullable: true, enum: [green, yellow, red, null] }
+        fat: { type: string, nullable: true, enum: [green, yellow, red, null] }
+    MixedNutritionSummary:
+      type: object
+      required: [date, targets, today, week_avg, status]
+      properties:
+        date: { type: string, format: date }
+        targets:
+          type: object
+          required: [protein_g, carbs_g, fat_g, kcal]
+          properties:
+            protein_g: { type: number }
+            carbs_g: { type: number }
+            fat_g: { type: number }
+            kcal: { type: number }
+        today: { $ref: '#/components/schemas/MixedMacros' }
+        week_avg:
+          allOf:
+            - $ref: '#/components/schemas/MixedMacros'
+            - type: object
+              required: [days_count, counts, range]
+              properties:
+                days_count: { type: integer, minimum: 0 }
+                counts:
+                  type: object
+                  required: [P, C, F, kcal]
+                  properties:
+                    P: { type: integer, minimum: 0 }
+                    C: { type: integer, minimum: 0 }
+                    F: { type: integer, minimum: 0 }
+                    kcal: { type: integer, minimum: 0 }
+                range:
+                  type: object
+                  required: [start, end]
+                  properties:
+                    start: { type: string, format: date }
+                    end: { type: string, format: date }
+        status:
+          type: object
+          required: [today, week_avg]
+          properties:
+            today: { $ref: '#/components/schemas/MixedMacroStatus' }
+            week_avg: { $ref: '#/components/schemas/MixedMacroStatus' }
     Measurement:
       type: object
       required:

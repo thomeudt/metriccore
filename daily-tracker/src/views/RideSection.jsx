@@ -4,20 +4,21 @@ import Stepper from "../components/Stepper.jsx";
 
 const RPE_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-function RideSection({ ride, onNestedChange }) {
+function RideSection({ ride, onNestedChange, explicitValues = false }) {
   if (!ride) return null;
 
   // Wer Fahrtwerte eintraegt, ist gefahren
   function record(path, value) {
     onNestedChange(path, value);
-    if (!ride.done && Number(value) > 0) onNestedChange(["ride", "done"], true);
+    if (!explicitValues && !ride.done && Number(value) > 0) onNestedChange(["ride", "done"], true);
   }
+  const numeric = (value, parse) => explicitValues && value === "" ? null : parse(value || 0);
 
   return (
     <section className="form-section">
       <h2>Rad</h2>
       <div className="form-grid">
-        <div className="form-group">
+        {!explicitValues ? <div className="form-group">
           <label>Fahrt absolviert?</label>
           <select
             value={ride.done}
@@ -28,7 +29,7 @@ function RideSection({ ride, onNestedChange }) {
             <option value={true}>Ja</option>
             <option value={false}>Nein</option>
           </select>
-        </div>
+        </div> : null}
 
         <div className="form-group">
           <label>Art der Fahrt</label>
@@ -49,18 +50,18 @@ function RideSection({ ride, onNestedChange }) {
             step={5}
             inputStep={1}
             value={ride.duration_min}
-            onChange={(min) => record(["ride", "duration_min"], Math.round(Number(min) || 0))}
+            onChange={(min) => record(["ride", "duration_min"], explicitValues && min === "" ? null : Math.round(Number(min) || 0))}
           />
         </div>
         <div className="form-group">
           <label>NP (W)</label>
           <input
             type="number" inputMode="decimal"
-            value={ride.NP_W}
+            value={ride.NP_W ?? ""}
             onChange={(e) =>
               record(
                 ["ride", "NP_W"],
-                parseInt(e.target.value || 0, 10)
+                numeric(e.target.value, (value) => parseInt(value, 10))
               )
             }
           />
@@ -70,11 +71,11 @@ function RideSection({ ride, onNestedChange }) {
           <input
             type="number" inputMode="decimal"
             step="0.1"
-            value={ride.distance_km}
+            value={ride.distance_km ?? ""}
             onChange={(e) =>
               record(
                 ["ride", "distance_km"],
-                parseFloat(e.target.value || 0)
+                numeric(e.target.value, parseFloat)
               )
             }
           />
@@ -83,11 +84,11 @@ function RideSection({ ride, onNestedChange }) {
           <label>Puls im Mittel</label>
           <input
             type="number" inputMode="decimal"
-            value={ride.avg_HR}
+            value={ride.avg_HR ?? ""}
             onChange={(e) =>
               record(
                 ["ride", "avg_HR"],
-                parseInt(e.target.value, 10)
+                explicitValues && e.target.value === "" ? null : parseInt(e.target.value, 10)
               )
             }
           />
@@ -97,11 +98,11 @@ function RideSection({ ride, onNestedChange }) {
           <input
             type="number"
             step="0.1"
-            value={ride.HR_drift_pct}
+            value={ride.HR_drift_pct ?? ""}
             onChange={(e) =>
               record(
                 ["ride", "HR_drift_pct"],
-                parseFloat(e.target.value || 0)
+                numeric(e.target.value, parseFloat)
               )
             }
           />
@@ -118,7 +119,7 @@ function RideSection({ ride, onNestedChange }) {
           <label>Notizen zur Fahrt</label>
           <textarea
             rows="2"
-            value={ride.notes}
+            value={ride.notes ?? ""}
             onChange={(e) =>
               onNestedChange(["ride", "notes"], e.target.value)
             }

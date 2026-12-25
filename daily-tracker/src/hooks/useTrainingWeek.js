@@ -1,6 +1,7 @@
 // Laedt das Trainings-Dashboard fuer alle Tage der Woche und behaelt es im Speicher
 import { useEffect, useRef, useState } from "react";
 import { getWeekDates } from "../helpers/format.js";
+import { getTrainingDashboard } from "../helpers/trainingDashboard.js";
 
 function normalizeTrainingDashboard(raw) {
   if (!raw || typeof raw !== "object") return {};
@@ -29,7 +30,7 @@ export function useTrainingWeek(getJson, anchorIso) {
     Promise.all(
       missing.map(async (d) => [
         d,
-        normalizeTrainingDashboard(await getJson(`/training/dashboard?date=${encodeURIComponent(d)}`)),
+        normalizeTrainingDashboard(await getTrainingDashboard(getJson, d)),
       ])
     )
       .then((pairs) => {

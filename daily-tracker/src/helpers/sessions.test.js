@@ -1,6 +1,50 @@
 import { expect, it } from "vitest";
 import { classifySession, describeSets, lastSetsFor, sessionTitle } from "./sessions.js";
+import { loggerHistory } from "./sessionLoggerHistory.js";
 import { blankActuals, initializeActualsFromPlan, withDraftSections } from "../utils.js";
+
+it("projects mixed history only with explicit identities and kg loads", () => {
+  const identity = { personal_exercise_id: "personal", exercise_id: "press", variant_id: "v" };
+  const items = [
+    { source: "legacy", date: "2026-03-01", data: { gym: { sets: [
+      { exercise: "Presse", ...identity, reps: 6, load: 35 },
+      { exercise: "Presse", reps: 9, load: 80 },
+    ] } } },
+    { source: "v2", date: "2026-03-02", data: { sessions: [{ sets: [
+      { recorded_name: "Presse alt", ...identity, reps: 8, load: { value: 40, unit: "kg" } },
+      { recorded_name: "Andere", personal_exercise_id: "other", reps: 9, load: { value: 70, unit: "lb" } },
+    ] }] } },
+  ];
+  const result = loggerHistory(items, "2026-03-03");
+  expect(lastSetsFor(result.entries, "Presse", "2026-03-03", identity)).toMatchObject({
+    date: "2026-03-02", sets: [{ reps: 8, load: 40 }],
+  });
+  expect(lastSetsFor(result.entries, "Presse", "2026-03-03", { exercise: "Presse" })).toBeNull();
+  expect(lastSetsFor(result.entries, "Andere", "2026-03-03", { personal_exercise_id: "other" })).toBeNull();
+});
+
+it("does not choose a historical session when the same exercise occurs twice that day", () => {
+  const set = { recorded_name: "Presse", personal_exercise_id: "p", reps: 8, load: { value: 40, unit: "kg" } };
+  const result = loggerHistory([
+    { source: "v2", date: "2026-03-01", data: { sessions: [{ sets: [set] }, { sets: [set] }] } },
+  ], "2026-03-02");
+  expect(result.ambiguous).toBe(true);
+  expect(lastSetsFor(result.entries, "Presse", "2026-03-02", { personal_exercise_id: "p" })).toBeNull();
+});
+
+it("does not fall back to older kg values after an incompatible load", () => {
+  const identity = { personal_exercise_id: "p" };
+  const result = loggerHistory([
+    { source: "legacy", date: "2026-02-28", data: { gym: { sets: [
+      { exercise: "Presse", ...identity, reps: 8, load: 40 },
+    ] } } },
+    { source: "v2", date: "2026-03-01", data: { sessions: [{ sets: [
+      { recorded_name: "Presse", ...identity, reps: 8, load: { value: 100, unit: "lb" } },
+    ] }] } },
+  ], "2026-03-02");
+  expect(result.incompatible).toBe(true);
+  expect(lastSetsFor(result.entries, "Presse", "2026-03-02", identity)).toBeNull();
+});
 
 it("ordnet Einheiten aus dem Plan zu", () => {
   const kinds = (session, type) => classifySession({ session, type });

@@ -3,7 +3,12 @@ import SessionWorkoutLink from "../components/SessionWorkoutLink.jsx";
 import ExercisePicker from "../components/ExercisePicker.jsx";
 import RestTimer from "../components/RestTimer.jsx";
 import SessionDayFields from "../components/SessionDayFields.jsx";
+import SessionSetLogger from "../components/SessionSetLogger.jsx";
+import SessionRideSection from "../components/SessionRideSection.jsx";
+import EntryFormShell from "../components/EntryFormShell.jsx";
+import GymFeedbackFields from "../components/GymFeedbackFields.jsx";
 import { invalidSessionDayField } from "../helpers/sessionDayFields.js";
+import { getTrainingDashboard } from "../helpers/trainingDashboard.js";
 import { closeHistoryOverlay, openHistoryOverlay } from "../hooks/useViewHistory.js";
 import { findExercise } from "../movement/exerciseIndex.js";
 import { movementFor } from "../movement/movementFor.js";
@@ -20,6 +25,31 @@ const emptyDay = (kind, date) => kind === "plans"
   : { version: version.actuals, date, sessions: [] };
 const isDirty = (item) => item?.day && JSON.stringify(item.day) !== item.baseline;
 const numberOrNull = (value) => value === "" ? null : Number(value);
+function sportTab(sport) {
+  const name = sport.trim().toLowerCase();
+  if (["strength", "gym", "kraft"].includes(name)) return "gym";
+  if (["ride", "cycling", "bike", "rad"].includes(name)) return "ride";
+  return "other";
+}
+function recordedVolume(session) {
+  if (session.sets.some((set) => typeof set.reps !== "number" || !Number.isFinite(set.reps) || set.reps < 0)) return null;
+  const sets = session.sets.filter((set) => typeof set.reps === "number" && set.reps > 0);
+  if (!sets.length || sets.some((set) => typeof set.load?.value !== "number" ||
+      !Number.isFinite(set.load.value) || set.load.value < 0 ||
+      typeof set.load.unit !== "string" || set.load.unit.toLowerCase() !== "kg" ||
+      typeof set.load.convention !== "string" || !set.load.convention ||
+      set.load.convention !== sets[0].load.convention || (set.load.label ?? null) !== (sets[0].load.label ?? null))) return null;
+  const total = sets.reduce((sum, set) => sum + set.reps * set.load.value, 0);
+  return Number.isFinite(total) ? total : null;
+}
+function sameJson(left, right) {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object" ||
+      Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
+}
 const validMoveLink = (item) => item && typeof item.session_id === "string" &&
   typeof item.from === "string" && typeof item.to === "string" &&
   (item.workout_link === null || (item.workout_link && typeof item.workout_link.workout_id === "string")) &&
@@ -43,7 +73,9 @@ function loaded(kind, date, result) {
   return { day, revision: result.revision, baseline: JSON.stringify(day) };
 }
 
-export default function SessionV2Editor({ date, getJson, putJson, postJson, onDirtyChange, onBusyChange, onClose }) {
+export default function SessionV2Editor({ date, getJson, putJson, postJson, onDirtyChange, onBusyChange, onClose,
+  nutritionEstimateAvailable = false, entryMode = false, planOnly = false, focus = "morning", onFocusChange,
+  onOpenCheckin, onOpenEntry }) {
   const [days, setDays] = useState({});
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -52,7 +84,10 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
   const [preview, setPreview] = useState(null);
   const [moveError, setMoveError] = useState("");
   const [planBlocked, setPlanBlocked] = useState(false);
+  const [actualBlocked, setActualBlocked] = useState(false);
+  const [loggingSession, setLoggingSession] = useState(null);
   const [linkDraftCount, setLinkDraftCount] = useState(0);
+  const [loggerDraftCount, setLoggerDraftCount] = useState(0);
   const [linkGeneration, setLinkGeneration] = useState(0);
   const [picker, setPicker] = useState(null);
   const [pickerDraft, setPickerDraft] = useState(false);
@@ -60,13 +95,19 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
   const [movement, setMovement] = useState(null);
   const [movementError, setMovementError] = useState("");
   const [movementLoading, setMovementLoading] = useState(false);
+  const [strategyCandidate, setStrategyCandidate] = useState(null);
+  const [estimateCandidate, setEstimateCandidate] = useState(null);
+  const [estimateError, setEstimateError] = useState("");
+  const [editingSport, setEditingSport] = useState(null);
   const movementTrigger = useRef(null);
   const movementPending = useRef(false);
   const activeRef = useRef(false);
   const busyRef = useRef(false);
   const daysRef = useRef({});
   const linkDrafts = useRef(new Set());
+  const loggerDrafts = useRef(new Set());
   const pickerDraftRef = useRef(false);
+  const saveRef = useRef(null);
   const dateRef = useRef(date);
   dateRef.current = date;
 
@@ -127,7 +168,8 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
   }
 
   function dirty(updated) {
-    return pickerDraftRef.current || linkDrafts.current.size > 0 || kinds.some((kind) => isDirty(updated[kind]));
+    return pickerDraftRef.current || linkDrafts.current.size > 0 || loggerDrafts.current.size > 0 ||
+      kinds.some((kind) => isDirty(updated[kind]));
   }
 
   function changePickerDraft(changed) {
@@ -156,6 +198,7 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     let active = true;
     daysRef.current = {};
     linkDrafts.current.clear();
+    loggerDrafts.current.clear();
     pickerDraftRef.current = false;
     setDays({});
     setErrors({});
@@ -164,11 +207,18 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     setPreview(null);
     setMoveError("");
     setPlanBlocked(false);
+    setActualBlocked(false);
+    setLoggingSession(null);
     setLinkDraftCount(0);
+    setLoggerDraftCount(0);
     setLinkGeneration((value) => value + 1);
     setPicker(null);
     setPickerDraft(false);
     setRest(null);
+    setStrategyCandidate(null);
+    setEstimateCandidate(null);
+    setEstimateError("");
+    setEditingSport(null);
     kinds.forEach((kind) => {
       Promise.resolve().then(() => getJson(`/v2/sessions/${kind}/${encodeURIComponent(date)}`))
         .then((result) => loaded(kind, date, result))
@@ -195,15 +245,22 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     change(next);
     const updated = { ...current, [kind]: { ...current[kind], day: next } };
     setCurrentDays(updated);
+    if (kind === "actuals") setEstimateCandidate(null);
+    if (kind === "actuals" && !actualBlocked) setErrors((previous) => ({ ...previous, actuals: "" }));
     onDirtyChange(dirty(updated));
     setNotice("");
     setPreview(null);
   }
 
-  async function save(kind) {
-    if (busyRef.current || !daysRef.current[kind] || daysRef.current[kind].day.date !== date) return;
+  async function save(kind, fromLogger = false) {
+    if (busyRef.current || (kind === "plans" ? planBlocked : actualBlocked) ||
+        !daysRef.current[kind] || daysRef.current[kind].day.date !== date) return;
     if (picker?.kind === kind && pickerDraftRef.current) {
       setErrors((previous) => ({ ...previous, [kind]: "Übung zuerst hinzufügen oder Auswahl verwerfen." }));
+      return;
+    }
+    if (kind === "actuals" && !fromLogger && loggerDrafts.current.size) {
+      setErrors((previous) => ({ ...previous, actuals: "Bitte zuerst die Eingaben im Satzlogger abschließen oder verwerfen." }));
       return;
     }
     const invalid = invalidSessionDayField(kind, daysRef.current[kind].day,
@@ -221,7 +278,9 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
       const result = await putJson(`/v2/sessions/${kind}/${encodeURIComponent(date)}`, current.day,
         { "If-Match": String(current.revision) });
       const saved = loaded(kind, date, result);
-      if (saved.revision <= current.revision) throw new Error("Ungültiger Versionsstand vom Server.");
+      if (saved.revision <= current.revision || !sameJson(JSON.parse(JSON.stringify(current.day)), saved.day)) {
+        throw new Error("Gespeicherter Tag wurde nicht unverändert bestätigt.");
+      }
       if (dateRef.current !== date) return;
       const updated = { ...daysRef.current, [kind]: saved };
       setCurrentDays(updated);
@@ -230,8 +289,15 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
       setNotice(`${label[kind]} gespeichert.`);
     } catch (error) {
       if (dateRef.current !== date) return;
+      const uncertain = !Number.isInteger(error.status) || error.status === 408 || error.status >= 500;
+      if (uncertain || error.status === 409) {
+        if (kind === "plans") setPlanBlocked(true);
+        else setActualBlocked(true);
+      }
       setErrors((previous) => ({ ...previous,
-        [kind]: error.status === 409
+        [kind]: uncertain
+          ? "Speicherstand unklar. Lade den Tag neu und prüfe den gespeicherten Stand."
+          : error.status === 409
           ? "Konflikt: Deine Eingaben sind erhalten. Lade den Tag neu, bevor du erneut speicherst."
           : `Nicht gespeichert: ${error.message}` }));
     } finally {
@@ -241,9 +307,29 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     }
   }
 
+  useEffect(() => { saveRef.current = save; });
+  useEffect(() => {
+    if (!entryMode || !isDirty(days.actuals) || busy || actualBlocked || loggerDraftCount ||
+        pickerDraft || errors.actuals) return undefined;
+    const timer = setTimeout(() => saveRef.current?.("actuals"), 1200);
+    return () => clearTimeout(timer);
+  }, [entryMode, days.actuals, busy, actualBlocked, loggerDraftCount, pickerDraft, errors.actuals]);
+  useEffect(() => {
+    if (!entryMode) return undefined;
+    const flush = () => {
+      if (document.visibilityState === "hidden" && isDirty(daysRef.current.actuals) &&
+          !busyRef.current && !actualBlocked && !loggerDrafts.current.size && !pickerDraftRef.current && !errors.actuals) {
+        saveRef.current?.("actuals");
+      }
+    };
+    document.addEventListener("visibilitychange", flush);
+    return () => document.removeEventListener("visibilitychange", flush);
+  }, [entryMode, actualBlocked, errors.actuals]);
+
   async function reload(kind) {
     if (busyRef.current) return;
     if ((isDirty(daysRef.current[kind]) || (kind === "plans" && linkDrafts.current.size) ||
+        (kind === "actuals" && loggerDrafts.current.size) ||
         (picker?.kind === kind && pickerDraftRef.current)) &&
         !window.confirm("Deine Eingaben werden verworfen. Aktuellen Stand laden?")) return;
     busyRef.current = true;
@@ -265,10 +351,16 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
         setLinkDraftCount(0);
         setLinkGeneration((value) => value + 1);
       }
+      if (kind === "actuals") {
+        loggerDrafts.current.clear();
+        setLoggerDraftCount(0);
+        setLoggingSession(null);
+      }
       onDirtyChange(dirty(updated));
       setPreview(null);
       setErrors((previous) => ({ ...previous, [kind]: "" }));
       if (kind === "plans") setPlanBlocked(false);
+      else setActualBlocked(false);
       setNotice(`${label[kind]} neu geladen.`);
     } catch (error) {
       if (dateRef.current !== date) return;
@@ -299,6 +391,11 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
           Object.keys(savedLink).length !== Object.keys(link).length ||
           Object.keys(link).some((key) => link[key] !== savedLink[key]))) {
         throw new Error("Die gespeicherte Referenz stimmt nicht mit der Anfrage überein.");
+      }
+      const expected = structuredClone(current.day);
+      expected.sessions.find((session) => session.session_id === sessionId).workout_link = link;
+      if (!sameJson(JSON.parse(JSON.stringify(expected)), saved.day)) {
+        throw new Error("Der übrige Tagesplan wurde nicht unverändert bestätigt.");
       }
       if (dateRef.current !== date) return;
       const updated = { ...daysRef.current, plans: saved };
@@ -402,13 +499,131 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
   const planSessions = planState?.revision > 0 ? JSON.parse(planState.baseline).sessions : [];
   const savedPlan = planState?.revision > 0;
   const linked = new Set(actual?.sessions.map((session) => session.planned_session_id).filter(Boolean));
-  return (
-    <div className="page">
-      <div className="page-head"><h1>Einheiten · {date}</h1></div>
-      <button type="button" className="text-button" onClick={onClose}>Zurück</button>
+
+  function startPlannedSession(sessionId) {
+    const planned = planSessions.find((item) => item.session_id === sessionId);
+    if (!planned || !actual || actualBlocked || busyRef.current || isDirty(planState) || linked.has(sessionId)) return;
+    if (sportTab(planned.sport) === "gym" && loggingSession && loggerDrafts.current.has(loggingSession) &&
+        !window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return;
+    const prescriptions = planned.exercises.flatMap((exercise) => exercise.sets);
+    if (prescriptions.some((item) => !item || !Number.isSafeInteger(item.count) || item.count < 1 || item.count > 1000)) {
+      setErrors((previous) => ({ ...previous, actuals: "Die gespeicherten Satzvorgaben sind ungültig. Lade den Plan neu." }));
+      return;
+    }
+    const count = prescriptions.reduce((sum, prescription) => sum + prescription.count, 0);
+    if (actual.sessions.length >= 50 || count > 2000) {
+      setErrors((previous) => ({ ...previous, actuals: "Die Einheit überschreitet die technischen Grenzen für Einheiten oder Sätze." }));
+      return;
+    }
+    const id = newId("actuals");
+    if (!id) return;
+    const sets = [];
+    for (const exercise of planned.exercises) {
+      for (const prescription of exercise.sets) {
+        for (let i = 0; i < prescription.count; i += 1) {
+          const setId = newId("actuals");
+          if (!setId) return;
+          sets.push({
+            set_id: setId, recorded_name: exercise.recorded_name, type: prescription.type,
+            ...Object.fromEntries(["exercise_id", "variant_id", "personal_exercise_id"]
+              .filter((key) => exercise[key] != null).map((key) => [key, exercise[key]])),
+          });
+        }
+      }
+    }
+    update("actuals", (day) => day.sessions.push({
+      session_id: id, sport: planned.sport, planned_session_id: planned.session_id, sets,
+    }));
+    if (sportTab(planned.sport) === "gym") setLoggingSession(id);
+    setNotice("Einheit vorbereitet. Die Werte werden erst beim Protokollieren erfasst.");
+  }
+
+  async function loadStrategy() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    onBusyChange(true);
+    try {
+      const dashboard = await getTrainingDashboard(getJson, date);
+      if (typeof dashboard?.plan_id !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(dashboard.plan_id) ||
+          !Number.isSafeInteger(dashboard.masterplan_version) || dashboard.masterplan_version < 1) {
+        throw new Error("Kein eindeutig versionierter Masterplan verfügbar.");
+      }
+      const phase = dashboard.macro_phase;
+      if (phase?.phase_id != null &&
+          (typeof phase.phase_id !== "string" || !/^[A-Za-z0-9._:-]{1,160}$/.test(phase.phase_id))) {
+        throw new Error("Ungültige Kennung der aktiven Phase.");
+      }
+      if (dateRef.current !== date) return;
+      setStrategyCandidate({ plan_id: dashboard.plan_id, revision: dashboard.masterplan_version,
+        ...(phase?.phase_id ? { phase_id: phase.phase_id } : {}),
+        phaseName: typeof phase?.name === "string" ? phase.name : null });
+      setErrors((previous) => ({ ...previous, plans: "" }));
+    } catch (error) {
+      if (dateRef.current === date) setErrors((previous) => ({ ...previous, plans: `Masterplan nicht geladen: ${error.message}` }));
+    } finally {
+      busyRef.current = false;
+      if (activeRef.current) setBusy(false);
+      onBusyChange(false);
+    }
+  }
+
+  async function estimateNutrition() {
+    if (busyRef.current || !daysRef.current.actuals) return;
+    const nutrition = daysRef.current.actuals.day.nutrition;
+    const fields = ["breakfast_desc", "lunch_desc", "dinner_desc", "snacks_desc"];
+    if (!fields.some((field) => typeof nutrition?.[field] === "string" && nutrition[field].trim())) {
+      setEstimateError("Bitte zuerst mindestens eine Mahlzeit beschreiben.");
+      return;
+    }
+    if (fields.some((field) => nutrition?.[field] != null && typeof nutrition[field] !== "string")) {
+      setEstimateError("Die gespeicherten Mahlzeiten haben ein unbekanntes Format.");
+      return;
+    }
+    if (["totals_P_g", "totals_C_g", "totals_F_g", "totals_kcal"].some((field) =>
+      nutrition?.[field] != null && (typeof nutrition[field] !== "number" || !Number.isFinite(nutrition[field])))) {
+      setEstimateError("Gespeicherte Nährwerte haben ein unbekanntes Format und können nicht überschrieben werden.");
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    onBusyChange(true);
+    setEstimateError("");
+    setEstimateCandidate(null);
+    try {
+      const request = Object.fromEntries(fields.map((field) => [field, nutrition?.[field] ?? ""]));
+      const { estimate } = await postJson("/nutrition/estimate", { nutrition: request });
+      const totals = ["totals_P_g", "totals_C_g", "totals_F_g", "totals_kcal"];
+      if (!estimate || totals.some((field) => typeof estimate[field] !== "number" ||
+          !Number.isFinite(estimate[field]) || estimate[field] < 0)) throw new Error("Ungültige Schätzung.");
+      const metadata = ["estimate_source", "estimate_at", "estimate_confidence_0_1", "estimate_notes"];
+      if (["estimate_source", "estimate_at", "estimate_notes"].some((field) =>
+        estimate[field] != null && typeof estimate[field] !== "string") ||
+        (estimate.estimate_confidence_0_1 != null && (typeof estimate.estimate_confidence_0_1 !== "number" ||
+          !Number.isFinite(estimate.estimate_confidence_0_1) ||
+          estimate.estimate_confidence_0_1 < 0 || estimate.estimate_confidence_0_1 > 1))) {
+        throw new Error("Ungültige Metadaten der Schätzung.");
+      }
+      const result = Object.fromEntries([...totals, ...metadata].filter((field) => estimate[field] != null)
+        .map((field) => [field, estimate[field]]));
+      if (dateRef.current === date && activeRef.current) setEstimateCandidate(result);
+    } catch (error) {
+      if (dateRef.current === date && activeRef.current) setEstimateError(`Schätzung fehlgeschlagen: ${error.message}`);
+    } finally {
+      busyRef.current = false;
+      if (activeRef.current) setBusy(false);
+      onBusyChange(false);
+    }
+  }
+
+  const content = (
+    <>
+      {!entryMode ? <><div className="page-head"><h1>Einheiten · {date}</h1></div>
+        <button type="button" className="text-button" onClick={onClose}>Zurück</button></> : null}
       {notice ? <p className="notice" role="status">{notice}</p> : null}
       {movementError ? <p className="notice is-error" role="alert">{movementError}</p> : null}
-      {kinds.map((kind) => (
+      {entryMode && errors.plans ? <p className="notice">Der Tagesplan konnte nicht geladen werden: {errors.plans}</p> : null}
+      {(entryMode ? ["actuals"] : planOnly ? ["plans"] : kinds).map((kind) => (
         <section className="block" key={kind}>
           <h2>{label[kind]}</h2>
           {errors[kind] ? <p className="notice is-error" role="alert">{errors[kind]}</p> : null}
@@ -416,8 +631,35 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
             {label[kind]} neu laden
           </button> : null}
           {!days[kind] || days[kind].day.date !== date ? (!errors[kind] ? <p>Wird geladen …</p> : null) : (
-            <fieldset disabled={busy || (kind === "plans" && planBlocked)}>
-              <SessionDayFields kind={kind} day={days[kind].day} onChange={(path, value) => update(kind, (day) => {
+            <fieldset disabled={busy || (kind === "plans" ? planBlocked : actualBlocked)}>
+              {kind === "plans" ? <div>
+                <h3>Strategischer Bezug</h3>
+                {days.plans.day.strategy_ref ? <p>Masterplan {days.plans.day.strategy_ref.plan_id},
+                  Revision {days.plans.day.strategy_ref.revision}
+                  {days.plans.day.strategy_ref.phase_id ? ` · Phase ${days.plans.day.strategy_ref.phase_id}` : ""}.</p>
+                  : <p>Kein strategischer Bezug gespeichert.</p>}
+                <p className="quiet">Beim Laden kann die erste Revision des ausgewählten Masterplans angelegt werden.</p>
+                <button type="button" onClick={loadStrategy}>Aktuellen Masterplan auswählen</button>
+                {strategyCandidate ? <div>
+                  <p>{strategyCandidate.plan_id} · Revision {strategyCandidate.revision}
+                    {strategyCandidate.phaseName ? ` · ${strategyCandidate.phaseName}` : ""}
+                    {!strategyCandidate.phase_id ? " · Keine eindeutige Phasenkennung verfügbar" : ""}</p>
+                  <button type="button" onClick={() => {
+                    const reference = { plan_id: strategyCandidate.plan_id, revision: strategyCandidate.revision,
+                      ...(strategyCandidate.phase_id ? { phase_id: strategyCandidate.phase_id } : {}) };
+                    update("plans", (day) => { day.strategy_ref = reference; });
+                    setStrategyCandidate(null);
+                  }}>Diesen Masterplan verknüpfen</button>
+                </div> : null}
+                {days.plans.day.strategy_ref ? <button type="button" onClick={() => update("plans", (day) => {
+                  day.strategy_ref = null;
+                })}>Strategischen Bezug entfernen</button> : null}
+              </div> : null}
+              <SessionDayFields kind={kind} day={days[kind].day}
+                expanded={entryMode}
+                visibleGroups={entryMode ? focus === "morning" ? ["Morgenwerte", "Körperumfänge"]
+                  : focus === "food" ? ["Ernährung", "Ergänzungen"] : [] : undefined}
+                onChange={(path, value) => update(kind, (day) => {
                 let target = day;
                 for (const key of path.slice(0, -1)) {
                   target[key] ??= {};
@@ -425,12 +667,42 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                 }
                 target[path.at(-1)] = value;
               })} />
-              {days[kind].day.sessions.length === 0 ? <p>Keine Einheiten.</p> : null}
+              {entryMode && focus === "morning" && onOpenCheckin ? <button type="button" className="secondary wide"
+                onClick={() => onOpenCheckin(date)}>Check-in mit Maßen und Fotos öffnen</button> : null}
+              {kind === "actuals" && nutritionEstimateAvailable ? <div hidden={entryMode && focus !== "food"}>
+                <p className="quiet">Für die Schätzung werden die Mahlzeitbeschreibungen an den konfigurierten externen Dienst gesendet.</p>
+                <button type="button" onClick={estimateNutrition}>Makros schätzen</button>
+                {estimateError ? <p className="notice is-error" role="alert">{estimateError}</p> : null}
+                {estimateCandidate ? <div>
+                  <p>Schätzung: {estimateCandidate.totals_P_g} g Protein · {estimateCandidate.totals_C_g} g Kohlenhydrate ·{" "}
+                    {estimateCandidate.totals_F_g} g Fett · {estimateCandidate.totals_kcal} kcal.</p>
+                  <button type="button" onClick={() => update("actuals", (day) => {
+                    day.nutrition ??= {};
+                    Object.assign(day.nutrition, estimateCandidate);
+                  })}>Schätzung übernehmen</button>
+                </div> : null}
+              </div> : null}
+              {entryMode && ["gym", "ride", "other"].includes(focus) ? planSessions
+                .filter((session) => sportTab(session.sport) === focus).map((session) => (
+                  <div key={session.session_id}>
+                    <p>Geplant: {session.objective || session.sport}{session.start_time ? ` · ${session.start_time}` : ""}</p>
+                    <button type="button" disabled={!actual || actualBlocked || isDirty(planState) || linked.has(session.session_id)}
+                      onClick={() => startPlannedSession(session.session_id)}>
+                      {linked.has(session.session_id) ? "Einheit bereits erfasst" : "Training starten"}
+                    </button>
+                  </div>
+                )) : null}
+              {(!entryMode ? days[kind].day.sessions.length === 0
+                : ["gym", "ride", "other"].includes(focus) &&
+                  !days[kind].day.sessions.some((session) => sportTab(session.sport) === focus))
+                ? <p>Keine Einheiten.</p> : null}
               {days[kind].day.sessions.map((session, index) => (
-                <section className="block" key={session.session_id}>
+                <section className="block" key={session.session_id}
+                  hidden={entryMode && editingSport !== session.session_id && sportTab(session.sport) !== focus}>
                   <h3>{label[kind]} {index + 1}</h3>
                   <label>Sportart {index + 1}
-                    <input value={session.sport} maxLength={100} onChange={(event) => update(kind, (day) => {
+                    <input value={session.sport} maxLength={100} onFocus={() => setEditingSport(session.session_id)}
+                      onBlur={() => setEditingSport(null)} onChange={(event) => update(kind, (day) => {
                       day.sessions[index].sport = event.target.value;
                     })} />
                   </label>
@@ -467,6 +739,13 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                           onChange={(link) => changeWorkoutLink(session.session_id, link)} />
                         {isDirty(days.plans) ? <p>Plan vor dem Ändern der Workout-Referenz speichern.</p> : null}
                       </> : null}
+                      {savedPlan ? planOnly ? <button type="button" disabled={isDirty(planState)}
+                        onClick={() => onOpenEntry(date, sportTab(session.sport))}>Training erfassen</button>
+                        : <button type="button"
+                          disabled={!actual || actualBlocked || isDirty(planState) || linked.has(session.session_id)}
+                          onClick={() => startPlannedSession(session.session_id)}>
+                          {linked.has(session.session_id) ? "Einheit bereits erfasst" : "Training starten"}
+                        </button> : null}
                       {session.exercises.map((exercise, exerciseIndex) => (
                         <div key={exerciseIndex}>
                           <label>Übung {index + 1}.{exerciseIndex + 1}
@@ -477,6 +756,14 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                           <button type="button" disabled={movementLoading} onClick={(event) => openMovement(exercise, event.currentTarget)}>
                             Bewegung für {exercise.recorded_name || "Übung"} ansehen
                           </button>
+                          {[-1, 1].map((direction) => <button key={direction} type="button"
+                            aria-label={`Übung ${index + 1}.${exerciseIndex + 1} nach ${direction < 0 ? "oben" : "unten"}`}
+                            disabled={exerciseIndex + direction < 0 || exerciseIndex + direction >= session.exercises.length}
+                            onClick={() => update(kind, (day) => {
+                              const exercises = day.sessions[index].exercises;
+                              const [moved] = exercises.splice(exerciseIndex, 1);
+                              exercises.splice(exerciseIndex + direction, 0, moved);
+                            })}>Nach {direction < 0 ? "oben" : "unten"}</button>)}
                           {exercise.sets.map((set, setIndex) => (
                             <div key={setIndex}>
                               <label>Satzart {index + 1}.{exerciseIndex + 1}.{setIndex + 1}
@@ -573,6 +860,53 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                         })} />
                       </label>
                       {session.provider_activity ? <p>Import: {session.provider_activity.provider} · {session.provider_activity.external_id}</p> : null}
+                      {["ride", "cycling", "bike", "rad"].includes(session.sport.trim().toLowerCase())
+                        ? <SessionRideSection session={session} onUpdate={(change) => update(kind, (day) => {
+                          const target = day.sessions.find((item) => item.session_id === session.session_id);
+                          change(target);
+                        })} /> : null}
+                      <button type="button" onClick={() => {
+                        if (loggingSession && loggerDrafts.current.has(loggingSession) &&
+                            !window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return;
+                        setLoggingSession(loggingSession === session.session_id ? null : session.session_id);
+                      }}>
+                        {loggingSession === session.session_id ? "Satzlogger schließen" : "Sätze protokollieren"}
+                      </button>
+                      {loggingSession === session.session_id ? (
+                        <SessionSetLogger key={session.session_id} session={session} date={date}
+                          plannedSession={planSessions.find((item) => item.session_id === session.planned_session_id)}
+                          getJson={getJson} postJson={postJson} putJson={putJson}
+                          onDraftChange={(changed) => {
+                            if (changed) loggerDrafts.current.add(session.session_id);
+                            else loggerDrafts.current.delete(session.session_id);
+                            setLoggerDraftCount(loggerDrafts.current.size);
+                            onDirtyChange(dirty(daysRef.current));
+                          }}
+                          onNewId={() => newId("actuals")}
+                          restSince={rest?.sessionId === session.session_id ? rest.since : null}
+                          onRestStart={() => setRest({ sessionId: session.session_id, since: Date.now() })}
+                          onUpdate={(change) => update("actuals", (day) => {
+                            const target = day.sessions.find((item) => item.session_id === session.session_id);
+                            change(target.sets);
+                          })}
+                          onSave={() => save("actuals", true)} />
+                      ) : null}
+                      {sportTab(session.sport) === "gym" ? <>
+                        <p>Volumen aus Lastangaben: {recordedVolume(session) == null
+                          ? "nicht eindeutig berechenbar" : `${recordedVolume(session)} kg × Wdh.`}</p>
+                        {session.measured == null || (typeof session.measured === "object" && !Array.isArray(session.measured)) ?
+                          <GymFeedbackFields values={session.measured} explicitValues onChange={(path, value) => update(kind, (day) => {
+                            const target = day.sessions.find((item) => item.session_id === session.session_id);
+                            target.measured ??= {};
+                            if (path.length === 1) target.measured[path[0]] = value;
+                            else {
+                              target.measured.feels ??= {};
+                              target.measured.feels[path[1]] = value;
+                            }
+                          })} /> : <p className="notice is-error" role="alert">
+                            Die gespeicherten Trainingswerte haben ein unbekanntes Format.
+                          </p>}
+                      </> : null}
                       {planSessions.find((item) => item.session_id === session.planned_session_id)?.exercises.map((exercise, exerciseIndex) => (
                         <button key={`${exerciseIndex}-${exercise.recorded_name}`} type="button" onClick={() => {
                           const id = newId(kind);
@@ -639,7 +973,7 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                           <button type="button" onClick={() => update(kind, (day) => {
                             day.sessions[index].sets.splice(setIndex, 1);
                           })}>Satz entfernen</button>
-                          <button type="button" onClick={() => {
+                          <button type="button" hidden={entryMode && !["gym", "ride", "other"].includes(focus)} onClick={() => {
                             const id = newId(kind);
                             if (!id) return;
                             update(kind, (day) => {
@@ -689,7 +1023,11 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                   <button type="button" disabled={Boolean(session.workout_link || session.provider_activity ||
                       (kind === "plans" && (linked.has(session.session_id) || linkDrafts.current.has(session.session_id))) ||
                       (pickerDraft && picker?.kind === kind && picker.sessionId === session.session_id))}
-                    onClick={() => update(kind, (day) => { day.sessions.splice(index, 1); })}>
+                    onClick={() => {
+                      if (window.confirm("Diese Einheit und ihre enthaltenen Angaben entfernen?")) {
+                        update(kind, (day) => { day.sessions.splice(index, 1); });
+                      }
+                    }}>
                     Einheit entfernen
                   </button>
                 </section>
@@ -700,15 +1038,19 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                 update(kind, (day) => {
                   day.sessions.push(kind === "plans"
                     ? { session_id: id, sport: "strength", exercises: [] }
-                    : { session_id: id, sport: "strength", sets: [] });
+                    : { session_id: id, sport: entryMode && focus === "ride" ? "cycling"
+                      : entryMode && focus === "other" ? "other" : "strength", sets: [] });
                 });
               }}>Einheit hinzufügen</button>
+              {kind === "actuals" && loggerDraftCount ? <p className="notice">
+                Nicht abgeschlossene Satzlogger-Eingaben werden erst nach „Satz fertig“ gespeichert.
+              </p> : null}
               <button type="button" className="primary" onClick={() => save(kind)}>{label[kind]} speichern</button>
             </fieldset>
           )}
         </section>
       ))}
-      {planState?.revision > 0 ? (
+      {!entryMode && planState?.revision > 0 ? (
         <section className="block">
           <h2>Plan verschieben</h2>
           {linkDraftCount ? <p>Ungespeicherte Workout-Referenzen vor dem Verschieben speichern oder verwerfen.</p> : null}
@@ -737,10 +1079,14 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
               <button type="button" disabled={busy} onClick={() => setPreview(null)}>Abbrechen</button>
             </div>
           ) : null}
-          {movement ? <MovementDialog id={movement.id} tempo={movement.tempo} onClose={closeMovement}
-            returnFocusRef={movementTrigger} /> : null}
         </section>
       ) : null}
-    </div>
+      {movement ? <MovementDialog id={movement.id} tempo={movement.tempo} onClose={closeMovement}
+        returnFocusRef={movementTrigger} /> : null}
+    </>
   );
+  return entryMode
+    ? <EntryFormShell date={date} tab={focus} onPickTab={onFocusChange} onClose={onClose} extraTab
+      saveStatus={busy ? "Bitte warten …" : undefined}>{content}</EntryFormShell>
+    : <div className="page">{content}</div>;
 }

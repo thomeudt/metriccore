@@ -13,7 +13,9 @@ import {
 import { matchesGroup, muscleGroup } from "../helpers/muscles.js";
 import { entryData, entryDate, loggedSets } from "../helpers/sessions.js";
 import { actualsByDate, displayDay } from "../helpers/dayPlanDisplay.js";
+import { loadTimelineRange } from "../helpers/sessionTimeline.js";
 import SessionWeek from "./SessionWeek.jsx";
+import MixedTrainingAnalytics from "./MixedTrainingAnalytics.jsx";
 
 const WEIGHT_RANGES = [
   { key: "7", label: "7 T", name: "7 Tage" },
@@ -117,7 +119,7 @@ function computeRideAnalytics(actualsRows, endIso, trainingDashboard) {
 }
 
 // ---------- Weakpoints ----------
-function computeWeakpoints(actualsRows, endIso, trainingDashboard) {
+function computeWeakpoints(actualsRows, endIso, trainingDashboard, catalog = []) {
   const rows = actualsRows || [];
   const priority =
     trainingDashboard?.performance_goals?.gym?.priority_muscle_groups ||
@@ -156,8 +158,33 @@ function computeWeakpoints(actualsRows, endIso, trainingDashboard) {
         }
       }
     }
+    let unmatchedV2Sets = 0;
+    for (const item of rows.filter((entry) => entry?.source === "v2" && inWindow(entry.date, endIso, days))) {
+      for (const session of item.data.sessions) {
+        if (!["strength", "gym", "kraft"].includes(session.sport.trim().toLowerCase())) continue;
+        for (const set of session.sets.filter((entry) => typeof entry.reps === "number" && entry.reps > 0)) {
+          const matches = typeof set.exercise_id === "string" && set.exercise_id
+            ? catalog.filter((entry) => entry?.id === set.exercise_id) : [];
+          const definition = matches.length === 1 ? matches[0] : null;
+          if (!definition || !Array.isArray(definition.primary_muscles) ||
+              (set.variant_id && (!Array.isArray(definition.variants) ||
+                !definition.variants.some((variant) => variant?.id === set.variant_id)))) {
+            unmatchedV2Sets += 1;
+            continue;
+          }
+          hasSetsData = true;
+          for (const key of priority) {
+            const group = muscleGroup(key);
+            if (group?.catalogMuscles?.some((muscle) => definition.primary_muscles.includes(muscle))) {
+              bucket[key].sets += 1;
+              bucket[key].hit = true;
+            }
+          }
+        }
+      }
+    }
 
-    return { days, bucket, hasSetsData };
+    return { days, bucket, hasSetsData, unmatchedV2Sets };
   }
 
   return { priority, w7: calc(7), w14: calc(14) };
@@ -325,7 +352,7 @@ function RideBlock({ analytics }) {
   );
 }
 
-function SetsBlock({ weakpoints }) {
+function SetsBlock({ weakpoints, approximate = false }) {
   const { priority, w7, w14 } = weakpoints;
   return (
     <section className="block">
@@ -340,7 +367,9 @@ function SetsBlock({ weakpoints }) {
               {group ? (
                 <>
                   <span className="marks" aria-hidden="true">{Array.from({ length: Math.min(n, 14) }, (_, i) => <i key={i} />)}</span>
-                  <strong title={`${w14.bucket[k]?.sets ?? 0} in 14 Tagen`}>{n}</strong>
+                  <strong title={`${approximate ? "Näherungsweise " : ""}${w14.bucket[k]?.sets ?? 0} in 14 Tagen`}>
+                    {approximate ? `~${n}` : n}
+                  </strong>
                 </>
               ) : <span className="quiet sets-unknown">noch nicht zugeordnet</span>}
             </li>
@@ -349,6 +378,40 @@ function SetsBlock({ weakpoints }) {
       </ul>
     </section>
   );
+}
+
+function MixedSets({ getJson, date, training }) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      loadTimelineRange(getJson, "actual", addDaysIso(date, -13), date),
+      getJson("/exercises").then((value) => {
+        if (!Array.isArray(value?.catalog?.exercises)) throw new Error("Ungültiger Übungskatalog.");
+        return { catalog: value.catalog.exercises };
+      }).catch((error) => ({ catalog: [], catalogError: String(error?.message || error) })),
+    ]).then(
+      ([items, catalog]) => { if (active) setResult({ date, getJson, items, ...catalog }); },
+      (error) => { if (active) setResult({ date, getJson, error: String(error?.message || error) }); },
+    );
+    return () => { active = false; };
+  }, [getJson, date]);
+  const current = result?.date === date && result.getJson === getJson ? result : null;
+  if (!current) return <p>Satzstatistik wird geladen …</p>;
+  if (current.error) return <p className="notice is-error" role="alert">Satzstatistik nicht geladen: {current.error}</p>;
+  const weakpoints = computeWeakpoints(current.items, date, training, current.catalog);
+  return <>
+    <SetsBlock weakpoints={weakpoints} approximate />
+    <p className="quiet">Nur Sätze mit Wiederholungen. Näherungsweise Zuordnung: v1 anhand der Übungsnamen,
+      v2 anhand expliziter IDs und grober Hauptmuskelgruppen im aktuellen Katalog.
+      Nicht alle Zielgruppen sind dort unterscheidbar.</p>
+    {weakpoints.w14.unmatchedV2Sets ? <p className="notice">
+      {weakpoints.w14.unmatchedV2Sets} v2-Sätze in 14 Tagen konnten keiner Katalogübung zugeordnet werden und fehlen.
+    </p> : null}
+    {current.catalogError ? <p className="notice is-error" role="alert">
+      Übungskatalog nicht geladen: {current.catalogError}
+    </p> : null}
+  </>;
 }
 
 function RecentSessions({ actuals }) {
@@ -408,14 +471,16 @@ function PhaseBlock({ training, date, onOpenPlan }) {
 function useResource(getJson, path) {
   const [state, setState] = useState({ path: null, data: null, error: "" });
   useEffect(() => {
+    if (!path) return undefined;
     let alive = true;
     getJson(path)
       .then((data) => alive && setState({ path, data, error: "" }))
       .catch((e) => alive && setState({ path, data: null, error: String(e?.message || e), errorCode: e?.code }));
     return () => { alive = false; };
   }, [getJson, path]);
-  const loading = state.path !== path;
-  return { data: state.data, loading, error: loading ? "" : state.error, errorCode: loading ? null : state.errorCode };
+  const loading = !!path && state.path !== path;
+  return { data: !path || loading ? null : state.data, loading, error: !path || loading ? "" : state.error,
+    errorCode: !path || loading ? null : state.errorCode };
 }
 
 // ---------- Main ----------
@@ -424,10 +489,13 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
   const [weightRange, setWeightRange] = useState("30");
 
   const week = useTrainingWeek(getJson, viewDate);
-  const summary = useResource(getJson, `/nutrition/summary?date=${encodeURIComponent(date)}`);
-  const weight = useResource(getJson, `/weight/series?end=${encodeURIComponent(date)}&days=${encodeURIComponent(weightRange)}`);
   const checkin = useResource(getJson, `/checkin/status?date=${encodeURIComponent(viewDate)}`);
   const actualsRes = useResource(getJson, "/actuals?limit=120&offset=0");
+  const mixed = [actualsRes.errorCode, week.errorCode, week.dailyErrorCode].includes("SESSION_V2_UPGRADE_REQUIRED");
+  const mixedQuery = mixed ? "&include_sessions_v2=1" : "";
+  const summary = useResource(getJson, `/nutrition/summary?date=${encodeURIComponent(date)}${mixedQuery}`);
+  const weight = useResource(getJson, `/weight/series?end=${encodeURIComponent(date)}&days=${encodeURIComponent(weightRange)}${mixedQuery}`);
+  const sessionSummary = useResource(getJson, mixed ? `/training/session-summary?end=${encodeURIComponent(date)}` : null);
 
   const actuals = useMemo(() => normalizeActualsResponse(actualsRes.data), [actualsRes.data]);
   const entryByDate = useMemo(() => actualsByDate(week.actuals), [week.actuals]);
@@ -469,9 +537,21 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
     </div>
   );
 
-  if ([actualsRes.errorCode, week.errorCode, week.dailyErrorCode].includes("SESSION_V2_UPGRADE_REQUIRED")) {
+  if (mixed) {
     return <SessionWeek getJson={getJson} date={date} initialDate={viewDate}
-      onOpenV2={onOpenV2} onOpenHistory={onOpenHistory} />;
+      onOpenV2={onOpenV2} onOpenHistory={onOpenHistory} onOpenDailyPlan={onOpenDailyPlan} onStartEntry={onStartEntry}
+      dashboard={<div className="home-side">
+        {summary.error || weight.error || sessionSummary.error ? <p className="notice is-error" role="alert">
+          Nicht geladen: {[summary.error && `Ernährung (${summary.error})`, weight.error && `Gewicht (${weight.error})`,
+            sessionSummary.error && `Training (${sessionSummary.error})`].filter(Boolean).join(", ")}.
+        </p> : null}
+        {sessionSummary.data ? <MixedTrainingAnalytics data={sessionSummary.data} /> : null}
+        <MixedSets getJson={getJson} date={date} training={training} />
+        {weight.data ? <WeightChart points={weight.data.points || []} actions={rangeToggle} goals={goals} /> : null}
+        <MacroTrafficLight summary={summary.data} onLog={onStartEntry ? () => onStartEntry(date, "food") : null} />
+        <CheckInCard date={viewDate} status={checkin.data} loading={checkin.loading} error={checkin.error} onOpen={() => onOpenCheckin?.(viewDate)} />
+        <PhaseBlock training={training} date={date} onOpenPlan={onOpenPlan} />
+      </div>} />;
   }
 
   return (

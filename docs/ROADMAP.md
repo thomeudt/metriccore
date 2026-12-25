@@ -112,7 +112,7 @@ not deploy or access production data as part of this work.
   increment. Authentication may maintain identities or rotate tokens; training
   and plan reads do not persist changes.
 
-## Session v2 production readiness — milestone 1 awaiting review
+## Session v2 production readiness — milestone 2 ready for review
 
 - The prototype has been merged, but v2 is **not production-ready**. See the
   [workflow and compatibility matrix](session-v2-compatibility.md) for the
@@ -137,9 +137,29 @@ not deploy or access production data as part of this work.
   removing a target also removes its unknown fields. MCP rejects unusual
   historical keys it cannot preserve rather than projecting them silently.
   See the matrix and rollback procedure. Do not deploy this branch yet.
-- Later milestones cover frontend parity, external workout lifecycle, MCP and
-  coaching, verified backup/restore and migration, then release verification.
-  Each requires review and approval before the next starts.
+- Milestone 2 builds on merged milestone 1. The current increment uses one
+  recording navigation and shared SetLogger, Active Set, gym feedback and ride
+  components for v1 and v2. It supports multiple same-sport sessions, explicit
+  plan/session and masterplan links, and mixed week and history views. V2 day
+  autosave is revision-checked and pauses for unfinished logger and picker drafts;
+  conflicts and uncertain responses require an explicit reload. History suggestions require unambiguous personal exercise
+  identities and compatible load conventions. Mixed weight, nutrition and
+  training summaries preserve unknowns and reject ambiguous same-day data.
+  The existing muscle-group approximation can include v2 sets only where
+  explicit exercise IDs and the current catalog support a coarse match;
+  unmatched sets and insufficiently specific catalog groups remain incomplete.
+  The existing forms use format-specific adapters, not a second SetLogger.
+  Milestone 2 remains subject to review; it is not a production release.
+- Current synthetic MS2 checks: frontend `npm test -- --run` (29 files,
+  434 tests), `npm run lint`, `npm run build`; backend `npm test` (29 suites,
+  247 tests). The isolated cross-repository contract passed against the built
+  milestone 1 MCP branch with `EXPECT_SESSION_V2=1`,
+  `EXPECT_COACHING_CONTEXT=1`, `EXPECT_ACTUALS_REVISIONS=1` and
+  `EXPECT_PLAN_TARGET_OPERATIONS=1`. These checks do not establish production
+  readiness or replace the later milestones.
+- Later milestones cover external workout lifecycle, MCP and coaching,
+  verified backup/restore and migration, then release verification. Each
+  requires review and approval before the next starts.
 
 ## Exercise registry, session model and movement pilot — phased delivery
 

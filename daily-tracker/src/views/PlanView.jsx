@@ -4,6 +4,7 @@ import { Shapes } from "../components/Shape.jsx";
 import { useTrainingWeek } from "../hooks/useTrainingWeek.js";
 import { daysBetweenIso, fmtDayMonth, fmtNum, fmtRange, fmtWeekdayShort, toNumber } from "../helpers/format.js";
 import { actualsByDate, displayDay } from "../helpers/dayPlanDisplay.js";
+import SessionWeek from "./SessionWeek.jsx";
 
 function targetText(t) {
   if (!t) return "";
@@ -68,8 +69,9 @@ function Season({ phases, date }) {
   );
 }
 
-export default function PlanView({ getJson, date, withApi, authHeaders, onPlanChanged, onOpenDailyPlan }) {
-  const { dates, byDate, error, loading, plans, actuals, dailyError, dailyLoading } = useTrainingWeek(getJson, date);
+export default function PlanView({ getJson, date, withApi, authHeaders, onPlanChanged, onOpenDailyPlan, onOpenV2, onOpenHistory, onStartEntry }) {
+  const { dates, byDate, error, errorCode, loading, plans, actuals, dailyError, dailyErrorCode, dailyLoading } = useTrainingWeek(getJson, date);
+  const mixed = errorCode === "SESSION_V2_UPGRADE_REQUIRED" || dailyErrorCode === "SESSION_V2_UPGRADE_REQUIRED";
   const training = byDate[date];
   const phase = training?.macro_phase;
   const nutrition = training?.nutrition;
@@ -88,8 +90,8 @@ export default function PlanView({ getJson, date, withApi, authHeaders, onPlanCh
   return (
     <div className="page">
       <div className="page-head"><h1>Plan</h1></div>
-      {error ? <p className="notice is-error" role="alert">Der Plan konnte nicht geladen werden ({error}).</p> : null}
-      {dailyError ? <p className="notice is-error" role="alert">Tagespläne konnten nicht geladen werden ({dailyError}).</p> : null}
+      {error && errorCode !== "SESSION_V2_UPGRADE_REQUIRED" ? <p className="notice is-error" role="alert">Der Plan konnte nicht geladen werden ({error}).</p> : null}
+      {dailyError && dailyErrorCode !== "SESSION_V2_UPGRADE_REQUIRED" ? <p className="notice is-error" role="alert">Tagespläne konnten nicht geladen werden ({dailyError}).</p> : null}
       {loading ? <p className="quiet">Plan wird geladen …</p> : null}
 
       {phase ? (
@@ -137,7 +139,8 @@ export default function PlanView({ getJson, date, withApi, authHeaders, onPlanCh
         </section>
       ) : null}
 
-      {training ? (
+      {mixed ? <SessionWeek getJson={getJson} date={date} onOpenV2={onOpenV2}
+        onOpenHistory={onOpenHistory} onOpenDailyPlan={onOpenDailyPlan} onStartEntry={onStartEntry} /> : training ? (
         <section className="block">
           <h2>Diese Woche</h2>
           <ul className="plan-week">

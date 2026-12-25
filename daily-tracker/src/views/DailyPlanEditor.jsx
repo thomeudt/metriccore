@@ -3,6 +3,8 @@ import { fmtDayMonth } from "../helpers/format.js";
 import { entryData, entryDate } from "../helpers/sessions.js";
 import { lastMatchingTargets, newDayPlan } from "../helpers/dayPlanEditor.js";
 import { Shapes } from "../components/Shape.jsx";
+import { loadTimelineRange } from "../helpers/sessionTimeline.js";
+import { getTrainingDashboard } from "../helpers/trainingDashboard.js";
 
 const emptyTarget = () => ({ exercise: "", sets: "", load: "", RIR: "", tempo: "" });
 const rideFields = [
@@ -13,21 +15,27 @@ const rideFields = [
 async function loadActuals(getJson) {
   const result = [];
   let offset = 0;
-  while (true) {
-    const page = await getJson(`/actuals?limit=100&offset=${offset}`);
-    if (!Array.isArray(page?.items) || !page.pagination) throw new Error("Ungültige Trainingsdaten");
-    result.push(...page.items);
-    if (!page.pagination.hasMore) return result;
-    if (!Number.isInteger(page.pagination.nextOffset) || page.pagination.nextOffset <= offset) {
-      throw new Error("Ungültige Seitennummer der Trainingsdaten");
+  try {
+    while (true) {
+      const page = await getJson(`/actuals?limit=100&offset=${offset}`);
+      if (!Array.isArray(page?.items) || !page.pagination) throw new Error("Ungültige Trainingsdaten");
+      result.push(...page.items);
+      if (!page.pagination.hasMore) return result;
+      if (!Number.isInteger(page.pagination.nextOffset) || page.pagination.nextOffset <= offset) {
+        throw new Error("Ungültige Seitennummer der Trainingsdaten");
+      }
+      offset = page.pagination.nextOffset;
     }
-    offset = page.pagination.nextOffset;
+  } catch (error) {
+    if (error?.code !== "SESSION_V2_UPGRADE_REQUIRED") throw error;
+    return loadTimelineRange(getJson, "actual");
   }
 }
 
 function isDone(entries, date) {
   return entries.some((entry) => entryDate(entry) === date &&
-    (entryData(entry).gym?.done || entryData(entry).ride?.done));
+    (entryData(entry).gym?.done || entryData(entry).ride?.done ||
+      (entryData(entry).version === "DAILY_ACTUALS v2" && entryData(entry).sessions.length > 0)));
 }
 
 export default function DailyPlanEditor({ date, getJson, putJson, postJson, deleteJson, onDirtyChange, onBusyChange, onClose, onChanged }) {
@@ -50,7 +58,7 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
     targetOperations.current = [];
     Promise.all([
       getJson(`/daily-plans/${encodeURIComponent(date)}`),
-      getJson(`/training/dashboard?date=${encodeURIComponent(date)}`),
+      getTrainingDashboard(getJson, date),
       loadActuals(getJson),
     ]).then(([saved, dashboard, actuals]) => {
       if (!active) return;
