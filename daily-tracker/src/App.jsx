@@ -26,6 +26,7 @@ function App() {
   const [importMode, setImportMode] = useState("merge"); // "merge" | "replace"
   const [importPreviewCount, setImportPreviewCount] = useState(0);
   const [importItems, setImportItems] = useState([]);
+  const importReadRef = useRef(0);
   const [sessionExpiringSoon, setSessionExpiringSoon] = useState(false);
   const refreshTimerRef = useRef(null);
   const [isSavedPlanLoading, setIsSavedPlanLoading] = useState(false);
@@ -59,7 +60,7 @@ function App() {
     handleLogout,
   } = useAuth();
 
-  const { withApi, getJson, postJson, putJson, deleteJson } = useApi(authHeaders);
+  const { withApi, getJson, postJson, putJson, patchJson, deleteJson } = useApi(authHeaders);
   useEffect(() => {
     if (!googleUser) {
       // Reset availability immediately when the user signs out.
@@ -76,7 +77,7 @@ function App() {
       });
     return () => { active = false; };
   }, [getJson, googleUser]);
-  const draft = useDraft({ postJson, putJson });
+  const draft = useDraft({ postJson, putJson, patchJson });
   const { data: dailyActuals, setData: setDailyActuals, id: editingId } = draft;
 
   const {
@@ -255,8 +256,8 @@ function App() {
     }
   }
 
-  function openDraft(data, id = null, focus = "morning", revision = null) {
-    draft.open(data, id, revision);
+  function openDraft(data, id = null, focus = "morning", revision = null, setOperations = []) {
+    draft.open(data, id, revision, setOperations);
     setFormFocus(focus);
     navigate("form");
   }
@@ -277,7 +278,7 @@ function App() {
       ]);
       const items = actuals?.items;
       if (!Array.isArray(items)) throw new Error("Backend hat kein items-Array geliefert.");
-      if (actuals.actuals_write_version !== 1) {
+      if (actuals.actuals_write_version !== 2) {
         alert("Das Backend unterstützt noch keine sichere Speicherung. Bitte aktualisiere MetricCore.");
         return;
       }
@@ -356,21 +357,35 @@ function App() {
   // Helper: Datei einlesen (Backup)
   function handleBackupFileChange(e) {
     const file = e.target.files?.[0];
+    const readId = ++importReadRef.current;
+    setImportItems([]);
+    setImportPreviewCount(0);
     if (!file) return;
     const reader = new FileReader();
+    reader.onerror = () => {
+      if (readId !== importReadRef.current) return;
+      alert("Backup-Datei konnte nicht gelesen werden.");
+    };
     reader.onload = () => {
+      if (readId !== importReadRef.current) return;
       try {
         const json = JSON.parse(reader.result);
-        const arr = Array.isArray(json) ? json : json?.items || [];
-        const normalized = (arr || [])
-          .map((it) =>
-            it?.data?.date ? it : it?.date ? { data: it } : null
-          )
-          .filter(Boolean);
+        const arr = Array.isArray(json) ? json : json?.items;
+        if (!Array.isArray(arr) || arr.length === 0) throw new Error("Keine Einträge.");
+        const normalized = arr.map((item) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Ungültiger Eintrag.");
+          const wrapped = Object.hasOwn(item, "data");
+          const data = wrapped ? item.data : item;
+          if (!data || typeof data !== "object" || Array.isArray(data) ||
+              typeof (data.date ?? item.date) !== "string" || !(data.date ?? item.date)) {
+            throw new Error("Ungültiger Eintrag.");
+          }
+          return wrapped ? item : { data: item };
+        });
         setImportItems(normalized);
         setImportPreviewCount(normalized.length);
       } catch {
-        alert("Ungultiges JSON.");
+        alert("Ungültige Backup-Datei: Jeder Eintrag benötigt Daten und ein Datum.");
         setImportItems([]);
         setImportPreviewCount(0);
       }
@@ -418,18 +433,24 @@ function App() {
       alert("Bitte zuerst ein gueltiges Backup JSON waehlen.");
       return;
     }
-    if (
-      importMode === "replace" &&
-      !window.confirm(
-        "Achtung: Replace loescht alle vorhandenen Eintraege! Fortfahren?"
-      )
-    ) {
-      return;
-    }
+    const readId = importReadRef.current;
     try {
+      const preview = await postJson("/actuals/import", {
+        mode: importMode, items: importItems, preview: true,
+      });
+      if (readId !== importReadRef.current) throw new Error("Die Backup-Datei wurde geändert. Bitte erneut starten.");
+      if (!Array.isArray(preview?.expected) || preview.expected.some((entry) =>
+        !Number.isSafeInteger(entry?.id) || typeof entry.date !== "string" || !validRevision(entry.revision))) {
+        throw new Error("Ungültige Importvorschau.");
+      }
+      const action = importMode === "replace"
+        ? `Replace löscht ${preview.expected.length} vorhandene Einträge und importiert ${importItems.length} Einträge.`
+        : `Merge ersetzt bis zu ${preview.expected.length} vorhandene Einträge und importiert ${importItems.length} Einträge.`;
+      if (!window.confirm(`${action} Fortfahren?`)) return;
       const out = await postJson("/actuals/import", {
         mode: importMode,
         items: importItems,
+        expected: preview.expected,
       });
       alert(`${out.message}\nNeu: ${out.inserted} • Ersetzt: ${out.updated}`);
 
@@ -439,7 +460,7 @@ function App() {
       setView("progress");
     } catch (e) {
       console.error(e);
-      alert("Import fehlgeschlagen. Siehe Konsole.");
+      alert(`Import fehlgeschlagen: ${e.message}`);
     }
   }
 
@@ -494,7 +515,10 @@ function App() {
 
     const previous = entry ? { ...entry.data, date: entry.data.date ?? entry.date } : null;
     if (previous) {
-      openDraft(mergePlanIntoEntry(day, previous), entry.id, focus, entry.revision);
+      const merged = mergePlanIntoEntry(day, previous);
+      const operations = Array.isArray(previous.gym?.sets) && previous.gym.sets.length > 0
+        ? [] : merged.gym.sets.map((set, index) => ({ op: "insert", index, set }));
+      openDraft(merged, entry.id, focus, entry.revision, operations);
     } else {
       openDraft(day, null, focus ?? (plan.gym?.planned ? "gym" : plan.ride?.planned ? "ride" : "morning"));
     }
@@ -544,6 +568,10 @@ function App() {
   }
 
   const handleActualsChange = (section, field, value, index = null) => {
+    if (section === "gym" && field === "sets" && index !== null) {
+      value = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, item === undefined ? null : item]));
+      draft.recordSetOperation({ op: "update", index, changes: value });
+    }
     setDailyActuals((prevActuals) => {
       const newActuals = { ...prevActuals };
       if (index !== null) {
@@ -563,7 +591,8 @@ function App() {
     });
   };
 
-  const handleNestedChange = (path, value) => {
+  const handleNestedChange = (path, value, setOperation) => {
+    if (setOperation) draft.recordSetOperation(setOperation);
     setDailyActuals((prev) => {
       const newState = JSON.parse(JSON.stringify(prev)); // Deep copy
       let current = newState;

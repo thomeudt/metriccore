@@ -44,9 +44,10 @@ const plan = {
   plan_notes: "",
 };
 const path = "/api/daily-plans";
-let db, api;
+let db, api, revisions;
 beforeEach(async () => {
   db = new sqlite3.Database(":memory:");
+  revisions = new Map();
   api = request(express().use(express.json()).use(path, createRouter(db)));
   await api.get(path + "/" + plan.date).set("x-test-user", "one").expect(200);
 });
@@ -60,7 +61,11 @@ const put = (p) =>
   api
     .put(path + "/" + p.date)
     .set("x-test-user", "one")
-    .send(p);
+    .set("If-Match", String(revisions.get(p.date) ?? 0))
+    .send(p)
+    .expect((response) => {
+      if (response.status === 200) revisions.set(p.date, response.body.revision);
+    });
 const get = (suffix, user = "one") =>
   api.get(path + suffix).set("x-test-user", user);
 
@@ -94,7 +99,18 @@ test("legacy plan reads and writes fail closed only for overlapping v2 days", as
   await get("?from=2026-12-19&to=2026-12-19").expect(200);
   await get("/" + plan.date, "two").expect(200, { plan: null, revision: 0 });
   await put(plan).expect(409);
-  await api.delete(path + "/" + plan.date).set("x-test-user", "one").expect(409);
+  await api.delete(path + "/" + plan.date).set("x-test-user", "one").set("If-Match", "0").expect(409);
+});
+
+test("reports the legacy write gate as maintenance instead of a successful save", async () => {
+  const { run } = require("../services/dailyPlanStore");
+  await run(db, "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT, data TEXT)");
+  await require("../services/sessionV2Store").initialize(db);
+  await put(plan).expect(200);
+  await run(db, "UPDATE session_v2_legacy_write_gate SET blocked = 1 WHERE id = 1");
+  await put({ ...plan, plan_notes: "blocked" }).expect(503)
+    .expect(({ body }) => expect(body.code).toBe("SESSION_V2_LEGACY_WRITES_BLOCKED"));
+  await get("/" + plan.date).expect(200).expect(({ body }) => expect(body.plan).toEqual(plan));
 });
 
 test("rejects malformed, mismatched and out-of-range data", async () => {
@@ -128,10 +144,67 @@ test("validates new numeric targets and preserves unchanged legacy targets", asy
   await new Promise((resolve, reject) => db.run(
     "UPDATE daily_plans SET data = ? WHERE user_id = ? AND date = ?",
     [JSON.stringify(legacy), "one", plan.date], (error) => error ? reject(error) : resolve()));
+  revisions.set(plan.date, (await get("/" + plan.date).expect(200)).body.revision);
   await put({ ...legacy, plan_notes: "kept" }).expect(200);
   await put({ ...legacy, ride: { ...legacy.ride, targets: { ...legacy.ride.targets, RPE: 16 } } }).expect(400);
   await get("/" + plan.date).expect(200).expect(({ body }) =>
     expect(body.plan).toMatchObject({ plan_notes: "kept", ride: { targets: { RPE: 15 } } }));
+});
+
+test("rejects a stale plan after legacy SQL changes and restores the original content", async () => {
+  const saved = await put(plan).expect(200);
+  const { run } = require("../services/dailyPlanStore");
+  await run(db, "UPDATE daily_plans SET data = ? WHERE user_id = ? AND date = ?",
+    [JSON.stringify({ ...plan, plan_notes: "temporary" }), "one", plan.date]);
+  await run(db, "UPDATE daily_plans SET data = ? WHERE user_id = ? AND date = ?",
+    [JSON.stringify(plan), "one", plan.date]);
+  const current = await get("/" + plan.date).expect(200);
+  expect(current.body.revision).toBeGreaterThan(saved.body.revision);
+  await api.put(path + "/" + plan.date).set("x-test-user", "one")
+    .set("If-Match", String(saved.body.revision)).send({ ...plan, plan_notes: "stale" }).expect(409);
+});
+
+test("retains unknown historical plan fields and refuses to guess array identities", async () => {
+  await put(plan).expect(200);
+  const legacy = { ...plan, custom: { original: true }, gym: { ...plan.gym,
+    targets: [{ ...plan.gym.targets[0], vendor: { id: "keep" } }] } };
+  const { run } = require("../services/dailyPlanStore");
+  await run(db, "UPDATE daily_plans SET data = ? WHERE user_id = ? AND date = ?",
+    [JSON.stringify(legacy), "one", plan.date]);
+  revisions.set(plan.date, (await get("/" + plan.date).expect(200)).body.revision);
+  await put({ ...plan, plan_notes: "would omit extras" }).expect(409)
+    .expect(({ body }) => expect(body.code).toBe("PLAN_UNKNOWN_FIELDS"));
+  await put({ ...legacy, gym: { ...legacy.gym, targets: [{ ...legacy.gym.targets[0], load: "changed" }] } }).expect(409);
+  await put({ ...legacy, plan_notes: "updated" }).expect(200);
+  const saved = await get("/" + plan.date).expect(200);
+  expect(saved.body.plan).toEqual({ ...legacy, plan_notes: "updated" });
+});
+
+test("applies explicit target operations atomically against the requested revision", async () => {
+  await put(plan).expect(200);
+  const first = { ...plan.gym.targets[0], vendor: { id: "original" } };
+  const second = { ...plan.gym.targets[0], exercise: "Squat", vendor: { id: "second" } };
+  const legacy = { ...plan, gym: { ...plan.gym, targets: [first, second] } };
+  const { run } = require("../services/dailyPlanStore");
+  await run(db, "UPDATE daily_plans SET data = ? WHERE user_id = ? AND date = ?",
+    [JSON.stringify(legacy), "one", plan.date]);
+  const revision = (await get("/" + plan.date).expect(200)).body.revision;
+  const operations = [
+    { op: "update", index: 0, changes: { load: "50 kg" } },
+    { op: "move", index: 0, to: 1 },
+    { op: "remove", index: 0 },
+    { op: "insert", index: 1, target: plan.gym.targets[0] },
+  ];
+  const updated = { ...legacy, gym: { ...legacy.gym, targets: [{ ...first, load: "50 kg" }, plan.gym.targets[0]] } };
+  const send = (payload, ops, expected = revision) => api.put(path + "/" + plan.date)
+    .set("x-test-user", "one").set("If-Match", String(expected)).send({ plan: payload, targetOperations: ops });
+  await send({ ...updated, gym: { ...updated.gym, targets: [{ ...updated.gym.targets[0], vendor: { id: "changed" } }, updated.gym.targets[1]] } },
+    operations).expect(400);
+  await send(updated, [{ op: "update", index: 0, changes: { vendor: null } }]).expect(400);
+  await send(updated, operations).expect(200);
+  await send(updated, operations).expect(409)
+    .expect(({ body }) => expect(body.code).toBe("PLAN_REVISION_CONFLICT"));
+  await get("/" + plan.date).expect(200).expect(({ body }) => expect(body.plan).toEqual(updated));
 });
 
 test("rejects unambiguous combined set types but accepts separate targets", async () => {
@@ -169,6 +242,17 @@ test("rejects unambiguous combined set types but accepts separate targets", asyn
   }
 });
 
+test("allows retaining a historical combined set scheme while editing other fields", async () => {
+  await put(plan).expect(200);
+  const legacy = { ...plan, gym: { ...plan.gym,
+    targets: [{ ...plan.gym.targets[0], sets: "1x6 Top, 2x8 Backoff" }] } };
+  const { run } = require("../services/dailyPlanStore");
+  await run(db, "UPDATE daily_plans SET data = ? WHERE user_id = ? AND date = ?",
+    [JSON.stringify(legacy), "one", plan.date]);
+  revisions.set(plan.date, (await get("/" + plan.date).expect(200)).body.revision);
+  await put({ ...legacy, plan_notes: "still editable" }).expect(200);
+});
+
 test("previously stored plans with combined sets remain readable", async () => {
   const legacy = { ...plan, gym: { ...plan.gym, targets: [
     { ...plan.gym.targets[0], sets: "1x6 Top + 2x8 Backoff" },
@@ -186,15 +270,18 @@ test("deletes only the authenticated user's dated plan", async () => {
   await put(plan).expect(200);
   await api.delete(path + "/" + plan.date).expect(401);
   await api.delete(path + "/2026-02-30").set("x-test-user", "one").expect(400);
-  await api.delete(path + "/" + plan.date).set("x-test-user", "two").expect(404);
+  await api.delete(path + "/" + plan.date).set("x-test-user", "two").set("If-Match", "0").expect(404);
   await get("/" + plan.date).expect(200).expect(({ body }) => expect(body.plan).toEqual(plan));
-  await api.delete(path + "/" + plan.date).set("x-test-user", "one").expect(200, { ok: true });
-  await api.delete(path + "/" + plan.date).set("x-test-user", "one").expect(404);
+  await api.delete(path + "/" + plan.date).set("x-test-user", "one")
+    .set("If-Match", String(revisions.get(plan.date))).expect(200, { ok: true });
+  await api.delete(path + "/" + plan.date).set("x-test-user", "one").set("If-Match", "0").expect(404);
 });
 
 test("enforces optimistic revisions, including after delete and recreation", async () => {
   const url = path + "/" + plan.date;
+  await api.put(url).set("x-test-user", "one").send(plan).expect(428);
   const initial = await api.put(url).set("x-test-user", "one").set("If-Match", "0").send(plan).expect(200);
+  await api.delete(url).set("x-test-user", "one").expect(428);
   const revision = initial.body.revision;
   await api.put(url).set("x-test-user", "one").set("If-Match", "0").send(plan).expect(409);
   await api.delete(url).set("x-test-user", "one").set("If-Match", String(revision + 1)).expect(409);
@@ -293,14 +380,15 @@ test("moving and deleting one user's plans leaves another user's dates untouched
   const destination = "2026-12-21";
   const alice = await put(plan).expect(200);
   const bobPlan = { ...plan, plan_notes: "Bob" };
-  await api.put(path + "/" + plan.date).set("x-test-user", "two").send(bobPlan).expect(200);
+  await api.put(path + "/" + plan.date).set("x-test-user", "two").set("If-Match", "0").send(bobPlan).expect(200);
   const bobTarget = { ...bobPlan, date: destination };
-  await api.put(path + "/" + destination).set("x-test-user", "two").send(bobTarget).expect(200);
-  await api.post(path + "/" + plan.date + "/move").set("x-test-user", "one")
+  await api.put(path + "/" + destination).set("x-test-user", "two").set("If-Match", "0").send(bobTarget).expect(200);
+  const moved = await api.post(path + "/" + plan.date + "/move").set("x-test-user", "one")
     .set("If-Match", String(alice.body.revision))
     .send({ destination, targetRevision: 0, swap: false }).expect(200);
   expect((await get("/" + plan.date, "two")).body.plan).toEqual(bobPlan);
   expect((await get("/" + destination, "two")).body.plan).toEqual(bobTarget);
-  await api.delete(path + "/" + destination).set("x-test-user", "one").expect(200);
+  await api.delete(path + "/" + destination).set("x-test-user", "one")
+    .set("If-Match", String(moved.body.revision)).expect(200);
   expect((await get("/" + destination, "two")).body.plan).toEqual(bobTarget);
 });

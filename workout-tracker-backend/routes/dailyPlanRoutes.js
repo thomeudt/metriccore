@@ -4,24 +4,19 @@ const { requireUser } = require("../config/auth");
 const { dayPlanJsonSchema } = require("../schemas/dayPlanSchema");
 const { validDate } = require("../services/isoDate");
 const store = require("../services/dailyPlanStore");
-const { withLegacySnapshot } = require("../services/legacyCompatibility");
+const { withLegacySnapshot, asUpgradeError } = require("../services/legacyCompatibility");
 
-const validPlan = new Ajv({ ownProperties: true }).compile(
-  dayPlanJsonSchema.schema,
-);
-
-function combinesSetTypes(target) {
-  const combinedTypes = [target.exercise, target.sets].some((text) =>
-    /\btop\b/i.test(text) && /\bback[\s-]*offs?\b/i.test(text));
-  const schemes = [...target.sets.matchAll(/\b\d+\s*[x×]\s*(\d+(?:\s*[-–]\s*\d+)?)/gi)]
-    .map((match) => match[1].replace(/\s/g, "").replace("–", "-"));
-  const restPause = /\brest[\s-]*pause\b/i.test(target.sets);
-  return combinedTypes || (!restPause && new Set(schemes).size > 1);
-}
+const preservingSchema = JSON.parse(JSON.stringify(dayPlanJsonSchema.schema),
+  (key, value) => key === "additionalProperties" && value === false ? true : value);
+const validPlan = new Ajv({ ownProperties: true }).compile(preservingSchema);
 
 function expectedRevision(req) {
   const header = req.get("If-Match");
-  if (header === undefined) return undefined;
+  if (header === undefined) {
+    const error = new Error("If-Match is required; reload the daily plan before writing");
+    error.status = 428;
+    throw error;
+  }
   if (!/^(0|[1-9]\d*)$/.test(header) || !Number.isSafeInteger(Number(header))) {
     const error = new Error("If-Match must be a non-negative revision number");
     error.status = 400;
@@ -54,18 +49,19 @@ module.exports = function createDailyPlanRouter(db, databaseReady = Promise.reso
   });
 
   router.put("/:date", async (req, res) => {
-    const plan = req.body;
+    const wrapped = req.body && req.body.version !== "DAY_PLAN v1" && Object.hasOwn(req.body, "plan");
+    if (wrapped && (Object.keys(req.body).some((key) => !["plan", "targetOperations"].includes(key)) ||
+        !Object.hasOwn(req.body, "targetOperations"))) {
+      return res.status(400).json({ error: "Expected plan and targetOperations" });
+    }
+    const plan = wrapped ? req.body.plan : req.body;
     if (!validPlan(plan) || plan.date !== req.params.date) {
       return res
         .status(400)
         .json({ error: "Expected DAY_PLAN v1 matching the requested date" });
     }
-    if (plan.gym.targets.some(combinesSetTypes)) {
-      return res.status(400).json({
-        error: "Each gym.targets entry must describe one set type. Split top and backoff sets or different set schemes into separate entries.",
-      });
-    }
-    const revision = await store.save(db, res.locals.userId, plan, expectedRevision(req));
+    const revision = await store.save(db, res.locals.userId, plan, expectedRevision(req),
+      wrapped ? req.body.targetOperations : undefined);
     res.json({ plan, revision });
   });
 
@@ -84,14 +80,14 @@ module.exports = function createDailyPlanRouter(db, databaseReady = Promise.reso
 
   router.post("/:date/move", async (req, res) => {
     const { destination, swap, targetRevision } = req.body || {};
+    const sourceRevision = expectedRevision(req);
     if (!validDate(destination) || destination === req.params.date ||
         typeof swap !== "boolean" ||
-        !Number.isSafeInteger(targetRevision) || targetRevision < 0 ||
-        expectedRevision(req) === undefined) {
+        !Number.isSafeInteger(targetRevision) || targetRevision < 0) {
       return res.status(400).json({ error: "Expected destination, swap, source and destination revisions" });
     }
     const result = await store.move(db, res.locals.userId, req.params.date,
-      destination, expectedRevision(req), targetRevision, swap);
+      destination, sourceRevision, targetRevision, swap);
     res.json(result);
   });
 
@@ -117,7 +113,8 @@ module.exports = function createDailyPlanRouter(db, databaseReady = Promise.reso
   });
 
   router.use((error, _req, res, _next) => {
-    if (error.status === 400 || error.status === 404 || error.status === 409) {
+    error = asUpgradeError(error);
+    if ([400, 404, 409, 428, 503].includes(error.status)) {
       return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     }
     console.error("[DAILY PLANS] Request failed:", error.message);

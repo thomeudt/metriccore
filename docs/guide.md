@@ -287,10 +287,17 @@ General:
 - `GET /api/actuals/:id`; optional inclusive `from` and `to` filters on the list
 - `POST /api/actuals`
 - `PATCH /api/actuals/by-date/:date`
+- `PATCH /api/actuals/:id/sets`
 - `PUT /api/actuals/:id`
 - `DELETE /api/actuals/:id`
 - `POST /api/actuals/import`
 - `GET /api/training/plans`
+
+Actuals writes use the latest revision. For date-based partial updates, send
+the quoted revision in `If-Match`, or `"0"` for an absent day; set operations,
+replacements and deletes require the quoted revision of an existing entry.
+Imports require a fresh preview and confirmation. Older clients without these
+preconditions are incompatible and must be updated before an approved rollout.
 
 Training:
 
@@ -300,7 +307,8 @@ Training:
 - `GET /api/training/masterplan` and `/api/training/masterplan/history`
 - `PUT /api/training/masterplan`
 - `GET /api/daily-plans/:date` and `GET /api/daily-plans?from=YYYY-MM-DD&to=YYYY-MM-DD`
-- `PUT /api/daily-plans/:date` (one gym set type per target)
+- `PUT /api/daily-plans/:date` (one gym set type per new target; existing
+  historical schemes may be retained)
 - `DELETE /api/daily-plans/:date`
 - `POST /api/daily-plans/:date/move`
 - `GET /api/measurements` and `POST /api/measurements` (upsert by date)

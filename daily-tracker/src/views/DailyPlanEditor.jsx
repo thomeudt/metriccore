@@ -40,12 +40,14 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
   const [busy, setBusy] = useState(false);
   const [focused, setFocused] = useState(false);
   const busyRef = useRef(false);
+  const targetOperations = useRef([]);
   const dirty = !!state && !!plan && JSON.stringify(plan) !== state.baseline;
 
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   useEffect(() => {
     let active = true;
+    targetOperations.current = [];
     Promise.all([
       getJson(`/daily-plans/${encodeURIComponent(date)}`),
       getJson(`/training/dashboard?date=${encodeURIComponent(date)}`),
@@ -74,11 +76,25 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
     setNotice("");
     onDirtyChange(JSON.stringify(next) !== state.baseline);
   };
-  const updateTarget = (index, key, value) => update((next) => {
-    next.gym.targets[index][key] = value;
-    return next;
-  });
-  const changeTargets = (fn) => update((next) => { fn(next.gym.targets); return next; });
+  const recordTargetOperation = (operation) => {
+    if (!state.exists) return;
+    if (conflict === "save") setConflict("save-targets");
+    const last = targetOperations.current.at(-1);
+    if (operation.op === "update" && last?.op === "update" && last.index === operation.index) {
+      Object.assign(last.changes, operation.changes);
+    } else targetOperations.current.push(operation);
+  };
+  const updateTarget = (index, key, value) => {
+    recordTargetOperation({ op: "update", index, changes: { [key]: value } });
+    update((next) => {
+      next.gym.targets[index][key] = value;
+      return next;
+    });
+  };
+  const changeTargets = (fn, operation) => {
+    recordTargetOperation(operation);
+    update((next) => { fn(next.gym.targets); return next; });
+  };
 
   async function execute(fn, action) {
     if (busyRef.current) return;
@@ -88,8 +104,16 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
     setError("");
     try { await fn(); }
     catch (e) {
-      if (e.status === 409) setConflict(action);
-      else setError(`Aktion fehlgeschlagen: ${e.message}`);
+      if (e.code === "PLAN_UNKNOWN_FIELDS") {
+        setConflict("");
+        setError("Der Plan enthält historische Zusatzdaten, die bei dieser Änderung verloren gehen könnten. Die Eingaben bleiben erhalten; die Änderung wurde nicht gespeichert.");
+      } else if (e.code === "PLAN_REVISION_CONFLICT") {
+        setConflict(action === "save" && targetOperations.current.length ? "save-targets" : action);
+      }
+      else {
+        setConflict("");
+        setError(`Aktion fehlgeschlagen: ${e.message}`);
+      }
     } finally { busyRef.current = false; setBusy(false); onBusyChange(false); }
   }
 
@@ -98,12 +122,16 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
       let revision = state.revision;
       let exists = state.exists;
       if (overwrite) {
+        if (targetOperations.current.length) throw new Error("Übungsänderungen müssen nach einem Konflikt neu eingegeben werden.");
         const latest = await getJson(`/daily-plans/${encodeURIComponent(date)}`);
         revision = latest.revision;
         exists = !!latest.plan;
       }
       const payload = { ...plan, status: exists ? "updated" : "planned" };
-      const saved = await putJson(`/daily-plans/${encodeURIComponent(date)}`, payload, { "If-Match": String(revision) });
+      const body = targetOperations.current.length
+        ? { plan: payload, targetOperations: targetOperations.current } : payload;
+      const saved = await putJson(`/daily-plans/${encodeURIComponent(date)}`, body, { "If-Match": String(revision) });
+      targetOperations.current = [];
       setPlan(saved.plan);
       setState((old) => ({ ...old, revision: saved.revision, exists: true, baseline: JSON.stringify(saved.plan) }));
       setConflict("");
@@ -118,6 +146,7 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
       if (!window.confirm("Deine Eingaben werden verworfen und der aktuelle Stand wird geladen. Fortfahren?")) return;
       const saved = await getJson(`/daily-plans/${encodeURIComponent(date)}`);
       const next = saved.plan || newDayPlan(date, state.dashboard);
+      targetOperations.current = [];
       setPlan(next);
       setState((old) => ({ ...old, revision: saved.revision, exists: !!saved.plan, baseline: JSON.stringify(next) }));
       setConflict("");
@@ -185,6 +214,7 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
           <div className="button-row">
             <button type="button" disabled={busy} onClick={reload}>Neuen Stand laden</button>
             {conflict === "save" ? <button type="button" disabled={busy} onClick={() => save(true)}>Bewusst überschreiben</button> : null}
+            {conflict === "save-targets" ? <p>Übungsänderungen müssen nach dem Neuladen erneut eingegeben werden.</p> : null}
           </div>
         </div> : null}
         <fieldset className="plan-editor-content" disabled={busy}>
@@ -213,16 +243,25 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
                 <div className="button-row">
                   <button type="button" disabled={index === 0} onClick={() => changeTargets((targets) => {
                     [targets[index - 1], targets[index]] = [targets[index], targets[index - 1]];
-                  })}>Hoch</button>
+                  }, { op: "move", index, to: index - 1 })}>Hoch</button>
                   <button type="button" disabled={index === plan.gym.targets.length - 1} onClick={() => changeTargets((targets) => {
                     [targets[index + 1], targets[index]] = [targets[index], targets[index + 1]];
-                  })}>Runter</button>
-                  <button type="button" onClick={() => changeTargets((targets) => targets.splice(index + 1, 0, { ...target }))}>Duplizieren</button>
-                  <button type="button" onClick={() => changeTargets((targets) => targets.splice(index, 1))}>Entfernen</button>
+                  }, { op: "move", index, to: index + 1 })}>Runter</button>
+                  <button type="button" onClick={() => {
+                    const copy = Object.fromEntries(Object.keys(emptyTarget()).map((key) => [key, target[key]]));
+                    changeTargets((targets) => targets.splice(index + 1, 0, copy), { op: "insert", index: index + 1, target: copy });
+                    if (Object.keys(target).some((key) => !Object.hasOwn(copy, key))) {
+                      setNotice("Historische Zusatzdaten wurden nicht auf die Kopie übertragen.");
+                    }
+                  }}>Duplizieren</button>
+                  <button type="button" onClick={() => changeTargets((targets) => targets.splice(index, 1), { op: "remove", index })}>Entfernen</button>
                 </div>
               </div>
             </details>)}
-            <button type="button" className="secondary" onClick={() => changeTargets((targets) => targets.push(emptyTarget()))}>Übung hinzufügen</button>
+            <button type="button" className="secondary" onClick={() => {
+              const target = emptyTarget();
+              changeTargets((targets) => targets.push(target), { op: "insert", index: plan.gym.targets.length, target });
+            }}>Übung hinzufügen</button>
           </div> : null}
         </section>
         <section className="block">

@@ -58,6 +58,8 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
         CONTRACT_URL: `http://127.0.0.1:${address.port}`,
         ...(process.env.EXPECT_COACHING_CONTEXT ? { EXPECT_COACHING_CONTEXT: "1" } : {}),
         ...(process.env.EXPECT_SESSION_V2 ? { EXPECT_SESSION_V2: "1" } : {}),
+        ...(process.env.EXPECT_ACTUALS_REVISIONS ? { EXPECT_ACTUALS_REVISIONS: "1" } : {}),
+        ...(process.env.EXPECT_PLAN_TARGET_OPERATIONS ? { EXPECT_PLAN_TARGET_OPERATIONS: "1" } : {}),
       },
       timeout: 15000,
     });

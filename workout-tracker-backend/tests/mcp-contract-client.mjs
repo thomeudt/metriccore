@@ -11,11 +11,27 @@ const first = client("contract-user-a");
 const second = client("contract-user-b");
 const date = plan.date;
 
-const created = await first.write(date, { sleep_h: 8 });
+const supportsActualRevisions = typeof first.actualsState === "function";
+if (process.env.EXPECT_ACTUALS_REVISIONS) assert.ok(supportsActualRevisions, "The MCP build must require actuals revisions");
+if (!supportsActualRevisions) {
+  await assert.rejects(first.write(date, { sleep_h: 8 }), /HTTP 428|revision/i);
+}
+async function write(metric, token, targetDate, changes, revision, append = false) {
+  if (supportsActualRevisions) return metric.write(targetDate, changes, revision, append);
+  const res = await fetch(`${process.env.CONTRACT_URL}/api/actuals/by-date/${targetDate}`, {
+    method: "PATCH", headers: { authorization: `Bearer ${token}`, "content-type": "application/json",
+      "If-Match": `"${revision}"` }, body: JSON.stringify({ changes, append }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error);
+  return body;
+}
+const created = await write(first, "contract-user-a", date, { sleep_h: 8 }, "0");
 assert.equal(created.after.sleep_h, 8);
-await first.write(date, { gym: { sets: [{ exercise: "Row", reps: 8, load: 60 }] } }, true);
-await first.write(date, { ride: { RPE: 5 } });
-await second.write(date, { sleep_h: 7 });
+const appended = await write(first, "contract-user-a", date, { gym: { sets: [{ exercise: "Row", reps: 8, load: 60 }] } }, created.revision, true);
+await assert.rejects(write(first, "contract-user-a", date, { gym: { sets: [{ exercise: "Row", reps: 8 }] } }, created.revision, true), /conflict|changed/i);
+const ride = await write(first, "contract-user-a", date, { ride: { RPE: 5 } }, appended.revision);
+await write(second, "contract-user-b", date, { sleep_h: 7 }, "0");
 const one = await first.day(date);
 const two = await second.day(date);
 assert.equal(one.data.sleep_h, 8);
@@ -23,16 +39,23 @@ assert.equal(one.data.gym.sets[0].reps, 8);
 assert.equal(one.data.ride.RPE, 5);
 assert.equal(two.data.sleep_h, 7);
 assert.equal(two.data.gym, undefined);
-await assert.rejects(first.write(date, { ride: { RPE: 11 } }), /Invalid value at ride.RPE|HTTP 400/);
+await assert.rejects(write(first, "contract-user-a", date, { ride: { RPE: 11 } }, ride.revision), /Invalid value at ride.RPE|HTTP 400/);
 assert.equal((await first.day(date)).data.ride.RPE, 5);
 
 assert.equal((await first.getPlan(date)).revision, 0);
-const saved = await first.savePlan(plan, 0);
+let saved = await first.savePlan(plan, 0);
 assert.equal(saved.plan.ride.targets.NP_W, plan.ride.targets.NP_W);
 const invalidPlan = { ...plan, ride: { ...plan.ride, targets: { ...plan.ride.targets, NP_W: -1 } } };
 await assert.rejects(first.savePlan(invalidPlan, saved.revision), /Invalid value|Invalid daily plan/);
 assert.equal((await second.getPlan(date)).plan, null);
 await assert.rejects(first.savePlan(plan, 0), /conflict/i);
+if (process.env.EXPECT_PLAN_TARGET_OPERATIONS) {
+  const updated = structuredClone(plan);
+  updated.gym.targets[0].load = "75 kg";
+  saved = await first.savePlan(updated, saved.revision, [{ op: "update", index: 0, changes: { load: "75 kg" } }]);
+  assert.equal((await first.getPlan(date)).plan.gym.targets[0].load, "75 kg");
+  await assert.rejects(first.savePlan(updated, saved.revision, [{ op: "remove", index: 999 }]), /invalid/i);
+}
 if (process.env.EXPECT_COACHING_CONTEXT) {
   assert.equal(typeof first.coachingContext, "function", "The MCP build must include coaching context");
 }
@@ -42,8 +65,8 @@ if (typeof first.coachingContext === "function") {
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date());
   let todayRevision = saved.revision;
   if (today !== date) {
-    await first.write(today, { sleep_h: 8 });
-    await second.write(today, { sleep_h: 7 });
+    await write(first, "contract-user-a", today, { sleep_h: 8 }, "0");
+    await write(second, "contract-user-b", today, { sleep_h: 7 }, "0");
     todayRevision = (await first.savePlan({ ...plan, date: today }, 0)).revision;
   }
   const read = async (metric, referenceDate = today) => getCoachingContext(

@@ -111,7 +111,9 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     res.json(await store.importActivity(db, res.locals.userId, req.body.date, req.body.session));
   });
   router.use((error, _req, res, _next) => {
-    if ([400, 404, 409, 413].includes(error.status)) return res.status(error.status).json({ error: error.message });
+    if ([400, 404, 409, 413].includes(error.status)) {
+      return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
     console.error("[SESSIONS V2] Request failed:", error.message);
     res.status(500).json({ error: "Session request failed." });
   });

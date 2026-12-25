@@ -1,5 +1,8 @@
 const sqlite3 = require("sqlite3");
 const { planRules, validateChanged } = require("./domainValidation");
+const { assertNoMisfiled } = require("./sessionVersionGuard");
+const { assertPlanUnknownFields, applyTargetOperations } = require("./planUnknownFields");
+const { dayPlanJsonSchema } = require("../schemas/dayPlanSchema");
 
 const queues = new WeakMap();
 
@@ -49,8 +52,7 @@ async function transaction(db, work, mode = "IMMEDIATE") {
   return current;
 }
 
-function initialize(db) {
-  return transaction(db, async (conn) => {
+async function ensureDailyPlanRevisions(conn) {
     await run(conn, `CREATE TABLE IF NOT EXISTS daily_plans (
       user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL,
       PRIMARY KEY (user_id, date)
@@ -62,22 +64,41 @@ function initialize(db) {
     await run(conn, "CREATE TABLE IF NOT EXISTS daily_plan_revision_counter (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL)");
     await run(conn, "INSERT OR IGNORE INTO daily_plan_revision_counter (id, value) SELECT 1, COALESCE(MAX(revision), 0) FROM daily_plans");
     await run(conn, "UPDATE daily_plan_revision_counter SET value = MAX(value, (SELECT COALESCE(MAX(revision), 0) FROM daily_plans)) WHERE id = 1");
-  });
+    for (const [operation, event] of [
+      ["insert", "INSERT"], ["update", "UPDATE OF user_id, date, data"],
+    ]) {
+      await run(conn, `CREATE TRIGGER IF NOT EXISTS daily_plan_revision_${operation}
+        AFTER ${event} ON daily_plans
+        BEGIN
+          UPDATE daily_plan_revision_counter SET value = value + 1
+            WHERE id = 1 AND value < 9007199254740991;
+          SELECT CASE WHEN changes() <> 1 THEN RAISE(ABORT, 'DAILY_PLAN_REVISION_EXHAUSTED') END;
+          UPDATE daily_plans SET revision = (SELECT value FROM daily_plan_revision_counter WHERE id = 1)
+            WHERE user_id = NEW.user_id AND date = NEW.date;
+        END`);
+    }
 }
 
-async function nextRevision(db) {
-  await run(db, "UPDATE daily_plan_revision_counter SET value = value + 1 WHERE id = 1");
-  const [row] = await all(db, "SELECT value FROM daily_plan_revision_counter WHERE id = 1");
-  return row.value;
+function initialize(db) {
+  return transaction(db, ensureDailyPlanRevisions);
 }
-
 function conflict(message) {
   const error = new Error(message);
   error.status = 409;
   return error;
 }
 
+function combinesSetTypes(target) {
+  const combinedTypes = [target.exercise, target.sets].some((text) =>
+    /\btop\b/i.test(text) && /\bback[\s-]*offs?\b/i.test(text));
+  const schemes = [...target.sets.matchAll(/\b\d+\s*[x×]\s*(\d+(?:\s*[-–]\s*\d+)?)/gi)]
+    .map((match) => match[1].replace(/\s/g, "").replace("–", "-"));
+  const restPause = /\brest[\s-]*pause\b/i.test(target.sets);
+  return combinedTypes || (!restPause && new Set(schemes).size > 1);
+}
+
 async function assertLegacyWritable(db, userId, dates) {
+  for (const date of dates) await assertNoMisfiled(db, all, userId, "plan", date, date);
   const [table] = await all(db, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2_days'");
   if (!table) return;
   const placeholders = dates.map(() => "?").join(", ");
@@ -95,22 +116,42 @@ async function rowFor(db, userId, date) {
 }
 
 function checkRevision(row, expected) {
-  if (expected !== undefined && (row?.revision ?? 0) !== expected) {
-    throw conflict("Daily plan changed; reload it before saving.");
+  if (!Number.isSafeInteger(expected) || expected < 0) {
+    const error = new Error("A daily plan revision is required.");
+    error.status = 428;
+    throw error;
+  }
+  if ((row?.revision ?? 0) !== expected) {
+    const error = conflict("Daily plan changed; reload it before saving.");
+    error.code = "PLAN_REVISION_CONFLICT";
+    throw error;
   }
 }
 
-async function save(db, userId, plan, expected) {
+async function save(db, userId, plan, expected, targetOperations) {
   return transaction(db, async (conn) => {
     await assertLegacyWritable(conn, userId, [plan.date]);
     const row = await rowFor(conn, userId, plan.date);
     checkRevision(row, expected);
-    validateChanged(plan, row ? JSON.parse(row.data) : undefined, planRules);
-    const revision = await nextRevision(conn);
-    await run(conn, `INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, ?)
-      ON CONFLICT(user_id, date) DO UPDATE SET data = excluded.data, revision = excluded.revision`,
-    [userId, plan.date, JSON.stringify(plan), revision]);
-    return revision;
+    let previous;
+    if (row) {
+      try { previous = JSON.parse(row.data); }
+      catch { throw conflict("Stored daily plan is invalid; it was not changed."); }
+    }
+    const oldTargets = Array.isArray(previous?.gym?.targets) ? previous.gym.targets : [];
+    if (plan.gym.targets.some((target) => combinesSetTypes(target) &&
+        !oldTargets.some((old) => old?.exercise === target.exercise && old?.sets === target.sets))) {
+      const error = new Error("Each gym.targets entry must describe one set type. Split top and backoff sets or different set schemes into separate entries.");
+      error.status = 400;
+      throw error;
+    }
+    const retained = targetOperations === undefined ? previous : applyTargetOperations(previous, plan, targetOperations);
+    assertPlanUnknownFields(retained, plan, dayPlanJsonSchema.schema);
+    validateChanged(plan, previous, planRules);
+    await run(conn, `INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, 1)
+      ON CONFLICT(user_id, date) DO UPDATE SET data = excluded.data`,
+    [userId, plan.date, JSON.stringify(plan)]);
+    return (await rowFor(conn, userId, plan.date)).revision;
   });
 }
 
@@ -142,17 +183,17 @@ async function move(db, userId, date, destination, expected, targetExpected, swa
     const sourcePlan = { ...JSON.parse(source.data), date: destination, status: "updated" };
     const targetPlan = target ? { ...JSON.parse(target.data), date, status: "updated" } : null;
     await run(conn, "DELETE FROM daily_plans WHERE user_id = ? AND date IN (?, ?)", [userId, date, destination]);
-    const revision = await nextRevision(conn);
-    await run(conn, "INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, ?)",
-      [userId, destination, JSON.stringify(sourcePlan), revision]);
+    await run(conn, "INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, 1)",
+      [userId, destination, JSON.stringify(sourcePlan)]);
+    const revision = (await rowFor(conn, userId, destination)).revision;
     let swappedRevision = null;
     if (targetPlan) {
-      swappedRevision = await nextRevision(conn);
-      await run(conn, "INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, ?)",
-        [userId, date, JSON.stringify(targetPlan), swappedRevision]);
+      await run(conn, "INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, 1)",
+        [userId, date, JSON.stringify(targetPlan)]);
+      swappedRevision = (await rowFor(conn, userId, date)).revision;
     }
     return { plan: sourcePlan, revision, swappedPlan: targetPlan, swappedRevision };
   });
 }
 
-module.exports = { all, run, transaction, initialize, save, remove, move };
+module.exports = { all, run, transaction, initialize, ensureDailyPlanRevisions, save, remove, move };

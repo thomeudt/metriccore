@@ -109,7 +109,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     for (const key of ["exercise_id", "variant_id", "personal_exercise_id"]) {
       if (source[key] != null) copy[key] = source[key];
     }
-    onNestedChange(["gym", "sets"], [...sets.slice(0, at), copy, ...sets.slice(at)]);
+    onNestedChange(["gym", "sets"], [...sets.slice(0, at), copy, ...sets.slice(at)],
+      { op: "insert", index: at, set: copy });
     // Die Positionen dahinter verschieben sich
     setDrafts({});
     setUndoStack([]);

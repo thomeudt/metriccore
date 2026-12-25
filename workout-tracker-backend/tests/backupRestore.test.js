@@ -98,6 +98,18 @@ test("restores v2 identities, idempotency and legacy write guards from a WAL bac
     expect((await sessions.importActivity(restoredDb, "user", day, activity)).imported).toBe(false);
     await expect(restoredRun("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["user", day, "{}"]))
       .rejects.toThrow("SESSION_V2_UPGRADE_REQUIRED");
+    const legacy = "2090-01-03";
+    await restoredRun("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["user", legacy, "{}"]);
+    await restoredRun("INSERT INTO daily_plans(user_id,date,data) VALUES(?,?,?)", ["user", legacy, "{}"]);
+    await restoredRun("UPDATE session_v2_legacy_write_gate SET blocked = 1 WHERE id = 1");
+    for (const sql of [
+      "UPDATE actuals SET data = '{}' WHERE user_id = 'user'",
+      "DELETE FROM actuals WHERE user_id = 'user'",
+      "INSERT INTO actuals(user_id,date,data) VALUES('user','2090-01-04','{}')",
+      "UPDATE daily_plans SET data = '{}' WHERE user_id = 'user'",
+      "DELETE FROM daily_plans WHERE user_id = 'user'",
+      "INSERT INTO daily_plans(user_id,date,data) VALUES('user','2090-01-04','{}')",
+    ]) await expect(restoredRun(sql)).rejects.toThrow("SESSION_V2_LEGACY_WRITES_BLOCKED");
     await expect(sessions.save(restoredDb, "user", "plan", { ...plan, sessions: [] }, 1))
       .rejects.toMatchObject({ status: 409 });
   } finally {

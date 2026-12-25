@@ -44,6 +44,49 @@ test("rejects stale concurrent edits and preserves a linked planned identity", a
   expect((await store.get(db, "one", "plan", plan.date)).revision).toBe(3);
 });
 
+test("does not overwrite incompatible stored v2 fields", async () => {
+  const saved = await store.save(db, "one", "plan", plan, 0);
+  const stored = { ...plan, custom_future_field: { keep: true } };
+  await run(db, "UPDATE session_v2_days SET data = ? WHERE user_id = ? AND kind = 'plan' AND date = ?",
+    [JSON.stringify(stored), "one", plan.date]);
+  await expect(store.save(db, "one", "plan", plan, saved.revision)).rejects.toMatchObject({ status: 409 });
+  expect((await store.get(db, "one", "plan", plan.date)).day).toEqual(stored);
+});
+
+test("rejects omission of existing open fields while allowing explicit clears", async () => {
+  const day = { ...actual, sessions: [{ session_id: "actual", sport: "ride",
+    sets: [], measured: { vendor: { cadence: 90, detail: "sensor" } } }],
+  observations: { custom: { comment: "original", scale: 3 } }, supplements: { custom: true } };
+  const saved = await store.save(db, "one", "actual", day, 0);
+  const missingNested = structuredClone(day);
+  delete missingNested.observations.custom.comment;
+  await expect(store.save(db, "one", "actual", missingNested, saved.revision))
+    .rejects.toMatchObject({ status: 409 });
+  const missingMeasurement = structuredClone(day);
+  delete missingMeasurement.sessions[0].measured;
+  await expect(store.save(db, "one", "actual", missingMeasurement, saved.revision))
+    .rejects.toMatchObject({ status: 409 });
+  const missingGroup = structuredClone(day);
+  delete missingGroup.supplements;
+  await expect(store.save(db, "one", "actual", missingGroup, saved.revision))
+    .rejects.toMatchObject({ status: 409 });
+  expect((await store.get(db, "one", "actual", day.date)).day).toEqual(day);
+
+  const cleared = structuredClone(day);
+  cleared.observations.custom.comment = null;
+  cleared.sessions[0].measured = null;
+  cleared.supplements = null;
+  expect((await store.save(db, "one", "actual", cleared, saved.revision)).day).toEqual(cleared);
+});
+
+test("preserves open plan fields on replacement", async () => {
+  const day = { ...plan, nutrition: { custom: { target: 3 } } };
+  const saved = await store.save(db, "one", "plan", day, 0);
+  await expect(store.save(db, "one", "plan", { ...day, nutrition: { custom: {} } }, saved.revision))
+    .rejects.toMatchObject({ status: 409 });
+  expect((await store.get(db, "one", "plan", day.date)).day).toEqual(day);
+});
+
 test("protects provider identity across days without merging users or accounts", async () => {
   await store.save(db, "one", "plan", plan, 0);
   await store.save(db, "one", "actual", actual, 0);
@@ -119,7 +162,7 @@ test("serializes competing writes and imports across SQLite connections", async 
     await store.initialize(first);
     const results = await Promise.allSettled([
       store.save(first, "one", "plan", plan, 0),
-      run(second, "INSERT INTO daily_plans VALUES (?, ?, ?)", ["one", plan.date, "{}"]),
+      run(second, "INSERT INTO daily_plans (user_id, date, data) VALUES (?, ?, ?)", ["one", plan.date, "{}"]),
     ]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
@@ -226,7 +269,7 @@ test("moves and swaps planned sessions without changing their explicit links", a
 
 test("does not move a v2 plan onto a legacy day", async () => {
   await store.save(db, "one", "plan", plan, 0);
-  await run(db, "INSERT INTO daily_plans VALUES (?, ?, ?)", ["one", "2026-12-26", "{}"]);
+  await run(db, "INSERT INTO daily_plans (user_id, date, data) VALUES (?, ?, ?)", ["one", "2026-12-26", "{}"]);
   await expect(store.movePlan(db, "one", plan.date, "2026-12-26", 1, 0, false, []))
     .rejects.toMatchObject({ status: 409 });
   expect((await store.get(db, "one", "plan", plan.date)).day).toEqual(plan);
@@ -254,15 +297,27 @@ test("legacy merge and replace imports cannot hide or overwrite v2 actuals", asy
   await expect(importActuals(db, "one", "merge", [legacy, { date: actual.date, data: "{}" }]))
     .rejects.toMatchObject({ status: 409 });
   expect(await all(db, "SELECT date, data FROM actuals WHERE user_id = ?", ["one"])).toEqual([legacy]);
-  await expect(importActuals(db, "two", "replace", [legacy])).resolves.toEqual({ inserted: 1, updated: 0 });
+  await expect(importActuals(db, "two", "replace", [legacy], [])).resolves.toEqual({ inserted: 1, updated: 0 });
 });
 
 test("legacy plan writes and moves explicitly reject protected v2 dates", async () => {
-  await run(db, "ALTER TABLE daily_plans ADD COLUMN revision INTEGER NOT NULL DEFAULT 1");
   await store.save(db, "one", "plan", plan, 0);
   await expect(legacyPlans.save(db, "one", { date: plan.date })).rejects.toMatchObject({ status: 409 });
   await expect(legacyPlans.remove(db, "one", plan.date)).rejects.toMatchObject({ status: 409 });
   await expect(legacyPlans.move(db, "one", "2026-12-24", plan.date, 0, 0, false))
     .rejects.toMatchObject({ status: 409 });
-  await expect(legacyPlans.remove(db, "two", plan.date)).resolves.toBe(false);
+  await expect(legacyPlans.remove(db, "two", plan.date, 0)).resolves.toBe(false);
+});
+
+test("protects versioned plans already stored in the legacy table", async () => {
+  await legacyPlans.initialize(db);
+  await run(db, "INSERT INTO daily_plans (user_id, date, data, revision) VALUES (?, ?, ?, ?)",
+    ["one", plan.date, JSON.stringify(plan), 1]);
+  await expect(withLegacySnapshot(db, "one", ["plan"], plan.date, plan.date, async () => []))
+    .rejects.toMatchObject({ status: 409, code: "SESSION_V2_UPGRADE_REQUIRED" });
+  await expect(legacyPlans.save(db, "one", { date: plan.date }, 1)).rejects.toMatchObject({ status: 409 });
+  await expect(legacyPlans.remove(db, "one", plan.date, 1)).rejects.toMatchObject({ status: 409 });
+  await expect(legacyPlans.move(db, "one", plan.date, "2026-12-26", 1, 0, false))
+    .rejects.toMatchObject({ status: 409 });
+  expect((await all(db, "SELECT data FROM daily_plans WHERE user_id = ?", ["one"]))[0].data).toBe(JSON.stringify(plan));
 });
