@@ -1,4 +1,5 @@
 const { validDate } = require("./isoDate");
+const { isDeepStrictEqual } = require("node:util");
 
 const actualRules = {
   sleep_h: 24,
@@ -58,20 +59,20 @@ const measurementRules = Object.fromEntries(measurementFields.map((field) => [fi
 
 function violations(value, rules) {
   const found = [];
-  function visit(current, parts, index, path, max) {
+  function visit(current, parts, index, path, max, item) {
     if (index === parts.length) {
       if (current === undefined || current === null || current === "") return;
       if (typeof current !== "number" || !Number.isFinite(current) ||
           current < 0 || (max !== null && current > max)) {
-        found.push({ path, value: current });
+        found.push({ path, value: current, item });
       }
       return;
     }
     if (parts[index] === "*") {
-      if (Array.isArray(current)) current.forEach((item) => visit(item, parts, index + 1, `${path}[]`, max));
+      if (Array.isArray(current)) current.forEach((item) => visit(item, parts, index + 1, `${path}[]`, max, item));
     } else if (current !== null && typeof current === "object" && !Array.isArray(current)) {
       const key = parts[index];
-      visit(current[key], parts, index + 1, path ? `${path}.${key}` : key, max);
+      visit(current[key], parts, index + 1, path ? `${path}.${key}` : key, max, item);
     }
   }
   for (const [path, max] of Object.entries(rules)) visit(value, path.split("."), 0, "", max);
@@ -85,17 +86,22 @@ function validateChanged(value, previous, rules, validateDate = false) {
     if (previous && !validDate(previous.date)) old.push({ path: "date", value: previous.date });
     if (!validDate(value?.date)) next.push({ path: "date", value: value?.date });
   }
-  const counts = new Map();
+  const exceptions = new Map();
   const key = (entry) => `${entry.path}\0${JSON.stringify(entry.value)}`;
-  for (const entry of old) counts.set(key(entry), (counts.get(key(entry)) ?? 0) + 1);
+  for (const entry of old) {
+    const items = exceptions.get(key(entry)) ?? [];
+    items.push(entry.item);
+    exceptions.set(key(entry), items);
+  }
   for (const invalid of next) {
-    const remaining = counts.get(key(invalid)) ?? 0;
-    if (!remaining) {
+    const items = exceptions.get(key(invalid)) ?? [];
+    const match = items.findIndex((item) => isDeepStrictEqual(item, invalid.item));
+    if (match === -1) {
       const error = new Error(`Invalid value at ${invalid.path}`);
       error.status = 400;
       throw error;
     }
-    counts.set(key(invalid), remaining - 1);
+    items.splice(match, 1);
   }
   return next.length > 0;
 }

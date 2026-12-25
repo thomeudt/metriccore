@@ -270,13 +270,43 @@ describe("API security regression tests", () => {
       .set("X-Test-User", user).expect(200)).body.items[0];
     await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
       .send({ changes: { ride: { RPE: 5 } } }).expect(200);
-    const reordered = { ...data, notes: "kept", gym: { sets: [...data.gym.sets].reverse() } };
+    const reordered = { ...data, notes: "kept", gym: {
+      sets: [...data.gym.sets].reverse().map(({ exercise, reps }) => ({ reps, exercise })),
+    } };
     await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
       .send(reordered).expect(200);
     await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
       .send({ ...reordered, sleep_h: 31 }).expect(400);
     await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
       .send({ changes: { gym: { sets: [{ exercise: "Third", reps: -2 }] } }, append: true }).expect(400);
+  });
+
+  test.each(["reps", "load"])("binds legacy %s exceptions to unchanged sets", async (field) => {
+    const user = `legacy-set-${field}`;
+    const date = "2026-08-03";
+    const sets = [{ exercise: "Row", [field]: -2 }, { exercise: "Squat", [field]: 4 }];
+    const data = { date, gym: { sets } };
+    await request(app).post("/api/actuals/import").set("X-Test-User", user)
+      .send({ items: [data] }).expect(200);
+    const row = (await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", user).expect(200)).body.items[0];
+    for (const invalidSets of [
+      [{ exercise: "Row", [field]: 8 }, { exercise: "Squat", [field]: -2 }],
+      [{ ...sets[0], notes: "changed set" }, sets[1]],
+      [sets[0], sets[0], sets[1]],
+    ]) {
+      await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+        .send({ ...data, gym: { sets: invalidSets } }).expect(400);
+      await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+        .send({ changes: { gym: { sets: invalidSets } } }).expect(400);
+    }
+    const stored = await request(app).get(`/api/actuals/${row.id}`)
+      .set("X-Test-User", user).expect(200);
+    expect(stored.body.item.data).toEqual(row.data);
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send({ ...data, gym: { sets: [sets[1], sets[0]] } }).expect(200);
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send({ ...data, gym: { sets: [{ ...sets[0], [field]: 8 }, sets[1]] } }).expect(200);
   });
 
   test("keeps historical dates editable by ID without admitting new invalid dates", async () => {
