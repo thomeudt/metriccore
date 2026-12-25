@@ -3,16 +3,15 @@ const request = require("supertest");
 const sqlite3 = require("sqlite3");
 const { promisify } = require("node:util");
 
-describe("experimental session API integration", () => {
+describe("new installation session API integration", () => {
   let app;
   let db;
   let previousFlag;
+  let previousCutover;
+  let previousOrigin;
 
   beforeAll(async () => {
     db = new sqlite3.Database(":memory:");
-    await promisify(db.exec.bind(db))(
-      "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT NOT NULL, data TEXT NOT NULL)",
-    );
     jest.doMock("../db/connection", () => db);
     jest.doMock("../config/auth", () => ({
       requireUser: async (req, res) => req.get("X-Test-User")
@@ -22,7 +21,11 @@ describe("experimental session API integration", () => {
     }));
     jest.doMock("../services/openaiClient", () => ({}));
     previousFlag = process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
-    process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = "true";
+    previousCutover = process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    previousOrigin = process.env.METRICCORE_WEB_ORIGIN;
+    delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+    delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    process.env.METRICCORE_WEB_ORIGIN = "http://localhost:5173";
     const listen = jest.spyOn(express.application, "listen").mockImplementation(function () {
       app = this;
     });
@@ -30,13 +33,17 @@ describe("experimental session API integration", () => {
       require("../server");
     } finally {
       listen.mockRestore();
-      if (previousFlag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
-      else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = previousFlag;
     }
   });
 
   afterAll(async () => {
     await promisify(db.close.bind(db))();
+    if (previousFlag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+    else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = previousFlag;
+    if (previousCutover === undefined) delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    else process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = previousCutover;
+    if (previousOrigin === undefined) delete process.env.METRICCORE_WEB_ORIGIN;
+    else process.env.METRICCORE_WEB_ORIGIN = previousOrigin;
   });
 
   test("requires authentication and CSRF before accepting isolated session writes", async () => {
@@ -44,6 +51,18 @@ describe("experimental session API integration", () => {
     const day = { version: "DAILY_ACTUALS v2", date, sessions: [] };
     const url = `/api/v2/sessions/actuals/${date}`;
     await request(app).get("/api/v2/sessions/capabilities").expect(401);
+    await request(app).get("/api/session-policy").set("X-Test-User", "owner")
+      .set("Origin", "http://localhost:5173").expect("Access-Control-Allow-Origin", "http://localhost:5173")
+      .expect(200, { cutover_date: null, default_format: "v2" });
+    const capabilities = await request(app).get("/api/v2/sessions/capabilities").set("X-Test-User", "owner").expect(200);
+    expect(capabilities.body).toMatchObject({ cutover_date: null, default_format: "v2" });
+    process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "2090-01-01";
+    await request(app).post("/api/actuals").set("X-Test-User", "owner").set("X-Test-Csrf", "valid")
+      .send({ date }).expect(409).expect(({ body }) => expect(body.code).toBe("SESSION_V2_REQUIRED"));
+    await request(app).put(`/api/v2/sessions/plans/${date}`).set("X-Test-User", "owner")
+      .set("X-Test-Csrf", "valid").set("If-Match", "0")
+      .send({ version: "DAY_PLAN v2", date, status: "planned", sessions: [] }).expect(200);
+    delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
     await request(app).put(url).send(day).expect(401);
     await request(app).put(url).set("X-Test-User", "owner").send(day).expect(403);
     const saved = await request(app).put(url).set("X-Test-User", "owner")

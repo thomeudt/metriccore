@@ -13,6 +13,7 @@ const { withLegacySnapshot } = require("../services/legacyCompatibility");
 const { all } = require("../services/dailyPlanStore");
 const { readMixedActuals } = require("../services/mixedActuals");
 const { mixedTrainingSummary } = require("../services/mixedTrainingSummary");
+const { strengthProgressionMappings } = require("../services/strengthProgressionMappings");
 const { validDate } = require("../services/isoDate");
 
 function isIsoDateString(s) {
@@ -41,6 +42,17 @@ function createTrainingRouter(db) {
       if (error.status === 409) return res.status(409).json({ error: error.message, code: error.code });
       console.error("Error in mixed session summary:", error);
       return res.status(500).json({ error: "Could not load session summary." });
+    }
+  });
+
+  router.get("/api/training/strength-progression/mappings", async (req, res) => {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    try {
+      return res.set("Cache-Control", "no-store").json(await strengthProgressionMappings(db, user.userId));
+    } catch (error) {
+      console.error("Error in strength progression mappings:", error);
+      return res.status(500).json({ error: "Could not load strength progression mappings." });
     }
   });
 

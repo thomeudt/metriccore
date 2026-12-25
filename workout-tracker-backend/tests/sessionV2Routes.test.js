@@ -2,6 +2,8 @@ const express = require("express");
 const request = require("supertest");
 const sqlite3 = require("sqlite3");
 const { all, run } = require("../services/dailyPlanStore");
+const legacyPlans = require("../services/dailyPlanStore");
+const { patchDay } = require("../services/actuals");
 const { version: actualVersion } = require("../services/actuals");
 const { saveWorkout, saveScheduledWorkout } = require("../services/plannerStore");
 const createRouter = require("../routes/sessionV2Routes");
@@ -11,7 +13,7 @@ jest.mock("../config/auth", () => ({
     ? { userId: req.get("X-Test-User") } : (res.sendStatus(401), null),
 }));
 
-let db, api, fetchImpl;
+let db, api, fetchImpl, previousCutover, previousV2Flag;
 const date = "2026-12-25";
 const plan = { version: "DAY_PLAN v2", date, status: "planned",
   sessions: [{ session_id: "plan", sport: "strength", exercises: [] }] };
@@ -19,17 +21,100 @@ const actual = { version: "DAILY_ACTUALS v2", date,
   sessions: [{ session_id: "actual", sport: "strength", planned_session_id: "plan", sets: [] }] };
 
 beforeEach(async () => {
+  previousCutover = process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+  previousV2Flag = process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+  process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "1900-01-01";
+  process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = "true";
   db = new sqlite3.Database(":memory:");
   await run(db, "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
+  await run(db, "CREATE TABLE session_installation_policy (id INTEGER PRIMARY KEY, default_format TEXT NOT NULL)");
+  await run(db, "INSERT INTO session_installation_policy VALUES (1, 'v1')");
   fetchImpl = jest.fn();
   api = request(express().use(express.json()).use("/api/v2/sessions", createRouter(db, Promise.resolve(true), {
     fetchImpl, loadIntervalsConfig: async () => ({ athleteId: "athlete", apiKey: "test-key", workoutType: "WORKOUT" }),
   })));
 });
-afterEach(() => new Promise((resolve, reject) => db.close((error) => error ? reject(error) : resolve())));
+afterEach(async () => {
+  if (previousCutover === undefined) delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+  else process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = previousCutover;
+  if (previousV2Flag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+  else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = previousV2Flag;
+  await new Promise((resolve, reject) => db.close((error) => error ? reject(error) : resolve()));
+});
 const get = (path, user = "one") => api.get(`/api/v2/sessions${path}`).set("X-Test-User", user);
 const put = (path, body, rev = "0") => api.put(`/api/v2/sessions${path}`)
   .set("X-Test-User", "one").set("If-Match", rev).send(body);
+
+test("persists the installation default even when legacy data is later removed", async () => {
+  const { getPolicy } = require("../services/sessionCutover");
+  const installation = new sqlite3.Database(":memory:");
+  try {
+    await run(installation, "CREATE TABLE daily_plans (user_id TEXT, date TEXT, data TEXT)");
+    await run(installation, "INSERT INTO daily_plans VALUES ('one', '2026-12-24', '{}')");
+    delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    expect(await getPolicy(installation)).toEqual({ cutover_date: null, default_format: "v1" });
+    await run(installation, "DELETE FROM daily_plans");
+    expect(await getPolicy(installation)).toEqual({ cutover_date: null, default_format: "v1" });
+  } finally {
+    await new Promise((resolve, reject) => installation.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("applies the cutover only to new days and keeps mixed existing days editable", async () => {
+  const future = "2026-12-26";
+  const before = "2026-12-24";
+  delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+  await get("/capabilities").expect(200).expect(({ body }) => expect(body.cutover_date).toBeNull());
+  const oldPlan = { version: "DAY_PLAN v1", date: future, status: "planned",
+    gym: { planned: false, targets: [] }, ride: { planned: false } };
+  const oldRevision = await legacyPlans.save(db, "one", oldPlan, 0);
+  await put(`/actuals/${future}`, { ...actual, date: future, sessions: [] }).expect(409)
+    .expect(({ body }) => expect(body.code).toBe("SESSION_V1_REQUIRED"));
+
+  process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = date;
+  await get("/capabilities").expect(200).expect(({ body }) => expect(body.cutover_date).toBe(date));
+  await expect(legacyPlans.save(db, "one", { ...oldPlan, date }, 0))
+    .rejects.toMatchObject({ status: 409, code: "SESSION_V2_REQUIRED" });
+  await expect(patchDay(db, "one", date, {}, false, "0"))
+    .rejects.toMatchObject({ status: 409, code: "SESSION_V2_REQUIRED" });
+  await expect(patchDay(db, "one", before, {}, false, "0")).resolves.toMatchObject({ date: before });
+  const saved = await put(`/actuals/${future}`, { ...actual, date: future, sessions: [] }).expect(200);
+  await expect(legacyPlans.save(db, "one", { ...oldPlan, plan_notes: "still v1" }, oldRevision))
+    .resolves.toBeGreaterThan(oldRevision);
+  const timeline = await get(`/timeline?kind=actual&from=${before}&to=${future}`).expect(200);
+  expect(timeline.body.items.map((item) => [item.date, item.source])).toEqual([[future, "v2"], [before, "legacy"]]);
+
+  process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "2027-01-01";
+  const updated = await put(`/actuals/${future}`, saved.body.day, String(saved.body.revision)).expect(200);
+  delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+  await put(`/actuals/${future}`, updated.body.day, String(updated.body.revision)).expect(200);
+  await put(`/actuals/${date}`, { ...actual, sessions: [] }).expect(409);
+  await get(`/actuals/${future}`).expect(200).expect(({ body }) => expect(body.day.version).toBe("DAILY_ACTUALS v2"));
+});
+
+test("fails closed for invalid cutover configuration", async () => {
+  process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "2026-02-30";
+  await get("/capabilities").expect(503).expect(({ body }) =>
+    expect(body.code).toBe("SESSION_CUTOVER_UNAVAILABLE"));
+  process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = date;
+  delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+  await get("/capabilities").expect(200).expect(({ body }) => expect(body.cutover_date).toBe(date));
+});
+
+test("moves an existing legacy plan across the cutoff without converting it", async () => {
+  const before = "2026-12-24";
+  const after = "2026-12-26";
+  const legacy = { version: "DAY_PLAN v1", date: before, status: "planned",
+    gym: { planned: false, targets: [] }, ride: { planned: false } };
+  await get("/capabilities").expect(200);
+  process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = date;
+  const revision = await legacyPlans.save(db, "one", legacy, 0);
+  const moved = await legacyPlans.move(db, "one", before, after, revision, 0, false);
+  expect(moved.plan).toMatchObject({ version: "DAY_PLAN v1", date: after });
+  const timeline = await get(`/timeline?kind=plan&from=${before}&to=${after}`).expect(200);
+  expect(timeline.body.items).toHaveLength(1);
+  expect(timeline.body.items[0]).toMatchObject({ date: after, source: "legacy" });
+});
 
 test("requires authentication and revisions while isolating linked plan and actual days", async () => {
   await api.get("/api/v2/sessions/capabilities").expect(401);

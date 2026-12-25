@@ -16,6 +16,7 @@ import { actualsByDate, displayDay } from "../helpers/dayPlanDisplay.js";
 import { loadTimelineRange } from "../helpers/sessionTimeline.js";
 import SessionWeek from "./SessionWeek.jsx";
 import MixedTrainingAnalytics from "./MixedTrainingAnalytics.jsx";
+import StrengthProgression from "./StrengthProgression.jsx";
 
 const WEIGHT_RANGES = [
   { key: "7", label: "7 T", name: "7 Tage" },
@@ -546,6 +547,7 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
             sessionSummary.error && `Training (${sessionSummary.error})`].filter(Boolean).join(", ")}.
         </p> : null}
         {sessionSummary.data ? <MixedTrainingAnalytics data={sessionSummary.data} /> : null}
+        <StrengthProgression getJson={getJson} date={date} />
         <MixedSets getJson={getJson} date={date} training={training} />
         {weight.data ? <WeightChart points={weight.data.points || []} actions={rangeToggle} goals={goals} /> : null}
         <MacroTrafficLight summary={summary.data} onLog={onStartEntry ? () => onStartEntry(date, "food") : null} />

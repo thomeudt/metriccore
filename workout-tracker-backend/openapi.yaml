@@ -12,13 +12,31 @@ security:
   - browserSession: []
 paths:
 
+  /api/session-policy:
+    get:
+      operationId: getSessionPolicy
+      summary: Read the server's training-day cutover
+      responses:
+        '200':
+          description: The persisted installation default and optional inclusive training-day cutover.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cutover_date, default_format]
+                properties:
+                  cutover_date: { type: [string, 'null'], format: date }
+                  default_format: { type: string, enum: [v1, v2] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Invalid or unavailable cutover configuration }
+
   /api/v2/sessions/capabilities:
     get:
       operationId: getSessionV2Capabilities
-      summary: Experimental session capabilities (disabled by default)
-      description: Available only when METRICCORE_SESSION_V2_EXPERIMENTAL is true. For isolated synthetic testing only. The write_access and per-operation write_operations fields are experimental; they are not production approval.
+      summary: Session capabilities and the server's training-day policy
+      description: The write_access and per-operation write_operations fields are experimental; they are not production approval.
       responses:
-        '200': { description: Supported versions, import idempotency and experimental write access }
+        '200': { description: Supported versions, import idempotency, cutover_date, default_format and experimental write access }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '503': { description: Session storage is unavailable }
 
@@ -65,6 +83,8 @@ paths:
       description: >
         Request must satisfy the corresponding DAY_PLAN v2 or DAILY_ACTUALS v2
         contract in schemas/sessionV2.js. It never converts a legacy day.
+        New v2 days require a configured cutover on or before their date;
+        existing v2 days remain editable when the cutover changes or is removed.
         Existing keys in open observation, nutrition, supplements and measured
         objects must be included; use null to clear a field explicitly.
       parameters:
@@ -2442,6 +2462,38 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '413': { description: Too many historical records; reduce the history window }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /api/training/strength-progression/mappings:
+    get:
+      tags: [Training]
+      operationId: getStrengthProgressionMappings
+      summary: Read confirmed, current exercise mappings for legacy strength history
+      description: Returns only mappings belonging to the authenticated user. Stale and unsupported mappings are counted as omitted.
+      responses:
+        '200':
+          description: Mapping availability and current occurrence mappings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, mappings]
+                properties:
+                  available: { type: boolean }
+                  omitted: { type: integer, minimum: 0 }
+                  mappings:
+                    type: array
+                    items:
+                      type: object
+                      required: [legacy_id, revision, location, personal_exercise_id, exercise_id, variant_id]
+                      properties:
+                        legacy_id: { type: string }
+                        revision: { type: string }
+                        location: { type: string }
+                        personal_exercise_id: { type: string }
+                        exercise_id: { type: [string, 'null'] }
+                        variant_id: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /api/training/session-summary:

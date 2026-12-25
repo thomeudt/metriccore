@@ -13,9 +13,13 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
   const db = new sqlite3.Database(file);
   db.configure("busyTimeout", 5000);
   let listener;
+  const previousFlag = process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+  const previousCutover = process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
   try {
     await promisify(db.exec.bind(db))(
-      "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT NOT NULL, data TEXT NOT NULL)",
+      `CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT NOT NULL, data TEXT NOT NULL);
+       INSERT INTO actuals (user_id, date, data)
+       VALUES ('historical-installation', '1900-01-01', '{"date":"1900-01-01"}');`,
     );
     jest.doMock("../db/connection", () => db);
     jest.doMock("../config/auth", () => ({
@@ -35,15 +39,17 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
     const listen = jest.spyOn(express.application, "listen").mockImplementation(function () {
       app = this;
     });
-    const previousFlag = process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
     try {
-      if (process.env.EXPECT_SESSION_V2) process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = "true";
-      else delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+      if (process.env.EXPECT_SESSION_V2) {
+        process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = "true";
+        process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "2090-01-01";
+      } else {
+        delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+        delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+      }
       require("../server");
     } finally {
       listen.mockRestore();
-      if (previousFlag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
-      else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = previousFlag;
     }
     listener = originalListen.call(app, 0, "127.0.0.1");
     await new Promise((resolve, reject) => {
@@ -72,5 +78,9 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
     await promisify(db.close.bind(db))();
     unlinkSync(file);
     rmdirSync(dir);
+    if (previousFlag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+    else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = previousFlag;
+    if (previousCutover === undefined) delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    else process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = previousCutover;
   }
 }, 30000);

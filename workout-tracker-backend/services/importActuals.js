@@ -3,6 +3,7 @@ const { promisify } = require("node:util");
 const { assertLegacyDocument, assertNoMisfiled } = require("./sessionVersionGuard");
 const { all } = require("./dailyPlanStore");
 const { version } = require("./actuals");
+const { assertNewDayFormat } = require("./sessionCutover");
 
 async function importActuals(database, userId, mode, items, expected, preview = false) {
   const ownsConnection = typeof database === "string";
@@ -48,6 +49,10 @@ async function importActuals(database, userId, mode, items, expected, preview = 
       throw error;
     }
     const current = await all(db, `SELECT id, date, data, mutation_revision FROM actuals WHERE ${where} ORDER BY id`, params);
+    const existingDates = new Set(current.map((row) => row.date));
+    for (const item of items) {
+      if (!existingDates.has(item.date)) await assertNewDayFormat(db, item.date, "legacy");
+    }
     if (mode === "merge" && new Set(current.map((row) => row.date)).size !== current.length) {
       const error = new Error("Multiple entries exist for an imported date. Resolve them before merging.");
       error.status = 409;

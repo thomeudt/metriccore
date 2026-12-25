@@ -3,7 +3,7 @@
 This roadmap covers MetricCore and [Zwift-MCP](https://github.com/thomeudt/zwift-mcp).
 Each milestone requires review and approval before the next begins. Preserve
 user isolation, delegated authorization, public contracts and existing data.
-Production access, deployment and migration require separate approval.
+Production access and deployment require separate approval.
 
 ## Current focus: session v2
 
@@ -11,22 +11,25 @@ The session v2 prototype is merged but **not production-ready**. See the
 [workflow and compatibility matrix](session-v2-compatibility.md) for the
 current evidence and the
 [session model proposal](session-model-proposal.md) for architecture,
-migration and rollback requirements.
+cutover and rollback requirements.
 
 | Milestone | Status | Scope |
 | --- | --- | --- |
 | 1. Data integrity | Merged | Format isolation, revision checks, unknown-field preservation, explicit set operations and rollback gate. |
 | 2. Recording and planning | Merged | Shared recording components, multiple sessions, revision-checked autosave and mixed history. |
 | 3. Workout lifecycle | Merged | Per-session Intervals links, explicitly approved uploads and deletion, move/swap preview and recovery of uncertain writes. |
-| 4. MCP and coaching | Implemented in worktrees; review pending | Capability negotiation, v2 approval workflows, MCP integration and v2-aware coaching context, verified with isolated synthetic tests. |
-| 5. Backup and migration | Not started | Complete backup/restore, migration dry run and isolated restore rehearsal. |
+| 4. MCP and coaching | Merged | Capability negotiation, v2 approval workflows, MCP integration and v2-aware coaching context, verified with isolated synthetic tests. |
+| 5. Backup and mixed-format operation | In progress | Keep historical days in v1; use a configurable cutover for existing installations and v2 from the start for new installations. |
 | 6. Release verification | Not started | Verify workflows, compatibility and rollout/rollback readiness before separately approved activation. |
 
 ### Release blockers and operating limits
 
-- Full restoration of databases, uploads, keys, identities, provider
-  associations and idempotency records, plus a migration dry run, has not been
-  verified. Session export is not a restorable backup.
+- The operator confirms that nightly VM backups cover deployment restoration
+  and that restoration has worked. Create an additional manual backup
+  immediately before v2 activation. Restoring it after activation loses
+  every entry made after that backup. Session export is not a restorable backup.
+- Do not activate the cutover until MCP plan, set-recording and workout
+  workflows and cross-version strength progression have been verified.
 - Old binaries are not safe to expose after v2 activation. The rollback gate
   is defense in depth; rollback requires maintenance mode and the documented
   coordinated procedure.

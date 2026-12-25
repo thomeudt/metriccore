@@ -125,6 +125,36 @@ describe('trainingRoutes', () => {
     await request(app).get('/api/training/session-summary?end=2025-02-30').expect(400);
   });
 
+  test('projects only current user-scoped confirmed occurrence mappings for mixed history', async () => {
+    const crypto = require('node:crypto');
+    const { version } = require('../services/actuals');
+    await runAsync(db, "ALTER TABLE actuals ADD COLUMN mutation_revision INTEGER NOT NULL DEFAULT 0");
+    await runAsync(db, "CREATE TABLE personal_exercises (user_id TEXT, id TEXT, exercise_id TEXT, variant_id TEXT)");
+    await runAsync(db, "CREATE TABLE exercise_occurrence_mappings (user_id TEXT, source TEXT, record_id TEXT, source_version TEXT, location TEXT, personal_id TEXT)");
+    await runAsync(db, "CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    const data = JSON.stringify({ gym: { done: true, sets: [{ exercise: 'Old row', reps: 8, load: 40 }] } });
+    await runAsync(db, "INSERT INTO actuals VALUES (7, '1', '2025-01-01', ?, 3)", [data]);
+    await runAsync(db, "INSERT INTO session_v2_days VALUES ('1', 'actual', '2025-01-02', '{}')");
+    await runAsync(db, "INSERT INTO personal_exercises VALUES ('1', 'p1', 'row', NULL), ('2', 'p2', 'row', NULL)");
+    const hash = crypto.createHash('sha256').update(JSON.stringify(['7', '2025-01-01', data, 3])).digest('hex');
+    await runAsync(db, "INSERT INTO exercise_occurrence_mappings VALUES ('1', 'actuals', '7', ?, '/gym/sets/0/exercise', 'p1'), ('1', 'actuals', '7', ?, '/gym/sets/1/exercise', 'p1'), ('1', 'actuals', '7', ?, '/gym/sets/0/exercise#0:3', 'p1'), ('2', 'actuals', '7', ?, '/gym/sets/0/exercise', 'p2')",
+      [hash, 'stale', hash, hash]);
+    const response = await request(app).get('/api/training/strength-progression/mappings').expect(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toEqual({ available: true, omitted: 2, mappings: [{
+      legacy_id: '7', revision: version({ id: 7, date: '2025-01-01', data, mutation_revision: 3 }),
+      location: '/gym/sets/0/exercise', personal_exercise_id: 'p1', exercise_id: 'row', variant_id: null,
+    }] });
+    await request(app).get('/api/training/strength-progression/mappings').set('x-deny-auth', '1').expect(401);
+    await runAsync(db, "UPDATE actuals SET data = ? WHERE id = 7", [JSON.stringify({ gym: { done: true, sets: [] } })]);
+    expect((await request(app).get('/api/training/strength-progression/mappings').expect(200)).body.mappings).toEqual([]);
+  });
+
+  test('reports unavailable progression mapping storage', async () => {
+    const response = await request(app).get('/api/training/strength-progression/mappings').expect(200);
+    expect(response.body).toEqual({ available: false, mappings: [] });
+  });
+
   test('dashboard falls back to today when the date parameter is repeated', async () => {
     const response = await request(app)
       .get('/api/training/dashboard?date=2026-01-01&date=2026-02-01').expect(200);

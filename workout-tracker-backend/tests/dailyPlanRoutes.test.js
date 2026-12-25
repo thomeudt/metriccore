@@ -47,6 +47,9 @@ const path = "/api/daily-plans";
 let db, api, revisions;
 beforeEach(async () => {
   db = new sqlite3.Database(":memory:");
+  await new Promise((resolve, reject) => db.exec(`CREATE TABLE session_installation_policy
+    (id INTEGER PRIMARY KEY, default_format TEXT NOT NULL);
+    INSERT INTO session_installation_policy VALUES (1, 'v1');`, (error) => error ? reject(error) : resolve()));
   revisions = new Map();
   api = request(express().use(express.json()).use(path, createRouter(db)));
   await api.get(path + "/" + plan.date).set("x-test-user", "one").expect(200);
@@ -363,6 +366,9 @@ test("serializes conditional writes from separate database connections", async (
   const firstDb = new sqlite3.Database(filename);
   const secondDb = new sqlite3.Database(filename);
   try {
+    await new Promise((resolve, reject) => firstDb.exec(`CREATE TABLE session_installation_policy
+      (id INTEGER PRIMARY KEY, default_format TEXT); INSERT INTO session_installation_policy VALUES (1, 'v1');`,
+    (error) => error ? reject(error) : resolve()));
     const firstApp = express().use(express.json()).use(path, createRouter(firstDb));
     const secondApp = express().use(express.json()).use(path, createRouter(secondDb));
     const [first, second] = await Promise.all([firstApp, secondApp].map((app) =>

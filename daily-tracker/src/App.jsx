@@ -270,6 +270,18 @@ function App() {
     window.scrollTo({ top: 0 });
   }
 
+  async function usesSessionV2ForNewDay(date) {
+    const policy = await getJson("/session-policy");
+    const cutoff = policy?.cutover_date;
+    if (!["v1", "v2"].includes(policy?.default_format) ||
+        (cutoff !== null && (typeof cutoff !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(cutoff) || !Number.isFinite(Date.parse(cutoff)) ||
+        new Date(cutoff).toISOString().slice(0, 10) !== cutoff))) {
+      throw new Error("Ungültige Stichtagskonfiguration.");
+    }
+    return policy.default_format === "v2" || (cutoff !== null && date >= cutoff);
+  }
+
   // Einen Tag oeffnen: vorhandener Eintrag und Plan werden zusammengefuehrt, sonst leer beginnen.
   // givenPlan ersetzt den gespeicherten Tagesplan (Import von Hand).
   async function openDay(date, focus, givenPlan = null) {
@@ -294,6 +306,14 @@ function App() {
       const entry = items[0];
       if (items.length !== actuals.pagination.total || (entry && entry.date !== date)) {
         throw new Error("Widerspruechliche Tagesdaten.");
+      }
+      if (!entry && await usesSessionV2ForNewDay(date)) {
+        setEditorDate(date);
+        setHomeDate(date);
+        setFormFormat("session");
+        setFormFocus(focus);
+        navigate("form");
+        return;
       }
       if (planResult.status === "rejected") {
         if (givenPlan || planResult.reason?.code !== "SESSION_V2_UPGRADE_REQUIRED" || !entry) {
@@ -889,10 +909,10 @@ function App() {
           onOpenDailyPlan={async (date) => {
             if (!(await finishDraft())) return;
             try {
-              await getJson(`/daily-plans/${encodeURIComponent(date)}`);
+              const { plan } = await getJson(`/daily-plans/${encodeURIComponent(date)}`);
               setEditorDate(date);
               setHomeDate(date);
-              navigate("plan-editor");
+              navigate(!plan && await usesSessionV2ForNewDay(date) ? "sessions-v2" : "plan-editor");
             } catch (error) {
               if (error?.code === "SESSION_V2_UPGRADE_REQUIRED") {
                 setEditorDate(date);

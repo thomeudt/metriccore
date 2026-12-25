@@ -69,6 +69,7 @@ beforeEach(() => {
       });
     }
     if (path.startsWith("/daily-plans")) return json({ plan });
+    if (path === "/session-policy") return json({ cutover_date: null, default_format: "v1" });
     if (path.startsWith("/weight")) return json({ points: [] });
     if (path === "/exercises") return json({ catalog: { exercises: [] }, personal: [] });
     return json({});
@@ -189,6 +190,50 @@ it("opens existing legacy actuals even when the same day has a v2 plan", async (
   tap("Erfassen");
   expect(await screen.findByDisplayValue("8")).toBeInTheDocument();
   expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("ohne Übernahme"));
+  expect(writes).toHaveLength(0);
+});
+
+it("uses the server cutover for a new v2 actual alongside an existing v1 plan", async () => {
+  const fetchDefault = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => {
+    const path = String(url).replace(/.*\/api/, "");
+    if (path === "/session-policy") return Promise.resolve({
+      ok: true, json: async () => ({ cutover_date: today, default_format: "v1" }),
+    });
+    if (path === `/v2/sessions/actuals/${today}`) return Promise.resolve({
+      ok: true, json: async () => ({ day: null, revision: 0 }),
+    });
+    if (path === `/v2/sessions/plans/${today}`) return Promise.resolve({
+      ok: false, status: 409, headers: { get: () => "application/json" },
+      json: async () => ({ error: "Legacy plan exists", code: "SESSION_V2_UPGRADE_REQUIRED" }),
+    });
+    return fetchDefault(url, options);
+  });
+  render(<App />);
+  tap("Erfassen");
+  expect(await screen.findByLabelText("Erfasst · Schlaf (h)")).toBeInTheDocument();
+  expect(writes).toHaveLength(0);
+});
+
+it("opens a v2 day without a cutover on a new installation", async () => {
+  const fetchDefault = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => {
+    const path = String(url).replace(/.*\/api/, "");
+    if (path === "/session-policy") return Promise.resolve({
+      ok: true, json: async () => ({ cutover_date: null, default_format: "v2" }),
+    });
+    if (path.startsWith(`/v2/sessions/plans/${today}`) ||
+        path.startsWith(`/v2/sessions/actuals/${today}`)) return Promise.resolve({
+      ok: true, json: async () => ({ day: null, revision: 0 }),
+    });
+    if (path === `/daily-plans/${today}`) return Promise.resolve({
+      ok: true, json: async () => ({ plan: null, revision: 0 }),
+    });
+    return fetchDefault(url, options);
+  });
+  render(<App />);
+  tap("Erfassen");
+  expect(await screen.findByLabelText("Erfasst · Schlaf (h)")).toBeInTheDocument();
   expect(writes).toHaveLength(0);
 });
 

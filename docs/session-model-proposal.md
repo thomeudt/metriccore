@@ -28,19 +28,18 @@ restorable backup**: uploads, exercise registry, provider references, import
 idempotency and other application data are missing. Workout-link actions and
 moves modify local references only, not external provider events.
 
-The API is disabled unless the server is started with
-`METRICCORE_SESSION_V2_EXPERIMENTAL=true`. The experimental editor and export
-entry under "Daten und Import" are separately hidden unless the frontend is
-built with `VITE_SESSION_V2_EXPERIMENTAL=true`. These switches are for isolated,
-synthetic fixtures only, not a production release mechanism. Disabling them
-does not undo v2 writes or restore legacy access to affected data.
+The server exposes the v2 API and a shared session policy. Installations with
+existing v1 days default to v1 until a cutover date is configured; installations
+without v1 days default to v2. The experimental editor and export entry under
+"Daten und Import" are separately hidden unless the frontend is built with
+`VITE_SESSION_V2_EXPERIMENTAL=true`. Disabling that frontend switch does not
+undo v2 writes or restore legacy access to affected data.
 
 The current [workflow assessment](session-v2-compatibility.md) records
 integrity changes, client compatibility requirements and outstanding release
 blockers.
 
-Other v1 consumers, workout synchronization, full backup/restore and rollback
-paths still need implementation or verification. The guards and passing
+Workout synchronization and rollback paths still need verification. The guards and passing
 synthetic tests do not establish release readiness. Do not enable v2 writes
 against real data, migrate real data or deploy this prototype until those
 paths are implemented and verified together.
@@ -208,53 +207,23 @@ Moving, changing or cancelling a plan must show affected links and require a
 separate explicit synchronization action; never silently update or delete an
 external event. Provider/manual edits and uncertain results remain visible.
 
-## Historical exercise coverage
+## Historical exercise history
 
-1. Build a read-only inventory over all applicable user-owned actuals, saved
-   daily plans, masterplan snapshots and gym templates, including older
-   versions where present. Inventory individual occurrences as well as names;
-   preserve source, user, record ID, revision/content version, location and
-   original raw value. Handle duplicate training dates separately.
-2. Create stable per-user IDs for every identified exercise occurrence.
-   Exact matches may be proposed, but ambiguous labels, free-text alternatives,
-   missing names, distinct equipment and uncertain aliases remain separate
-   unresolved/custom candidates until reviewed. Do not invent a muscle group,
-   name, movement, session or historical link.
-3. Store occurrence-to-identity mappings separately from original documents.
-   Source locations are valid only for the recorded source revision: on edits,
-   rebuild or invalidate affected mappings transactionally and surface
-   incomplete coverage until reconciled. Never silently apply an old array
-   index to a changed document.
-4. Produce a user-scoped report of source counts, occurrences, IDs, original
-   names, candidate aliases, unresolved classifications, possible duplicates,
-   malformed records and exclusions. Do not commit the report or personal
-   names. A gate requires **100% of identified exercise occurrences** to have
-   a valid stable ID and zero unaccounted source records. Malformed or
-   unparseable records are explicit blockers, not silently counted as covered.
-   Unnamed occurrences receive an unresolved opaque identity, not a fabricated
-   exercise name. Muscle classification can remain unknown.
-5. Re-running the inventory and mapping process against unchanged input must
-   preserve IDs and produce the same coverage. Manual review decides any
-   equivalence; distinct variant histories stay separate.
+Read v1 and v2 history without changing original days. Combine strength
+history only for exactly matching names or explicitly confirmed mappings.
+Mappings apply only to their recorded source revision; stale, ambiguous and
+missing identities remain separate or are reported as incomplete.
 
-Run first on synthetic fixtures. A report based on a real database or an
-authorized copy requires separate explicit approval; no coverage percentage
-for existing personal data is claimed here.
-
-## Compatibility, migration and rollback
+## Compatibility, cutover and rollback
 
 1. **Expand first.** Introduce additive user-scoped storage, read-only
    inventory and capability/version discovery. Preserve original v1 JSON
    bytes, ownership, dates, duplicate IDs and unknown fields. Reads never
    silently initialize or migrate training records.
-2. **Rehearse.** On isolated synthetic SQLite copies, record pre-migration
-   checksums and per-user counts for records, dates, sessions, occurrences and
-   sets; exercise malformed JSON, duplicate dates, multiple users, interrupted
-   runs and concurrent writes. Re-run the migration and compare stable IDs,
-   counts and originals. The existing
-   [WAL-safe backup and restore procedure](identity-and-integrations-rollout.md#backups-and-wal-safe-restore-point)
-   is the starting point. Production or an actual-data copy requires separate
-   approval.
+2. **Back up.** The operator confirms that nightly VM backups cover the
+   deployment and restoration has worked. Create an additional manual backup
+   immediately before v2 activation. Restoring it after activation loses
+   every entry made after that backup.
 3. **Versioned APIs.** Keep current v1 tool names and contracts for existing
    v1 records. Add explicitly versioned v2 APIs and MCP capabilities rather
    than sending v2 documents through the strict v1 schemas. Both repositories
@@ -266,16 +235,10 @@ for existing personal data is claimed here.
    moves, deletes and import/replace paths that could erase or misrepresent
    v2 information. A v1 operation must not bypass the guard by omitting
    `If-Match`. Keep optimistic concurrency and atomic updates for both versions.
-5. **Explicit conversion and cutover.** Keep v1 authoritative until the v2
-   backend, frontend and MCP support are ready. Convert only on explicit
-   user/operator action after the coverage gate. Do not assume a v1 placeholder
-   represents a completed session, or invent plan/actual links. Validate
-   ownership, dates, source counts, session counts, all original set totals,
-   exercise references and unclassified cases.
-6. **Rollback.** Verify an isolated restore of the complete SQLite backup and
-   matching uploads before a separately approved rollout. Restoring an old
-   backup can discard subsequent writes; reconcile or explicitly preserve
-   post-backup changes. An old binary cannot safely write records containing
+5. **Cutover.** Keep historical v1 days unchanged. New installations start
+   with v2; existing installations with v1 data use a configured training-day
+   cutover. Verify the backend, frontend and MCP workflows before activation.
+6. **Rollback.** An old binary cannot safely write records containing
    v2-only information: retain a compatible write gate or make the service
    read-only until reconciliation. Do not claim rollback is safe merely
    because the schema is additive.
@@ -305,8 +268,8 @@ without separate operator approval.
 
 ## Movement pilot
 
-Phase 3 is frontend-only and can be reviewed independently of registry and
-session migration. The existing SetLogger can use a small explicit local alias
+Phase 3 is frontend-only and can be reviewed independently of the registry.
+The existing SetLogger can use a small explicit local alias
 table for the three pilot exercises, returning no visualization for ambiguous
 names. A later registry ID takes precedence when available; the pilot does not
 write IDs into historical records.
@@ -335,9 +298,9 @@ screenshots belong in the repository.
 | Phase | Scope and prerequisite | Reviewable delivery |
 | --- | --- | --- |
 | 0 | This design and roadmap; approval required before implementation. | One MetricCore documentation PR. |
-| 3 | Optional early frontend-only movement pilot, independent of data migration; no approved production animations. | One MetricCore PR. |
-| 1 | Validated shared starter catalog, user-scoped registry, synthetic inventory/coverage report and selection UI; no production migration. | MetricCore PR; a separate MCP PR only if MCP contracts actually change. |
-| 2 | Versioned plans and actual sessions after Phase 1 identities; compatibility gates, rehearsal and synchronized workout lifecycle. | One linked PR per affected repository. |
+| 3 | Optional early frontend-only movement pilot; no approved production animations. | One MetricCore PR. |
+| 1 | Validated shared starter catalog, user-scoped registry and selection UI. | MetricCore PR; a separate MCP PR only if MCP contracts actually change. |
+| 2 | Versioned plans and actual sessions after Phase 1 identities; compatibility gates and synchronized workout lifecycle. | One linked PR per affected repository. |
 | 4 | Deterministic analytics after reliable session, set-type and reviewed muscle attribution data exist. | One linked PR per affected repository. |
 
 A GitHub PR cannot span two repositories; a cross-repository phase therefore
@@ -357,4 +320,4 @@ integration, contract and production-build checks.
 4. Approve versioned v2 APIs and new MCP capabilities while retaining v1
    contracts for v1 records?
 
-Production migration and conversion of actual data require separate approval.
+Production activation requires separate approval.

@@ -6,6 +6,7 @@ const store = require("../services/sessionV2Store");
 const { ensurePlannerSchema, getWorkout } = require("../services/plannerStore");
 const { getIntervalsConfig } = require("../services/integrationConfigStore");
 const { requestIntervals } = require("../services/intervalsRequest");
+const { getPolicy, assertNewDayFormat } = require("../services/sessionCutover");
 
 const activeWorkoutOperations = new Set();
 function validReviewedOperation(value) {
@@ -48,10 +49,11 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     next();
   });
 
-  router.get("/capabilities", (_req, res) => {
+  router.get("/capabilities", async (_req, res) => {
     res.json({
       versions: ["DAY_PLAN v2", "DAILY_ACTUALS v2"],
       import_idempotency: true,
+      ...await getPolicy(db),
       write_access: "experimental",
       write_operations: Object.fromEntries([
         "plan", "actual", "import", "workout_link", "move", "workout_sync", "workout_recovery",
@@ -98,7 +100,9 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     });
     router.put(`/${path}/:date`, async (req, res) => {
       if (req.body?.date !== req.params.date) return res.status(400).json({ error: "Day must match the requested date." });
-      res.json(await store.save(db, res.locals.userId, kind, req.body, revision(req)));
+      const expected = revision(req);
+      if (expected === 0) await assertNewDayFormat(db, req.params.date, "v2");
+      res.json(await store.save(db, res.locals.userId, kind, req.body, expected));
     });
   }
   router.put("/plans/:date/sessions/:sessionId/workout-link", async (req, res) => {
@@ -340,7 +344,7 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     res.json(await store.importActivity(db, res.locals.userId, req.body.date, req.body.session));
   });
   router.use((error, _req, res, _next) => {
-    if ([400, 404, 409, 413].includes(error.status)) {
+    if ([400, 404, 409, 413, 503].includes(error.status)) {
       return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     }
     console.error("[SESSIONS V2] Request failed:", error.message);

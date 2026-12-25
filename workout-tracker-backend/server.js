@@ -14,11 +14,12 @@ const { upgradeRequired, isVersionedDocument } = require("./services/sessionVers
 const { assertRetainedFields } = require("./services/retainedFields");
 const { all, run, transaction } = require("./services/dailyPlanStore");
 const { initializeActualRevisions } = require("./services/actualRevisions");
+const { getPolicy, initializePolicy, assertNewDayFormat } = require("./services/sessionCutover");
 
 const db = require("./db/connection");
 const { migrateCoachChat } = require("./services/identityStore");
-const databaseReady = migrateCoachChat(db).then(() => true, (error) => {
-  console.error("[DB] Coach chat migration failed:", error.message);
+const databaseReady = migrateCoachChat(db).then(() => transaction(db, initializePolicy)).then(() => true, (error) => {
+  console.error("[DB] Initialization failed:", error.message);
   return false;
 });
 const actualsReady = databaseReady.then(async (available) => {
@@ -67,6 +68,15 @@ const webOrigin = process.env.METRICCORE_WEB_ORIGIN;
 app.use(webOrigin
   ? cors({ origin: webOrigin, credentials: true, allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token", "If-Match"] })
   : cors());
+app.get("/api/session-policy", async (req, res) => {
+  if (!(await requireUser(req, res))) return;
+  try {
+    res.set("Cache-Control", "no-store").json(await getPolicy(db));
+  } catch (error) {
+    if (!error.status) console.error("[SESSIONS] Policy unavailable:", error.message);
+    res.status(error.status || 500).json({ error: error.message, code: error.code });
+  }
+});
 app.get("/.well-known/oauth-protected-resource", (_req, res) => {
   const metadata = getProtectedResourceMetadata();
   if (!metadata) return res.sendStatus(404);
@@ -133,9 +143,7 @@ app.use("/api/coach/masterplan", createMasterplanRouter(db));
 app.use("/api/training/masterplan", createMasterplanRouter(db));
 app.use("/api/daily-plans", createDailyPlanRouter(db, actualsReady));
 app.use("/api/exercises", createExerciseRegistryRouter(db, actualsReady));
-if (process.env.METRICCORE_SESSION_V2_EXPERIMENTAL === "true") {
-  app.use("/api/v2/sessions", require("./routes/sessionV2Routes")(db, actualsReady));
-}
+app.use("/api/v2/sessions", require("./routes/sessionV2Routes")(db, actualsReady));
 mountRouter(createTrainingRouter(db));
 mountRouter(createCoachingContextRouter(db));
 mountRouter(createNutritionRouter(db));
@@ -295,6 +303,7 @@ app.post('/api/actuals', async (req, res) => {
 
   try {
     const saved = await transaction(db, async (conn) => {
+      await assertNewDayFormat(conn, dailyActuals.date, "legacy");
       const result = await run(conn, sql, params);
       if (!result.changes) return null;
       const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ?", [result.lastID]);
@@ -360,7 +369,7 @@ app.post('/api/actuals/import', async (req, res) => {
   } catch (error) {
     error = asUpgradeError(error);
     console.error('Actuals-Import fehlgeschlagen:', error.message);
-    if ([409, 413, 428, 503].includes(error.status)) {
+    if ([400, 409, 413, 428, 503].includes(error.status)) {
       return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     }
     res.status(500).json({ error: 'Import fehlgeschlagen.' });
@@ -431,6 +440,7 @@ app.put('/api/actuals/:id', async (req, res) => {
     const saved = await transaction(db, async (conn) => {
     const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ? AND user_id = ?", [id, userId]);
     if (!row) throw actualsFailure(404, 'Eintrag nicht gefunden.');
+    if (dailyActuals.date !== row.date) await assertNewDayFormat(conn, dailyActuals.date, "legacy");
     if (match !== `"${actualVersion(row)}"`) {
       throw actualsFailure(409, "Der Eintrag wurde zwischenzeitlich geaendert.");
     }
