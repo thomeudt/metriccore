@@ -3,6 +3,7 @@ const request = require("supertest");
 const sqlite3 = require("sqlite3");
 const { all, run } = require("../services/dailyPlanStore");
 const { version: actualVersion } = require("../services/actuals");
+const { saveWorkout, saveScheduledWorkout } = require("../services/plannerStore");
 const createRouter = require("../routes/sessionV2Routes");
 
 jest.mock("../config/auth", () => ({
@@ -10,7 +11,7 @@ jest.mock("../config/auth", () => ({
     ? { userId: req.get("X-Test-User") } : (res.sendStatus(401), null),
 }));
 
-let db, api;
+let db, api, fetchImpl;
 const date = "2026-12-25";
 const plan = { version: "DAY_PLAN v2", date, status: "planned",
   sessions: [{ session_id: "plan", sport: "strength", exercises: [] }] };
@@ -20,7 +21,10 @@ const actual = { version: "DAILY_ACTUALS v2", date,
 beforeEach(async () => {
   db = new sqlite3.Database(":memory:");
   await run(db, "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
-  api = request(express().use(express.json()).use("/api/v2/sessions", createRouter(db)));
+  fetchImpl = jest.fn();
+  api = request(express().use(express.json()).use("/api/v2/sessions", createRouter(db, Promise.resolve(true), {
+    fetchImpl, loadIntervalsConfig: async () => ({ athleteId: "athlete", apiKey: "test-key", workoutType: "WORKOUT" }),
+  })));
 });
 afterEach(() => new Promise((resolve, reject) => db.close((error) => error ? reject(error) : resolve())));
 const get = (path, user = "one") => api.get(`/api/v2/sessions${path}`).set("X-Test-User", user);
@@ -80,6 +84,313 @@ test("supports retry-safe provider imports and explicit plan moves", async () =>
   expect((await send().expect(200)).body.imported).toBe(false);
   await api.post("/api/v2/sessions/actuals/import").set("X-Test-User", "one")
     .send({ date, session: { ...session, notes: "changed" } }).expect(409);
+});
+
+test("synchronizes two cycling sessions with distinct event identities and revision checks", async () => {
+  const day = { ...plan, sessions: ["ride-1", "ride-2"].map((session_id, index) =>
+    ({ session_id, sport: "cycling", start_time: index ? "17:15" : "06:30", exercises: [] })) };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  let saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  for (const id of ["ride-1", "ride-2"]) {
+    saved = (await put(`/plans/${date}/sessions/${id}/workout-link`, { link: { workout_id: "wk" } },
+      String(saved.revision)).expect(200)).body;
+  }
+  const calls = [];
+  fetchImpl.mockImplementation(async (url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push({ url, body });
+    return { ok: true, json: async () => ({ id: calls.length + 100 }) };
+  });
+  const sync = (id, rev, body = { confirmed: true }) => api
+    .post(`/api/v2/sessions/plans/${date}/sessions/${id}/workout-sync`)
+    .set("X-Test-User", "one").set("If-Match", String(rev)).send(body);
+  await sync("ride-1", saved.revision, {}).expect(400);
+  expect(fetchImpl).not.toHaveBeenCalled();
+  const first = (await sync("ride-1", saved.revision).expect(200)).body;
+  await sync("ride-2", saved.revision).expect(409);
+  const second = (await sync("ride-2", first.revision).expect(200)).body;
+  expect(calls).toHaveLength(2);
+  expect(calls[0].url).toContain("upsertOnUid=true");
+  expect(calls[0].body.uid).not.toBe(calls[1].body.uid);
+  expect(calls.map(({ body }) => body.start_date_local)).toEqual([`${date}T06:30:00`, `${date}T17:15:00`]);
+  expect(second.day.sessions.map((session) => session.workout_link.event_id)).toEqual([101, 102]);
+  expect(calls.every(({ body }) => body.file_contents === "<workout/>")).toBe(true);
+});
+
+test("blocks uncertain retries and only reconciles the exact verified event", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  const path = `/plans/${date}/sessions/ride/workout-sync`;
+  const post = () => api.post(`/api/v2/sessions${path}`).set("X-Test-User", "one")
+    .set("If-Match", String(linked.revision)).send({ confirmed: true });
+  fetchImpl.mockRejectedValueOnce(new Error("synthetic response lost"));
+  const log = jest.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await post().expect(502).expect(({ body }) => expect(body.code).toBe("WORKOUT_SYNC_UNCERTAIN"));
+    const status = (await get(path).expect(200)).body.operation;
+    expect(status.state).toBe("uncertain");
+    await post().expect(409);
+    await put(`/plans/${date}`, linked.day, String(linked.revision)).expect(409);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const reconcile = () => api.post(`/api/v2/sessions${path}/reconcile`).set("X-Test-User", "one")
+      .send({ confirmed: true, event_id: 17 });
+    const event = { id: 17, uid: status.uid, start_date_local: `${date}T00:00:00`,
+      name: "Synthetic ride", category: "WORKOUT" };
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => event })
+      .mockResolvedValueOnce({ ok: true, text: async () => "<other/>" });
+    await reconcile().expect(409);
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => event })
+      .mockResolvedValueOnce({ ok: true, text: async () => "<workout/>" });
+    const result = await reconcile().expect(200);
+    expect(result.body.day.sessions[0].workout_link).toMatchObject({ uid: status.uid, event_id: 17 });
+    expect((await get(path).expect(200)).body.operation.state).toBe("completed");
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("serializes concurrent uploads and verifies an existing event before updating it", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  const path = `/plans/${date}/sessions/ride/workout-sync`;
+  const post = (rev) => api.post(`/api/v2/sessions${path}`).set("X-Test-User", "one")
+    .set("If-Match", String(rev)).send({ confirmed: true });
+  let release, started;
+  const begun = new Promise((resolve) => { started = resolve; });
+  fetchImpl.mockImplementationOnce(() => {
+    started();
+    return new Promise((resolve) => { release = resolve; });
+  });
+  const firstRequest = post(linked.revision).then((response) => response);
+  await begun;
+  const pending = (await get(path).expect(200)).body.operation;
+  expect(pending.state).toBe("inflight");
+  await api.post(`/api/v2/sessions${path}/cancel-prepared`).set("X-Test-User", "one")
+    .send({ operation_id: pending.operation_id, confirmed: true }).expect(409);
+  await api.post(`/api/v2/sessions${path}/release`).set("X-Test-User", "one")
+    .send({ operation_id: pending.operation_id, confirmed: true, provider_inspected: true,
+      prior_processes_stopped: true, acknowledge_delayed_write: true }).expect(409);
+  await post(linked.revision).expect(409);
+  await put(`/plans/${date}`, linked.day, String(linked.revision)).expect(409);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  release({ ok: true, json: async () => ({ id: 25 }) });
+  const first = await firstRequest;
+  expect(first.status).toBe(200);
+  const uid = first.body.day.sessions[0].workout_link.uid;
+
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid: "other" }) });
+  await post(first.body.revision).expect(409);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect((await get(path).expect(200)).body.operation.state).toBe("failed");
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  const retry = await post(first.body.revision).expect(200);
+  expect(retry.body.day.sessions[0].workout_link).toMatchObject({ uid, event_id: 25 });
+  expect(JSON.parse(fetchImpl.mock.calls[3][1].body).uid).toBe(uid);
+  await get(path, "two").expect(404);
+});
+
+test("manually releases an interrupted upload only with explicit risk acknowledgements and preserves its UID", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  const path = `/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`;
+  const send = () => api.post(path).set("X-Test-User", "one").set("If-Match", String(linked.revision))
+    .send({ confirmed: true });
+  fetchImpl.mockRejectedValueOnce(new Error("synthetic response lost"));
+  const log = jest.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await send().expect(502);
+    await run(db, "UPDATE session_v2_workout_sync SET state='inflight' WHERE user_id='one' AND session_id='ride'");
+    const operation = (await get(`/plans/${date}/sessions/ride/workout-sync`).expect(200)).body.operation;
+    const body = { operation_id: operation.operation_id, confirmed: true, provider_inspected: true,
+      prior_processes_stopped: true, acknowledge_delayed_write: true };
+    const release = (user, payload) => api.post(`${path}/release`).set("X-Test-User", user).send(payload);
+    await release("one", { ...body, acknowledge_delayed_write: false }).expect(400);
+    await release("two", body).expect(409);
+    await release("one", { ...body, operation_id: "other" }).expect(409);
+    await release("one", body).expect(200, { released: true, external_outcome: "unknown" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect((await get(`/plans/${date}`).expect(200)).body).toEqual(linked);
+    expect((await get(`/plans/${date}/sessions/ride/workout-sync`).expect(200)).body.operation.state).toBe("released");
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+    await send().expect(200);
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).uid).toBe(operation.uid);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test.each(["upload", "delete"])("cancels a prepared %s atomically before a provider write", async (kind) => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  const path = `/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`;
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  const synced = (await api.post(path).set("X-Test-User", "one").set("If-Match", String(linked.revision))
+    .send({ confirmed: true }).expect(200)).body;
+  const uid = synced.day.sessions[0].workout_link.uid;
+  let release, started;
+  const begun = new Promise((resolve) => { started = resolve; });
+  fetchImpl.mockImplementationOnce(() => {
+    started();
+    return new Promise((resolve) => { release = resolve; });
+  });
+  const running = api.post(kind === "delete" ? `${path}/delete` : path).set("X-Test-User", "one")
+    .set("If-Match", String(synced.revision))
+    .send(kind === "delete" ? { confirmed: true, athlete_id: "athlete", uid, event_id: 25 } : { confirmed: true })
+    .then((response) => response);
+  await begun;
+  const status = (await get(`/plans/${date}/sessions/ride/workout-sync`).expect(200)).body.operation;
+  expect(status.state).toBe("prepared");
+  await api.post(`${path}/cancel-prepared`).set("X-Test-User", "two")
+    .send({ operation_id: status.operation_id, confirmed: true }).expect(409);
+  await api.post(`${path}/cancel-prepared`).set("X-Test-User", "one")
+    .send({ operation_id: "incorrect", confirmed: true }).expect(409);
+  await api.post(`${path}/cancel-prepared`).set("X-Test-User", "one")
+    .send({ operation_id: status.operation_id, confirmed: true }).expect(200, { cancelled: true });
+  release({ ok: true, json: async () => ({ id: 25, uid }) });
+  expect((await running).status).toBe(409);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect((await get(`/plans/${date}/sessions/ride/workout-sync`).expect(200)).body.operation.state).toBe("failed");
+  await put(`/plans/${date}`, synced.day, String(synced.revision)).expect(200);
+});
+
+test("deletes only the reviewed event after approval, preserving the local workout", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  const path = `/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`;
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  const synced = (await api.post(path).set("X-Test-User", "one").set("If-Match", String(linked.revision))
+    .send({ confirmed: true }).expect(200)).body;
+  const uid = synced.day.sessions[0].workout_link.uid;
+  const remove = (body, revision = synced.revision) => api.post(`${path}/delete`).set("X-Test-User", "one")
+    .set("If-Match", String(revision)).send({ athlete_id: "athlete", ...body });
+  await remove({ uid, event_id: 25, confirmed: false }).expect(400);
+  await remove({ uid, event_id: 25, athlete_id: "other", confirmed: true }).expect(409);
+  await remove({ uid, event_id: 26, confirmed: true }).expect(409);
+  await remove({ uid, event_id: 25, confirmed: true }, linked.revision).expect(409);
+  await run(db, "UPDATE session_v2_workout_sync SET athlete_id='previous-account' WHERE user_id='one'");
+  await remove({ uid, event_id: 25, confirmed: true }).expect(409);
+  await run(db, "UPDATE session_v2_workout_sync SET athlete_id='athlete' WHERE user_id='one'");
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid: "other" }) });
+  await remove({ uid, event_id: 25, confirmed: true }).expect(409);
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid }) })
+    .mockResolvedValueOnce({ ok: true, status: 204 });
+  const result = await remove({ uid, event_id: 25, confirmed: true }).expect(200);
+  expect(result.body.day.sessions[0].workout_link).toEqual({ workout_id: "wk" });
+  expect(fetchImpl.mock.calls[3][1].method).toBe("DELETE");
+  expect(await all(db, "SELECT * FROM planner_scheduled_workouts WHERE user_id = ?", ["one"])).toEqual([]);
+  expect(await all(db, "SELECT workout_id FROM planner_workouts WHERE user_id = ?", ["one"]))
+    .toEqual([{ workout_id: "wk" }]);
+});
+
+test("blocks a repeated delete after an uncertain result until provider absence is verified", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  const path = `/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`;
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  const synced = (await api.post(path).set("X-Test-User", "one").set("If-Match", String(linked.revision))
+    .send({ confirmed: true }).expect(200)).body;
+  const uid = synced.day.sessions[0].workout_link.uid;
+  const remove = () => api.post(`${path}/delete`).set("X-Test-User", "one")
+    .set("If-Match", String(synced.revision)).send({ uid, athlete_id: "athlete", event_id: 25, confirmed: true });
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid }) })
+    .mockRejectedValueOnce(new Error("synthetic response lost"));
+  const log = jest.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await remove().expect(502);
+    await remove().expect(409);
+    await put(`/plans/${date}`, synced.day, String(synced.revision)).expect(409);
+    expect((await get(`/plans/${date}/sessions/ride/workout-sync`).expect(200)).body.operation)
+      .toMatchObject({ operation_kind: "delete", state: "uncertain", event_id: 25 });
+    const reconcile = (user = "one") => api.post(`${path}/reconcile`).set("X-Test-User", user)
+      .send({ confirmed: true, event_id: 25 });
+    await reconcile("two").expect(409);
+    fetchImpl.mockResolvedValueOnce({ ok: true, status: 200 });
+    await reconcile().expect(409);
+    fetchImpl.mockResolvedValueOnce({ ok: false, status: 404 });
+    const recovered = await reconcile().expect(200);
+    expect(recovered.body.day.sessions[0].workout_link).toEqual({ workout_id: "wk" });
+    expect((await get(`/plans/${date}/sessions/ride/workout-sync`).expect(200)).body.operation.state).toBe("completed");
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("can delete a previously linked legacy event after the current account and identity are reviewed", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  await saveScheduledWorkout(db, "one", { uid: "old-uid", date, workout_id: "wk", event_id: 17 });
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`,
+    { link: { workout_id: "wk", provider: "intervals", uid: "old-uid", event_id: 17 } },
+    String(saved.revision)).expect(200)).body;
+  const remove = (athleteId) => api.post(`/api/v2/sessions/plans/${date}/sessions/ride/workout-sync/delete`)
+    .set("X-Test-User", "one").set("If-Match", String(linked.revision))
+    .send({ confirmed: true, athlete_id: athleteId, uid: "old-uid", event_id: 17 });
+  await remove("other").expect(409);
+  expect(fetchImpl).not.toHaveBeenCalled();
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 17, uid: "old-uid" }) })
+    .mockResolvedValueOnce({ ok: true, status: 204 });
+  expect((await remove("athlete").expect(200)).body.day.sessions[0].workout_link).toEqual({ workout_id: "wk" });
+});
+
+test("rejects an ambiguous planned start time before any provider write", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", start_time: "morning", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  await api.post(`/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`)
+    .set("X-Test-User", "one").set("If-Match", String(linked.revision)).send({ confirmed: true }).expect(400);
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+test("moves a plan locally and changes its external event only after separate approval", async () => {
+  const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", start_time: "08:00", exercises: [] }] };
+  await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+  const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+  const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+    String(saved.revision)).expect(200)).body;
+  const send = (target, rev) => api.post(`/api/v2/sessions/plans/${target}/sessions/ride/workout-sync`)
+    .set("X-Test-User", "one").set("If-Match", String(rev)).send({ confirmed: true });
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  const synced = (await send(date, linked.revision).expect(200)).body;
+  const uid = synced.day.sessions[0].workout_link.uid;
+  const destination = "2026-12-26";
+  const moveBody = { destination, targetRevision: 0, swap: false };
+  const preview = (await api.post(`/api/v2/sessions/plans/${date}/move-preview`).set("X-Test-User", "one")
+    .set("If-Match", String(synced.revision)).send(moveBody).expect(200)).body;
+  const moved = (await api.post(`/api/v2/sessions/plans/${date}/move`).set("X-Test-User", "one")
+    .set("If-Match", String(synced.revision)).send({ ...moveBody, affectedLinks: preview.affectedLinks }).expect(200)).body;
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(preview.affectedLinks[0].scheduled_event).toMatchObject({ date, event_id: 25 });
+  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  await send(destination, moved.revision).expect(200);
+  expect(JSON.parse(fetchImpl.mock.calls[2][1].body)).toMatchObject({
+    uid, start_date_local: `${destination}T08:00:00`,
+  });
+  const rows = await all(db, "SELECT date, uid, event_id FROM planner_scheduled_workouts WHERE user_id = ?", ["one"]);
+  expect(rows).toEqual([{ date: destination, uid, event_id: 25 }]);
 });
 
 test("reads a user-scoped mixed timeline without projecting v2 into legacy data", async () => {

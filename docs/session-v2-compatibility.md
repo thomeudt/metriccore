@@ -11,7 +11,7 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
 | Training recording | Supported | V1 and v2 use the same recording navigation and tabs, with format-specific adapters. Saved planned sessions can be started explicitly without treating prescriptions as measurements; mixed plan/actual formats remain independently editable. V2 day changes autosave with revision checks; unfinished logger and exercise-picker drafts suspend autosave. |
 | SetLogger and Active Set | Supported with explicit ambiguity limits | V2 uses the existing [SetLogger](../daily-tracker/src/components/SetLogger.jsx) and [Active Set](../daily-tracker/src/movement/ActiveSetView.jsx) through an adapter, with explicit values and revision-checked day saves. Unclear names and non-kg loads require the set details editor. Mixed history suggestions require matching personal exercise identities; historical loads also require matching explicit conventions and labels. Ambiguous same-day sessions disable suggestions for the affected identity. |
 | Exercise catalog and variants | Partial | The v2 editor and store accept catalog and personal exercise identities, validating references. MCP lacks the complete registry-query workflow required to select identities reliably. |
-| Workout scheduling | Partial | Local workout links and move previews exist; [MCP tools](https://github.com/thomeudt/zwift-mcp/blob/0d5ea06/src/mcp/tools.ts) explicitly state that linking and moving do not update external events. The full multi-workout lifecycle and partial-failure handling remain open. |
+| Workout scheduling | Supported in the v2 editor with explicit recovery limits | Separate cycling sessions have local links, move/swap previews and explicitly confirmed Intervals uploads, updates and deletions. Uncertain results block retries; matching provider events can be reconciled. A manually authorized release is available with the residual risk below. [MCP tools](https://github.com/thomeudt/zwift-mcp/blob/0d5ea06/src/mcp/tools.ts) do not yet implement this lifecycle. |
 | Nutrition and supplements | Supported | Normal recording exposes known [day fields](../daily-tracker/src/helpers/sessionDayFields.js), preserves other fields, and previews an explicitly requested nutrition estimate before applying it. The estimate sends meal descriptions to the configured external service. |
 | Morning check and body measurements | Supported | Known observations are editable in normal recording and visible in mixed history and weight statistics; missing values remain unknown. |
 | Dashboard, history and statistics | Supported with explicit ambiguity limits | [Week](../daily-tracker/src/views/SessionWeek.jsx) and [timeline](../daily-tracker/src/views/SessionTimeline.jsx) display both formats and separate sessions. Mixed weight, nutrition and 7/30-day training summaries use user-scoped snapshots and reject ambiguous same-day actuals. Legacy zero placeholders are unknown in mixed nutrition and ride metrics; explicit v2 zero remains a value. The existing muscle-group approximation uses legacy names and, for v2, explicit catalog IDs and coarse current catalog muscle groups; unrecognized identities are reported and some fine-grained groups remain unavailable. Timeline pagination is not a cross-request snapshot. |
@@ -56,6 +56,35 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
   incomplete reads. The isolated rollback-gate rehearsal and required
   maintenance-mode procedure are documented in
   [session-model-proposal.md](session-model-proposal.md#compatibility-migration-and-rollback).
+- A locally linked Intervals event is protected from legacy Planner and
+  direct provider write paths: conflicting changes now return HTTP 409. Legacy
+  deletes perform a provider read before deletion. External writes are guarded
+  even before v2 has been initialized, so a failed legacy write can now block
+  later writes with 409 instead of permitting an immediate retry. The
+  authenticated legacy status, reconciliation and manual release endpoints
+  are documented in the [API specification](../workout-tracker-backend/openapi.yaml).
+  They do not retry a write. After reconciling a create-only upload, repeating
+  that upload can create a duplicate. There is no UI for legacy recovery.
+- Session moves and swaps change only the local plan. External events are not
+  moved or deleted automatically. Explicit deletion verifies the reviewed
+  UID and event ID, deletes the external event and retains the local workout.
+  Explicit upload may overwrite manual
+  Intervals edits. A missing session start time is sent as 00:00 local.
+  Upsert does not guarantee atomicity against independent provider clients or
+  eliminate pre-existing duplicates.
+- Reconciliation of an uncertain upload requires exact ZWO text after
+  downloading from Intervals; provider normalization can prevent recovery
+  even for an equivalent workout. A process interruption can leave an
+  operation `inflight` when the provider write may have begun. A `prepared`
+  operation can be cancelled atomically before a write is sent. For an
+  `inflight` or `uncertain` operation, the user may explicitly release the
+  lock after inspecting the original account and stopping old server
+  processes. This does not confirm the provider result or send a request;
+  delayed writes can still overwrite changes or create duplicates. The server
+  rejects release while the operation is active in its own process but cannot
+  detect activity in other processes. The v2 editor shows this warning and
+  reports the outcome as unknown. Do not retry blindly. End-to-end MCP support
+  is tracked separately.
 - Full restore with uploads, keys, identities, provider associations and
   idempotency records, plus a migration dry run and isolated restore rehearsal,
   remain release blockers. No production data was accessed for this assessment.

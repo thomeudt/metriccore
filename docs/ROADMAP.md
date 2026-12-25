@@ -112,7 +112,7 @@ not deploy or access production data as part of this work.
   increment. Authentication may maintain identities or rotate tokens; training
   and plan reads do not persist changes.
 
-## Session v2 production readiness — milestone 2 ready for review
+## Session v2 production readiness — milestone 3 ready for review
 
 - The prototype has been merged, but v2 is **not production-ready**. See the
   [workflow and compatibility matrix](session-v2-compatibility.md) for the
@@ -149,7 +149,7 @@ not deploy or access production data as part of this work.
   explicit exercise IDs and the current catalog support a coarse match;
   unmatched sets and insufficiently specific catalog groups remain incomplete.
   The existing forms use format-specific adapters, not a second SetLogger.
-  Milestone 2 remains subject to review; it is not a production release.
+  Milestone 2 has been merged; it is not a production release.
 - Current synthetic MS2 checks: frontend `npm test -- --run` (29 files,
   434 tests), `npm run lint`, `npm run build`; backend `npm test` (29 suites,
   247 tests). The isolated cross-repository contract passed against the built
@@ -157,9 +157,19 @@ not deploy or access production data as part of this work.
   `EXPECT_COACHING_CONTEXT=1`, `EXPECT_ACTUALS_REVISIONS=1` and
   `EXPECT_PLAN_TARGET_OPERATIONS=1`. These checks do not establish production
   readiness or replace the later milestones.
-- Later milestones cover external workout lifecycle, MCP and coaching,
-  verified backup/restore and migration, then release verification. Each
-  requires review and approval before the next starts.
+- Milestone 3 adds explicit per-session Intervals upload, deletion and guarded
+  reconciliation, plus cancellation before a provider write starts. An
+  interrupted provider write can be manually released after inspection and
+  explicit risk acceptance; its external outcome remains unknown. Delayed or
+  independent provider writes cannot be ruled out. See the workflow matrix.
+  This milestone is not a production release.
+- Current synthetic MS3 checks: backend `npm test` (29 suites, 269 tests);
+  frontend `npm test -- --run` (30 files, 442 tests), `npm run lint`, and
+  `npm run build`. No live provider writes or production deployment were
+  performed.
+- Later milestones cover MCP and coaching, verified backup/restore and
+  migration, then release verification. Each requires review and approval
+  before the next starts.
 
 ## Exercise registry, session model and movement pilot — phased delivery
 

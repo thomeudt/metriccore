@@ -329,6 +329,14 @@ describe("identity migration foundations", () => {
       "/api/integrations/intervals/profile/ftp", { config, nowSeconds })).toMatchObject({
       userId: user.userId,
     });
+    const bothWrites = signToken(pair.privateKey, { ...claims, scope: "metriccore:write intervals:write" });
+    for (const suffix of ["", "/reconcile", "/delete", "/release"]) {
+      const path = `/api/v2/sessions/plans/2026-01-01/sessions/ride/workout-sync${suffix}`;
+      expect(await verifyOidcAccessToken(accessToken, db, "POST", path, { config, nowSeconds })).toBeNull();
+      expect(await verifyOidcAccessToken(intervalsWriteToken, db, "POST", path, { config, nowSeconds })).toBeNull();
+      expect(await verifyOidcAccessToken(bothWrites, db, "POST", path, { config, nowSeconds }))
+        .toMatchObject({ userId: user.userId });
+    }
     expect(global.fetch).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,

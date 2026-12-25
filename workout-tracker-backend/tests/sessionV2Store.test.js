@@ -7,6 +7,7 @@ const { all, run } = require("../services/dailyPlanStore");
 const legacyPlans = require("../services/dailyPlanStore");
 const { importActuals } = require("../services/importActuals");
 const { withLegacySnapshot } = require("../services/legacyCompatibility");
+const { reserveLegacyEventWrite, settleLegacyEventWrite } = require("../services/sessionExternalGuard");
 
 let db;
 const plan = { version: "DAY_PLAN v2", date: "2026-12-25", status: "planned",
@@ -229,6 +230,56 @@ test("does not import an activity already explicitly linked to another session",
   await expect(store.importActivity(db, "one", day.date, day.sessions[0]))
     .rejects.toMatchObject({ status: 409 });
   expect((await store.get(db, "one", "actual", day.date)).day).toEqual(day);
+});
+
+test("does not link one Intervals event to multiple planned sessions", async () => {
+  await run(db, "CREATE TABLE planner_workouts (user_id TEXT, workout_id TEXT)");
+  await run(db, "CREATE TABLE planner_scheduled_workouts (user_id TEXT, uid TEXT, date TEXT, workout_id TEXT, event_id INTEGER)");
+  for (const user of ["one", "two"]) {
+    await run(db, "INSERT INTO planner_workouts VALUES (?, ?)", [user, "workout"]);
+    await run(db, "INSERT INTO planner_scheduled_workouts VALUES (?, ?, ?, ?, ?)", [user, "uid", plan.date, "workout", 7]);
+  }
+  await run(db, "INSERT INTO planner_scheduled_workouts VALUES (?, ?, ?, ?, ?)", ["one", "other-uid", plan.date, "workout", 7]);
+  const day = { ...plan, sessions: [
+    { session_id: "ride-one", sport: "cycling", exercises: [] },
+    { session_id: "ride-two", sport: "cycling", exercises: [] },
+  ] };
+  const first = await store.save(db, "one", "plan", day, 0);
+  const link = { workout_id: "workout", provider: "intervals", uid: "uid", event_id: 7 };
+  const linked = await store.setWorkoutLink(db, "one", day.date, "ride-one", link, first.revision);
+  await expect(store.setWorkoutLink(db, "one", day.date, "ride-two", link, linked.revision))
+    .rejects.toMatchObject({ status: 409 });
+  await expect(store.setWorkoutLink(db, "one", day.date, "ride-two", { ...link, uid: "other-uid" }, linked.revision))
+    .rejects.toMatchObject({ status: 409 });
+  const later = { ...day, date: "2026-12-26", sessions: [{ session_id: "ride-three", sport: "cycling", exercises: [] }] };
+  const laterSaved = await store.save(db, "one", "plan", later, 0);
+  await expect(store.setWorkoutLink(db, "one", later.date, "ride-three", link, laterSaved.revision))
+    .rejects.toMatchObject({ status: 409 });
+  const other = await store.save(db, "two", "plan", day, 0);
+  await expect(store.setWorkoutLink(db, "two", day.date, "ride-two", link, other.revision))
+    .resolves.toMatchObject({ day: { sessions: [{}, { workout_link: link }] } });
+});
+
+test("blocks links during unresolved legacy event writes and protects linked events", async () => {
+  await run(db, "CREATE TABLE planner_workouts (user_id TEXT, workout_id TEXT)");
+  await run(db, "CREATE TABLE planner_scheduled_workouts (user_id TEXT, uid TEXT, date TEXT, workout_id TEXT, event_id INTEGER)");
+  await run(db, "INSERT INTO planner_workouts VALUES (?, ?)", ["one", "workout"]);
+  await run(db, "INSERT INTO planner_scheduled_workouts VALUES (?, ?, ?, ?, ?)", ["one", "uid", plan.date, "workout", 7]);
+  const saved = await store.save(db, "one", "plan", plan, 0);
+  const link = { workout_id: "workout", provider: "intervals", uid: "uid", event_id: 7 };
+  const operation = await reserveLegacyEventWrite(db, "one", "uid", "uid");
+  await expect(store.setWorkoutLink(db, "one", plan.date, "planned", link, saved.revision))
+    .rejects.toMatchObject({ status: 409 });
+  await settleLegacyEventWrite(db, "one", operation, false);
+  await expect(reserveLegacyEventWrite(db, "one", "uid", "uid")).rejects.toMatchObject({ status: 409 });
+  await expect(store.setWorkoutLink(db, "one", plan.date, "planned", link, saved.revision))
+    .rejects.toMatchObject({ status: 409 });
+  await settleLegacyEventWrite(db, "one", operation, true);
+  await store.setWorkoutLink(db, "one", plan.date, "planned", link, saved.revision);
+  await expect(reserveLegacyEventWrite(db, "one", "uid", "uid")).rejects.toMatchObject({ status: 409 });
+  await expect(reserveLegacyEventWrite(db, "one", "event", "7")).rejects.toMatchObject({ status: 409 });
+  const other = await reserveLegacyEventWrite(db, "two", "event", "7");
+  await settleLegacyEventWrite(db, "two", other, true);
 });
 
 test("moves and swaps planned sessions without changing their explicit links", async () => {

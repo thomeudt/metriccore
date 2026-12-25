@@ -92,7 +92,7 @@ paths:
     put:
       operationId: setSessionWorkoutLinkV2
       summary: Set or clear a local workout reference
-      description: The referenced workout and optional scheduled association must belong to the user. No external event is changed.
+      description: The referenced workout and optional scheduled association must belong to the user. One Intervals event cannot be linked to multiple sessions. No external event is changed.
       parameters:
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
         - { name: sessionId, in: path, required: true, schema: { type: string } }
@@ -112,6 +112,187 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: Revision conflict }
+
+  /api/v2/sessions/plans/{date}/sessions/{sessionId}/workout-sync:
+    parameters:
+      - { name: date, in: path, required: true, schema: { type: string, format: date } }
+      - { name: sessionId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getSessionWorkoutSyncV2
+      summary: Inspect the most recent session workout synchronization
+      responses:
+        '200': { description: 'operation is null or contains state, operation_kind, operation_id, UID, event ID, date and account identity' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: syncSessionWorkoutV2
+      summary: Explicitly upload or update a session workout on Intervals.icu
+      x-required-scopes: [metriccore:write, intervals:write]
+      description: >
+        Requires a saved local workout link and explicit user approval. Existing
+        events are verified before upsert and may have manual provider edits
+        overwritten. A missing start time is sent as 00:00 local; other times
+        must be HH:MM or HH:MM:SS. An unresolved write blocks retries and plan
+        changes. Upsert behavior relies on Intervals.icu and does not guarantee
+        correctness against independent provider-side concurrent writes.
+      parameters:
+        - $ref: '#/components/parameters/SessionV2IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed]
+              properties: { confirmed: { const: true } }
+      responses:
+        '200': { description: Confirmed plan day and revision }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Revision conflict, unresolved operation, or event verification failure }
+        '502': { description: 'External outcome uncertain; inspect operation before any further action' }
+
+  /api/v2/sessions/plans/{date}/sessions/{sessionId}/workout-sync/reconcile:
+    post:
+      operationId: reconcileSessionWorkoutV2
+      summary: Reconcile an uncertain upload against the exact provider event
+      x-required-scopes: [metriccore:write, intervals:write]
+      description: >
+        Does not write to Intervals. For an upload it requires the original
+        provider account and exact event ID, UID, local start time, category,
+        name and downloaded ZWO text to match. Provider conversion can prevent
+        an exact match. For a deletion, Intervals must report the linked event absent. A
+        still-inflight operation cannot be reconciled or retried.
+      parameters:
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed, event_id]
+              properties:
+                confirmed: { const: true }
+                event_id: { type: integer, minimum: 1 }
+      responses:
+        '200': { description: Confirmed plan day and revision }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: No uncertain operation or provider event does not match }
+        '502': { description: Provider event could not be verified; operation remains unresolved }
+
+  /api/v2/sessions/plans/{date}/sessions/{sessionId}/workout-sync/delete:
+    post:
+      operationId: deleteSessionWorkoutEventV2
+      summary: Explicitly delete a reviewed Intervals event
+      description: >
+        Requires the reviewed current Intervals account, current plan revision,
+        and reviewed UID and event ID. Known original accounts must match.
+        The event identity is checked before
+        deletion. On success the local workout is retained without an external
+        association. An uncertain result blocks subsequent changes.
+      x-required-scopes: [metriccore:write, intervals:write]
+      parameters:
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/SessionV2IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed, athlete_id, uid, event_id]
+              properties:
+                confirmed: { const: true }
+                athlete_id: { type: string }
+                uid: { type: string }
+                event_id: { type: integer, minimum: 1 }
+      responses:
+        '200': { description: Confirmed plan day and revision; local workout is retained }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Conflict or event identity could not be verified }
+        '502': { description: External deletion outcome is uncertain }
+
+  /api/v2/sessions/plans/{date}/sessions/{sessionId}/workout-sync/cancel-prepared:
+    post:
+      operationId: cancelPreparedSessionWorkoutV2
+      summary: Cancel an operation before its provider write has started
+      description: >
+        Cancellation and beginning the provider write are mutually exclusive
+        database transitions. An in-flight or uncertain operation cannot be
+        cancelled by this endpoint.
+      x-required-scope: metriccore:write
+      parameters:
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed, operation_id]
+              properties:
+                confirmed: { const: true }
+                operation_id: { type: string }
+      responses:
+        '200': { description: The prepared operation was cancelled before a provider write }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: The operation is no longer prepared }
+
+  /api/v2/sessions/plans/{date}/sessions/{sessionId}/workout-sync/release:
+    post:
+      operationId: releaseUncertainSessionWorkoutV2
+      summary: Manually release a previously inspected unresolved operation
+      description: >
+        Requires explicit confirmation that the provider was inspected and old
+        server processes stopped, plus acknowledgement that a delayed provider
+        write may still occur. Makes no provider request and does not establish
+        the external outcome. Active operations in this process are rejected;
+        activity in other processes cannot be detected. The operation must be
+        inflight or uncertain and match the supplied operation ID.
+      x-required-scopes: [metriccore:write, intervals:write]
+      parameters:
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed, operation_id, provider_inspected, prior_processes_stopped, acknowledge_delayed_write]
+              properties:
+                confirmed: { const: true }
+                operation_id: { type: string }
+                provider_inspected: { const: true }
+                prior_processes_stopped: { const: true }
+                acknowledge_delayed_write: { const: true }
+      responses:
+        '200':
+          description: The lock was released, but the external outcome remains unknown
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [released, external_outcome]
+                properties:
+                  released: { const: true }
+                  external_outcome: { const: unknown }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: The operation is active or is no longer unresolved }
 
   /api/v2/sessions/plans/{date}/move-preview:
     post:
@@ -683,7 +864,8 @@ paths:
         With upsert=true, the provider updates an existing event with the same
         UID, including overwriting manual changes. The default preserves
         create-only behavior. Existing duplicate UIDs and concurrent provider
-        requests require manual review.
+        requests require manual review. Unresolved writes are blocked even
+        before v2 has been initialized.
       x-required-scope: intervals:write
       parameters:
         - in: query
@@ -715,7 +897,101 @@ paths:
                   id: { type: integer, minimum: 1 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Intervals.icu is not configured for this user }
+        '409': { description: Event is linked to a v2 session or a previous external write remains unresolved }
         '502': { description: The Intervals.icu request failed or returned invalid data }
+
+  /api/integrations/intervals/events/reconcile-write:
+    post:
+      operationId: reconcileLegacyIntervalsWrite
+      summary: Verify and resolve an uncertain legacy event write
+      description: >
+        Requires explicit confirmation and the original Intervals account. For an
+        upload the provider event must match the stored UID, date, name, category
+        and exact downloaded ZWO text. For a deletion the provider must report
+        the event absent. This does not retry the write. Never repeat a
+        create-only upload after a successful reconciliation as that may create
+        a duplicate. In-flight operations cannot be reconciled by this endpoint.
+      x-required-scope: intervals:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, target, event_id, confirmed]
+              properties:
+                type: { type: string, enum: [uid, event] }
+                target: { type: string }
+                event_id: { type: integer, minimum: 1 }
+                confirmed: { type: boolean, const: true }
+      responses:
+        '200':
+          description: The provider result was verified; no external write was made
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reconciled]
+                properties:
+                  reconciled: { type: boolean, const: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: The operation or provider result could not be verified }
+        '502': { description: The provider verification failed; the operation remains unresolved }
+
+  /api/integrations/intervals/events/write-status:
+    get:
+      operationId: getLegacyIntervalsWriteStatus
+      summary: Inspect an unresolved legacy event write
+      x-required-scope: intervals:read
+      parameters:
+        - { name: type, in: query, required: true, schema: { type: string, enum: [uid, event] } }
+        - { name: target, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Operation identity, original account and state, or null }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/integrations/intervals/events/resolve-write:
+    post:
+      operationId: resolveLegacyIntervalsWrite
+      summary: Cancel a prepared write or manually release an inspected unresolved write
+      description: >
+        Cancellation is available only before the provider write starts.
+        Manual release requires the same risk acknowledgements as the v2
+        release endpoint; it makes no provider request and the external outcome
+        remains unknown. Active writes in this process cannot be released.
+      x-required-scope: intervals:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [type, target, operation_id, action, confirmed]
+                  properties:
+                    type: { type: string, enum: [uid, event] }
+                    target: { type: string }
+                    operation_id: { type: string }
+                    action: { const: cancel-prepared }
+                    confirmed: { const: true }
+                - type: object
+                  additionalProperties: false
+                  required: [type, target, operation_id, action, confirmed, provider_inspected, prior_processes_stopped, acknowledge_delayed_write]
+                  properties:
+                    type: { type: string, enum: [uid, event] }
+                    target: { type: string }
+                    operation_id: { type: string }
+                    action: { const: release }
+                    confirmed: { const: true }
+                    provider_inspected: { const: true }
+                    prior_processes_stopped: { const: true }
+                    acknowledge_delayed_write: { const: true }
+      responses:
+        '200': { description: Operation cancelled or released; manual release leaves the external outcome unknown }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: The operation is active or no longer in the expected state }
 
   '/api/integrations/intervals/events/{eventId}':
     parameters:
@@ -756,6 +1032,7 @@ paths:
                   deleted: { type: boolean, const: true }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Intervals.icu is not configured for this user }
+        '409': { description: Event is linked, unresolved, or could not be verified before deletion }
         '502': { description: The Intervals.icu request failed }
 
   /api/integrations/intervals/activities:
@@ -1022,6 +1299,7 @@ paths:
                 properties:
                   workout_id: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: A v2 session references the workout and its content cannot be replaced }
 
   /api/planner/scheduled-workouts:
     get:
@@ -1071,6 +1349,7 @@ paths:
                 properties:
                   saved: { type: boolean, const: true }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: A v2 session references the scheduled event and it cannot be replaced }
 
     delete:
       operationId: deletePlannerScheduledWorkout
@@ -1088,6 +1367,7 @@ paths:
                 properties:
                   deleted: { type: boolean, const: true }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: A v2 session references the scheduled event and it cannot be deleted }
 
   /api/me:
     get:

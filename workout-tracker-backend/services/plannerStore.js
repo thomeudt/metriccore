@@ -1,3 +1,8 @@
+const { isDeepStrictEqual } = require("node:util");
+const { transaction } = require("./dailyPlanStore");
+const { validateSessionDay } = require("../schemas/sessionV2");
+const { assertNoExternalWrite } = require("./sessionExternalGuard");
+
 function run(db, sql, params = []) {
   return new Promise((resolve, reject) => {
     db.run(sql, params, function (error) {
@@ -15,6 +20,36 @@ function get(db, sql, params = []) {
 function all(db, sql, params = []) {
   return new Promise((resolve, reject) => db.all(sql, params, (error, rows) =>
     error ? reject(error) : resolve(rows)));
+}
+
+async function linkedWorkouts(db, userId) {
+  const [table] = await all(db, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2_days'");
+  if (!table) return [];
+  const rows = await all(db, "SELECT data FROM session_v2_days WHERE user_id = ? AND kind = 'plan'", [userId]);
+  const links = [];
+  for (const row of rows) {
+    let day;
+    try {
+      day = JSON.parse(row.data);
+    } catch {
+      const error = new Error("Stored session data is incompatible; planner data was not changed.");
+      error.status = 409;
+      throw error;
+    }
+    if (!validateSessionDay("plan", day)) {
+      const error = new Error("Stored session data is incompatible; planner data was not changed.");
+      error.status = 409;
+      throw error;
+    }
+    for (const session of day.sessions) if (session.workout_link) links.push(session.workout_link);
+  }
+  return links;
+}
+
+function linkedConflict() {
+  const error = new Error("A planned session references this workout or event; update the link explicitly first.");
+  error.status = 409;
+  return error;
 }
 
 async function ensurePlannerSchema(db) {
@@ -72,15 +107,23 @@ async function saveFtp(db, userId, referenceFtp, workingFtp) {
 
 async function saveWorkout(db, userId, workoutId, original, xml) {
   await ensurePlannerSchema(db);
-  await run(db, `
+  return transaction(db, async (conn) => {
+    const previous = await get(conn, `SELECT original_json, xml FROM planner_workouts
+      WHERE user_id = ? AND workout_id = ?`, [userId, workoutId]);
+    if (previous && (await linkedWorkouts(conn, userId)).some((link) => link.workout_id === workoutId) &&
+        (previous.xml !== xml || !isDeepStrictEqual(JSON.parse(previous.original_json), original))) {
+      throw linkedConflict();
+    }
+    await run(conn, `
     INSERT INTO planner_workouts (user_id, workout_id, original_json, xml, updated_at)
     VALUES (?, ?, ?, ?, datetime('now'))
     ON CONFLICT(user_id, workout_id) DO UPDATE SET
       original_json = excluded.original_json,
       xml = excluded.xml,
       updated_at = datetime('now')
-  `, [userId, workoutId, JSON.stringify(original), xml]);
-  return { workout_id: workoutId };
+    `, [userId, workoutId, JSON.stringify(original), xml]);
+    return { workout_id: workoutId };
+  });
 }
 
 async function getWorkout(db, userId, workoutId) {
@@ -105,7 +148,17 @@ async function listScheduledWorkouts(db, userId, from, to) {
 
 async function saveScheduledWorkout(db, userId, { uid, date, workout_id: workoutId, event_id: eventId }) {
   await ensurePlannerSchema(db);
-  await run(db, `
+  return transaction(db, async (conn) => {
+    await assertNoExternalWrite(conn, userId, uid, eventId);
+    const previous = await get(conn, `SELECT date, workout_id, event_id FROM planner_scheduled_workouts
+      WHERE user_id = ? AND uid = ?`, [userId, uid]);
+    const links = await linkedWorkouts(conn, userId);
+    if (links.some((link) => link.provider === "intervals" &&
+        ((link.uid === uid && (!previous || previous.date !== date || previous.workout_id !== workoutId ||
+          previous.event_id !== eventId)) || (link.event_id === eventId && link.uid !== uid)))) {
+      throw linkedConflict();
+    }
+    await run(conn, `
     INSERT INTO planner_scheduled_workouts (user_id, uid, date, workout_id, event_id, updated_at)
     VALUES (?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(user_id, uid) DO UPDATE SET
@@ -113,12 +166,18 @@ async function saveScheduledWorkout(db, userId, { uid, date, workout_id: workout
       workout_id = excluded.workout_id,
       event_id = excluded.event_id,
       updated_at = datetime('now')
-  `, [userId, uid, date, workoutId, eventId]);
+    `, [userId, uid, date, workoutId, eventId]);
+  });
 }
 
 async function deleteScheduledWorkout(db, userId, eventId) {
   await ensurePlannerSchema(db);
-  await run(db, "DELETE FROM planner_scheduled_workouts WHERE user_id = ? AND event_id = ?", [userId, eventId]);
+  return transaction(db, async (conn) => {
+    await assertNoExternalWrite(conn, userId, null, eventId);
+    if ((await linkedWorkouts(conn, userId)).some((link) =>
+      link.provider === "intervals" && link.event_id === eventId)) throw linkedConflict();
+    await run(conn, "DELETE FROM planner_scheduled_workouts WHERE user_id = ? AND event_id = ?", [userId, eventId]);
+  });
 }
 
 module.exports = {

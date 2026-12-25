@@ -78,6 +78,39 @@ describe("per-user planner API", () => {
       .set("X-Test-User", "alice").expect(200).expect(({ body }) => expect(body.items).toEqual([]));
   });
 
+  test("protects linked workouts and events from legacy planner replacements", async () => {
+    const workout = { workout_id: "wk", original: { name: "Ride" }, xml: "<workout/>" };
+    const event = { uid: "uid", date: "2026-12-24", workout_id: "wk", event_id: 45 };
+    const putWorkout = (user, body) => request(app).put("/api/planner/workouts/wk")
+      .set("X-Test-User", user).send(body);
+    const putEvent = (user, uid, body) => request(app).put(`/api/planner/scheduled-workouts/${uid}`)
+      .set("X-Test-User", user).send(body);
+    await putWorkout("alice", workout).expect(200);
+    await putEvent("alice", "uid", event).expect(200);
+    await promisify(db.run.bind(db))("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    const day = { version: "DAY_PLAN v2", date: event.date, status: "planned", sessions: [{
+      session_id: "ride", sport: "cycling", exercises: [],
+      workout_link: { workout_id: "wk", uid: "uid", provider: "intervals", event_id: 45 },
+    }] };
+    await promisify(db.run.bind(db))("INSERT INTO session_v2_days VALUES (?, ?, ?, ?)",
+      ["alice", "plan", day.date, JSON.stringify(day)]);
+
+    await putWorkout("alice", workout).expect(200);
+    await putWorkout("alice", { ...workout, xml: "<different/>" }).expect(409);
+    await putEvent("alice", "uid", event).expect(200);
+    await putEvent("alice", "uid", { ...event, date: "2026-12-25" }).expect(409);
+    await putEvent("alice", "alias", { ...event, uid: "alias" }).expect(409);
+    await request(app).delete("/api/planner/scheduled-workouts/45")
+      .set("X-Test-User", "alice").expect(409);
+    await putWorkout("bob", { ...workout, xml: "<different/>" }).expect(200);
+    await putEvent("bob", "uid", event).expect(200);
+    await request(app).delete("/api/planner/scheduled-workouts/45").set("X-Test-User", "bob").expect(200);
+    await request(app).get("/api/planner/workouts/wk").set("X-Test-User", "alice")
+      .expect(200).expect(({ body }) => expect(body.xml).toBe("<workout/>"));
+    await request(app).get("/api/planner/scheduled-workouts?from=2026-12-01&to=2026-12-31")
+      .set("X-Test-User", "alice").expect(200).expect(({ body }) => expect(body.items).toEqual([event]));
+  });
+
   test("rejects malformed ids, dates, and write bodies", async () => {
     await request(app).put("/api/planner/ftp").set("X-Test-User", "alice")
       .send({ reference_ftp: 0, working_ftp: 200 }).expect(400);
