@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import SessionWorkoutLink from "../components/SessionWorkoutLink.jsx";
+import SessionWorkoutSync from "../components/SessionWorkoutSync.jsx";
 import ExercisePicker from "../components/ExercisePicker.jsx";
 import RestTimer from "../components/RestTimer.jsx";
 import SessionDayFields from "../components/SessionDayFields.jsx";
@@ -415,6 +416,62 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     }
   }
 
+  async function syncWorkout(sessionId, eventId, deleting = false, athleteId = null) {
+    const current = daysRef.current.plans;
+    if (busyRef.current || planBlocked || !current || isDirty(current) || dirty(daysRef.current)) {
+      throw new Error("Speichere zuerst alle Änderungen.");
+    }
+    busyRef.current = true;
+    setBusy(true);
+    onBusyChange(true);
+    setPreview(null);
+    try {
+      const path = `/v2/sessions/plans/${encodeURIComponent(date)}/sessions/${encodeURIComponent(sessionId)}/workout-sync`;
+      const before = current.day.sessions.find((session) => session.session_id === sessionId);
+      const result = eventId != null
+        ? await postJson(`${path}/reconcile`, { confirmed: true, event_id: eventId })
+        : deleting
+          ? await postJson(`${path}/delete`, { confirmed: true, athlete_id: athleteId, uid: before?.workout_link?.uid,
+            event_id: before?.workout_link?.event_id }, { "If-Match": String(current.revision) })
+          : await postJson(path, { confirmed: true }, { "If-Match": String(current.revision) });
+      const saved = loaded("plans", date, result);
+      const after = saved.day.sessions.find((session) => session.session_id === sessionId);
+      const link = after?.workout_link;
+      const expected = structuredClone(current.day);
+      if (!before?.workout_link || !link || link.workout_id !== before.workout_link.workout_id ||
+          (deleting
+            ? !before.workout_link.uid || !Number.isSafeInteger(before.workout_link.event_id) ||
+              Object.keys(link).length !== 1 || (eventId != null && eventId !== before.workout_link.event_id)
+            : link.provider !== "intervals" || typeof link.uid !== "string" ||
+              !Number.isSafeInteger(link.event_id) || link.event_id < 1 ||
+              (before.workout_link.uid && (link.uid !== before.workout_link.uid ||
+                link.event_id !== before.workout_link.event_id)) ||
+              (eventId != null && link.event_id !== eventId))) {
+        throw new Error("Ungültige bestätigte Ereignisidentität.");
+      }
+      expected.sessions.find((session) => session.session_id === sessionId).workout_link = link;
+      if (saved.revision <= current.revision || !sameJson(JSON.parse(JSON.stringify(expected)), saved.day)) {
+        throw new Error("Der übrige Tagesplan wurde nicht unverändert bestätigt.");
+      }
+      if (dateRef.current !== date) return;
+      const updated = { ...daysRef.current, plans: saved };
+      setCurrentDays(updated);
+      onDirtyChange(dirty(updated));
+      setNotice(deleting ? "Intervals-Ereignis gelöscht. Das lokale Workout bleibt erhalten."
+        : "Intervals-Ereignis und lokale Zuordnung bestätigt.");
+    } catch (error) {
+      if (!Number.isInteger(error.status) && dateRef.current === date) {
+        setPlanBlocked(true);
+        setErrors((previous) => ({ ...previous, plans: "Übertragungsantwort unklar. Lade den Plan neu und prüfe den Status." }));
+      }
+      throw error;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      onBusyChange(false);
+    }
+  }
+
   async function previewMove() {
     const current = daysRef.current;
     if (busyRef.current || planBlocked || !current.plans || current.plans.revision < 1) return;
@@ -737,6 +794,19 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                           disabled={busy || planBlocked || isDirty(days.plans)}
                           onDraftChange={(changed) => setLinkDraft(session.session_id, changed)}
                           onChange={(link) => changeWorkoutLink(session.session_id, link)} />
+                         {sportTab(session.sport) === "ride" ? <SessionWorkoutSync
+                          key={`${linkGeneration}-${JSON.stringify(session.workout_link ?? null)}`}
+                          session={session} date={date} getJson={getJson}
+                          disabled={busy || planBlocked || isDirty(days.plans) || linkDraftCount > 0}
+                          onSync={(eventId) => syncWorkout(session.session_id, eventId)}
+                          onDelete={(eventId, athleteId) => syncWorkout(session.session_id, eventId, true, athleteId)}
+                          onCancelPrepared={(operationId) => postJson(
+                            `/v2/sessions/plans/${encodeURIComponent(date)}/sessions/${encodeURIComponent(session.session_id)}/workout-sync/cancel-prepared`,
+                            { confirmed: true, operation_id: operationId })}
+                          onManualRelease={(operationId) => postJson(
+                            `/v2/sessions/plans/${encodeURIComponent(date)}/sessions/${encodeURIComponent(session.session_id)}/workout-sync/release`,
+                            { confirmed: true, operation_id: operationId, provider_inspected: true,
+                              prior_processes_stopped: true, acknowledge_delayed_write: true })} /> : null}
                         {isDirty(days.plans) ? <p>Plan vor dem Ändern der Workout-Referenz speichern.</p> : null}
                       </> : null}
                       {savedPlan ? planOnly ? <button type="button" disabled={isDirty(planState)}

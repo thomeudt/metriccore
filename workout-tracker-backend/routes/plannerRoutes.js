@@ -83,6 +83,7 @@ function createPlannerRouter(db) {
     try {
       res.json(await saveWorkout(db, user.userId, workoutId, body.original, body.xml));
     } catch (error) {
+      if (error.status === 409) return res.status(409).json({ error: error.message });
       console.error("[PLANNER] Could not save workout:", error.message);
       res.status(500).json({ error: "Could not save planner workout" });
     }
@@ -134,6 +135,7 @@ function createPlannerRouter(db) {
       await saveScheduledWorkout(db, user.userId, body);
       res.json({ saved: true });
     } catch (error) {
+      if (error.status === 409) return res.status(409).json({ error: error.message });
       console.error("[PLANNER] Could not save scheduled workout:", error.message);
       res.status(500).json({ error: "Could not save scheduled workout" });
     }
@@ -150,6 +152,7 @@ function createPlannerRouter(db) {
       await deleteScheduledWorkout(db, user.userId, Number(req.params.eventId));
       res.json({ deleted: true });
     } catch (error) {
+      if (error.status === 409) return res.status(409).json({ error: error.message });
       console.error("[PLANNER] Could not delete scheduled workout:", error.message);
       res.status(500).json({ error: "Could not delete scheduled workout" });
     }

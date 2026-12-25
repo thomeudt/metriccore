@@ -282,6 +282,10 @@ async function verifyOidcAccessToken(token, db, method, requestPath, {
       (claims.nbf !== undefined &&
         (!Number.isSafeInteger(claims.nbf) || claims.nbf > nowSeconds + CLOCK_SKEW_SECONDS))) return rejectAccessToken("token_time");
   if (!hasScope(claims, getRequiredScope(method, requestPath))) return rejectAccessToken("scope");
+  const path = String(requestPath).split("?", 1)[0].toLowerCase().replace(/\/+$/, "");
+  if (method === "POST" &&
+      /^\/api\/v2\/sessions\/plans\/[^/]+\/sessions\/[^/]+\/workout-sync(?:\/(?:reconcile|delete|release))?$/.test(path) &&
+      !hasScope(claims, SCOPES.intervalsWrite)) return rejectAccessToken("scope");
   if (!hasAllowedGroup(claims, config.allowedGroups)) return rejectAccessToken("group");
 
   try {

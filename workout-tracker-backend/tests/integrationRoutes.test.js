@@ -151,7 +151,176 @@ describe("per-user encrypted Intervals.icu integration", () => {
     expect(JSON.stringify(response.body)).not.toContain("secret-api-key");
   });
 
-  test("opt-in UID upsert reconciles a lost response and isolates athletes", async () => {
+  test("blocks direct provider changes for events linked to a v2 session", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    const run = promisify(db.run.bind(db));
+    await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    const day = { version: "DAY_PLAN v2", date: "2026-12-24", status: "planned", sessions: [{
+      session_id: "ride", sport: "cycling", exercises: [],
+      workout_link: { workout_id: "wk", provider: "intervals", uid: "uid", event_id: 17 },
+    }] };
+    await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?)", ["owner", "plan", day.date, JSON.stringify(day)]);
+    await request(app).post("/api/integrations/intervals/events?upsert=true").set("X-Test-User", "owner")
+      .send({ uid: "uid", date: day.date, name: "Synthetic", zwo_xml: "<workout/>" }).expect(409);
+    await request(app).delete("/api/integrations/intervals/events/17").set("X-Test-User", "owner").expect(409);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  test("requires verified recovery before retrying an uncertain legacy event upload", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    await promisify(db.run.bind(db))("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    const body = { uid: "stable", date: "2026-12-24", name: "Synthetic", zwo_xml: "<workout/>" };
+    const upload = () => request(app).post("/api/integrations/intervals/events?upsert=true")
+      .set("X-Test-User", "owner").send(body);
+    fetchImpl.mockRejectedValueOnce(new Error("synthetic response lost"));
+    await upload().expect(502);
+    await upload().expect(409);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const recovery = () => request(app).post("/api/integrations/intervals/events/reconcile-write")
+      .set("X-Test-User", "owner").send({ type: "uid", target: "stable", event_id: 17, confirmed: true });
+    const event = { id: 17, uid: "stable", start_date_local: `${body.date}T00:00:00`,
+      name: body.name, category: "WORKOUT" };
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => event })
+      .mockResolvedValueOnce({ ok: true, text: async () => "<other/>" });
+    await recovery().expect(409);
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => event })
+      .mockResolvedValueOnce({ ok: true, text: async () => body.zwo_xml });
+    await recovery().expect(200, { reconciled: true });
+    fetchImpl.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 17 }) });
+    await upload().expect(200, { id: 17 });
+  });
+
+  test("does not delete an event whose UID belongs to an in-flight session upload", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    const execute = promisify(db.run.bind(db));
+    await execute("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    await execute("CREATE TABLE session_v2_workout_sync (user_id TEXT, state TEXT, uid TEXT, event_id INTEGER)");
+    await execute("INSERT INTO session_v2_workout_sync VALUES ('owner', 'inflight', 'pending-uid', NULL)");
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 17, uid: "pending-uid" }) });
+    await request(app).delete("/api/integrations/intervals/events/17")
+      .set("X-Test-User", "owner").expect(409);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test("cancels a prepared legacy delete without racing the event UID reservation", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    await promisify(db.run.bind(db))("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    let release, started;
+    const begun = new Promise((resolve) => { started = resolve; });
+    fetchImpl.mockImplementationOnce(() => {
+      started();
+      return new Promise((resolve) => { release = resolve; });
+    });
+    const deletion = request(app).delete("/api/integrations/intervals/events/17")
+      .set("X-Test-User", "owner").then((response) => response);
+    await begun;
+    const status = (await request(app).get("/api/integrations/intervals/events/write-status?type=event&target=17")
+      .set("X-Test-User", "owner").expect(200)).body.operation;
+    expect(status.state).toBe("prepared");
+    await request(app).post("/api/integrations/intervals/events/resolve-write")
+      .set("X-Test-User", "owner").send({ type: "event", target: "17",
+        operation_id: status.operation_id, action: "cancel-prepared", confirmed: true }).expect(200, { cancelled: true });
+    release({ ok: true, json: async () => ({ id: 17, uid: "legacy-uid" }) });
+    expect((await deletion).status).toBe(409);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test("requires explicit acknowledgements to release an uncertain legacy upload", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    await promisify(db.run.bind(db))("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    const body = { uid: "legacy-uid", date: "2026-12-24", name: "Synthetic", zwo_xml: "<workout/>" };
+    const upload = () => request(app).post("/api/integrations/intervals/events?upsert=true")
+      .set("X-Test-User", "owner").send(body);
+    fetchImpl.mockRejectedValueOnce(new Error("synthetic response lost"));
+    await upload().expect(502);
+    const status = (await request(app).get("/api/integrations/intervals/events/write-status?type=uid&target=legacy-uid")
+      .set("X-Test-User", "owner").expect(200)).body.operation;
+    expect(status).toMatchObject({ state: "uncertain", athlete_id: "athlete-1" });
+    const decision = { type: "uid", target: "legacy-uid", operation_id: status.operation_id, action: "release",
+      confirmed: true, provider_inspected: true, prior_processes_stopped: true, acknowledge_delayed_write: true };
+    const resolve = (user, payload) => request(app).post("/api/integrations/intervals/events/resolve-write")
+      .set("X-Test-User", user).send(payload);
+    await resolve("owner", { ...decision, provider_inspected: false }).expect(400);
+    await resolve("other", decision).expect(409);
+    await resolve("owner", decision).expect(200, { released: true, external_outcome: "unknown" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 17 }) });
+    await upload().expect(200, { id: 17 });
+  });
+
+  test("does not manually release a legacy write still active in this server", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    await promisify(db.run.bind(db))("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    let release, started;
+    const begun = new Promise((resolve) => { started = resolve; });
+    fetchImpl.mockImplementationOnce(() => {
+      started();
+      return new Promise((resolve) => { release = resolve; });
+    });
+    const upload = request(app).post("/api/integrations/intervals/events?upsert=true")
+      .set("X-Test-User", "owner")
+      .send({ uid: "legacy-uid", date: "2026-12-24", name: "Synthetic", zwo_xml: "<workout/>" })
+      .then((response) => response);
+    await begun;
+    const status = (await request(app).get("/api/integrations/intervals/events/write-status?type=uid&target=legacy-uid")
+      .set("X-Test-User", "owner").expect(200)).body.operation;
+    expect(status.state).toBe("inflight");
+    await request(app).post("/api/integrations/intervals/events/resolve-write")
+      .set("X-Test-User", "owner").send({ type: "uid", target: "legacy-uid", operation_id: status.operation_id,
+        action: "release", confirmed: true, provider_inspected: true, prior_processes_stopped: true,
+        acknowledge_delayed_write: true }).expect(409);
+    release({ ok: true, json: async () => ({ id: 17 }) });
+    expect((await upload).status).toBe(200);
+  });
+
+  test("reserves a legacy UID even before session v2 tables are created", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    let release, started;
+    const begun = new Promise((resolve) => { started = resolve; });
+    fetchImpl.mockImplementationOnce(() => {
+      started();
+      return new Promise((resolve) => { release = resolve; });
+    });
+    const upload = request(app).post("/api/integrations/intervals/events?upsert=true")
+      .set("X-Test-User", "owner")
+      .send({ uid: "legacy-uid", date: "2026-12-24", name: "Synthetic", zwo_xml: "<workout/>" })
+      .then((response) => response);
+    await begun;
+    await promisify(db.run.bind(db))("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    const { assertNoExternalWrite } = require("../services/sessionExternalGuard");
+    await expect(assertNoExternalWrite(db, "owner", "legacy-uid", null)).rejects.toMatchObject({ status: 409 });
+    await expect(assertNoExternalWrite(db, "other", "legacy-uid", null)).resolves.toBeUndefined();
+    release({ ok: true, json: async () => ({ id: 17 }) });
+    expect((await upload).status).toBe(200);
+  });
+
+  test("reconciles an uncertain delete by verifying absence and releases both identity locks", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    await promisify(db.run.bind(db))("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT)");
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 17, uid: "legacy-uid" }) })
+      .mockRejectedValueOnce(new Error("synthetic response lost"));
+    await request(app).delete("/api/integrations/intervals/events/17")
+      .set("X-Test-User", "owner").expect(502);
+    fetchImpl.mockResolvedValueOnce({ ok: false, status: 404 });
+    await request(app).post("/api/integrations/intervals/events/reconcile-write")
+      .set("X-Test-User", "owner")
+      .send({ type: "event", target: "17", event_id: 17, confirmed: true }).expect(200);
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 18 }) });
+    await request(app).post("/api/integrations/intervals/events?upsert=true")
+      .set("X-Test-User", "owner")
+      .send({ uid: "legacy-uid", date: "2026-12-24", name: "Synthetic", zwo_xml: "<workout/>" })
+      .expect(200);
+  });
+
+  test("opt-in UID upsert retains isolation after explicit recovery of a lost response", async () => {
     for (const [user, athleteId] of [["owner", "athlete-1"], ["other", "athlete-2"]]) {
       await request(app).put("/api/integrations/intervals").set("X-Test-User", user)
         .send({ athleteId, apiKey: "secret-api-key" }).expect(200);
@@ -176,6 +345,14 @@ describe("per-user encrypted Intervals.icu integration", () => {
       .send({ uid: "stable", date: "2026-12-24", name: "Test", zwo_xml: xml });
 
     await post("owner", "<workout/>").expect(502);
+    await post("owner", "<workout/>").expect(409);
+    const operation = (await request(app)
+      .get("/api/integrations/intervals/events/write-status?type=uid&target=stable")
+      .set("X-Test-User", "owner").expect(200)).body.operation;
+    await request(app).post("/api/integrations/intervals/events/resolve-write")
+      .set("X-Test-User", "owner").send({ type: "uid", target: "stable", operation_id: operation.operation_id,
+        action: "release", confirmed: true, provider_inspected: true, prior_processes_stopped: true,
+        acknowledge_delayed_write: true }).expect(200);
     await post("owner", "<workout/>").expect(200)
       .expect(({ body }) => expect(body.id).toBe(1));
     await post("owner", "<workout>updated</workout>").expect(200)
@@ -330,7 +507,7 @@ describe("per-user encrypted Intervals.icu integration", () => {
       expect(response.body).toEqual(expected);
       expect(JSON.stringify(response.body)).not.toContain("secret-api-key");
     }
-    expect(fetchImpl).toHaveBeenCalledTimes(calls.length + 2);
+    expect(fetchImpl).toHaveBeenCalledTimes(calls.length + 3);
     for (const [url, options] of fetchImpl.mock.calls) {
       expect(url).toMatch(/^https:\/\/intervals\.icu\/api\/v1\//);
       expect(options.redirect).toBe("error");

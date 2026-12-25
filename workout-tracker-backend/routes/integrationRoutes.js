@@ -7,13 +7,16 @@ const {
   saveIntervalsConfig,
   WORKOUT_TYPES,
 } = require("../services/integrationConfigStore");
+const { requestIntervals: sendIntervalsRequest } = require("../services/intervalsRequest");
+const { reserveLegacyEventWrite, markLegacyEventSending, settleLegacyEventWrite, getLegacyEventWrite,
+  resolveLegacyEventWrite } = require("../services/sessionExternalGuard");
 
-const INTERVALS_API = "https://intervals.icu/api/v1";
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 const UID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 const MAX_XML_LENGTH = 512 * 1024;
 const SECRET_FIELD_PATTERN = /(?:api.?key|authorization|access.?token|refresh.?token|secret|password)/i;
+const activeLegacyWrites = new Set();
 
 function isDate(value) {
   if (typeof value !== "string" || !DATE_PATTERN.test(value)) return false;
@@ -27,8 +30,13 @@ function exactObject(value, keys) {
     keys.every((key) => Object.hasOwn(value, key));
 }
 
-function exactQuery(query, keys) {
+function exactQuery(query, keys = []) {
   return Object.keys(query).every((key) => keys.includes(key));
+}
+
+function validWriteTarget(type, target) {
+  return ["uid", "event"].includes(type) && typeof target === "string" &&
+    (type === "uid" ? UID_PATTERN.test(target) : /^[1-9]\d{0,14}$/.test(target));
 }
 
 function isObjectArray(value) {
@@ -80,38 +88,60 @@ function createIntegrationRouter(db, {
     query,
     body,
   } = {}) {
-    const url = new URL(`${INTERVALS_API}${path}`);
-    for (const [key, value] of Object.entries(query || {})) {
-      if (value !== undefined) url.searchParams.set(key, String(value));
-    }
-    const options = {
-      method,
-      headers: {
-        Authorization: `Basic ${Buffer.from(`API_KEY:${config.apiKey}`).toString("base64")}`,
-        Accept: "application/json",
-      },
-      signal: AbortSignal.timeout(8000),
-      redirect: "error",
-    };
-    if (body !== undefined) {
-      options.headers["Content-Type"] = "application/json";
-      options.body = JSON.stringify(body);
-    }
-    return fetchImpl(url.toString(), options);
+    return sendIntervalsRequest(fetchImpl, config, path, { method, query, body });
   }
 
-  async function proxy(req, res, config, path, options, shape) {
+  async function proxy(req, res, config, path, options, shape, reservation = null) {
+    const reservations = reservation ? (Array.isArray(reservation) ? reservation : [reservation]) : [];
+    async function settle(confirmed) {
+      for (const item of reservations) {
+        await settleLegacyEventWrite(db, item.userId, item.operationId, confirmed);
+      }
+    }
     try {
+      if (reservations[0]?.operationId) {
+        await markLegacyEventSending(db, reservations[0].userId, reservations[0].operationId);
+      }
       const response = await requestIntervals(config, path, options);
       if (!response.ok) {
+        await settle(false);
         return res.status(502).json({ error: "Intervals.icu request failed", upstream_status: response.status });
       }
       const payload = await readJson(response);
       const shaped = shape(payload);
-      if (!shaped) return res.status(502).json({ error: "Intervals.icu returned an invalid response" });
+      if (!shaped) {
+        await settle(false);
+        return res.status(502).json({ error: "Intervals.icu returned an invalid response" });
+      }
+      await settle(true);
       return res.json(sanitizeProviderValue(shaped));
-    } catch {
+    } catch (error) {
+      if (reservations.length) {
+        try {
+          await settle(false);
+        } catch {
+          console.error("[INTERVALS] Could not update external-write state.");
+        }
+      }
+      if (error.status === 409) return res.status(409).json({ error: error.message });
       return res.status(502).json({ error: "Could not connect to Intervals.icu" });
+    } finally {
+      for (const item of reservations) activeLegacyWrites.delete(item.operationId);
+    }
+  }
+
+  async function reserveEvent(userId, type, value, details, res, operationId = null) {
+    try {
+      const reservedId = await reserveLegacyEventWrite(db, userId, type, value, details, operationId);
+      if (reservedId) activeLegacyWrites.add(reservedId);
+      return { userId, operationId: reservedId };
+    } catch (error) {
+      if (error.status === 409) res.status(409).json({ error: error.message });
+      else {
+        console.error("[INTERVALS] Could not reserve external write:", error.message);
+        res.status(500).json({ error: "Could not reserve external event write" });
+      }
+      return null;
     }
   }
 
@@ -292,6 +322,11 @@ function createIntegrationRouter(db, {
         error: "The configured event type cannot be mapped to an Intervals.icu category; choose Workout or Note",
       });
     }
+    const reservation = await reserveEvent(user.userId, "uid", body.uid, {
+      athlete_id: config.athleteId, date: body.date, name: body.name,
+      category: config.workoutType, xml: body.zwo_xml,
+    }, res);
+    if (!reservation) return;
     return proxy(req, res, config, `/athlete/${encodeURIComponent(config.athleteId)}/events`, {
       method: "POST",
       query: { upsertOnUid: req.query.upsert === "true" },
@@ -307,7 +342,102 @@ function createIntegrationRouter(db, {
     }, (event) => {
       const id = Number(event?.id);
       return Number.isSafeInteger(id) && id > 0 ? { id } : null;
-    });
+    }, reservation);
+  });
+
+  router.post("/api/integrations/intervals/events/reconcile-write", async (req, res) => {
+    const user = await currentUser(req, res);
+    if (!user) return;
+    const body = req.body;
+    if (!exactQuery(req.query) || !exactObject(body, ["type", "target", "event_id", "confirmed"]) ||
+        !["uid", "event"].includes(body.type) || typeof body.target !== "string" ||
+        (body.type === "uid" ? !UID_PATTERN.test(body.target) : !/^[1-9]\d{0,14}$/.test(body.target)) ||
+        !Number.isSafeInteger(body.event_id) || body.event_id < 1 || body.confirmed !== true ||
+        (body.type === "event" && body.target !== String(body.event_id))) {
+      return res.status(400).json({ error: "Explicit confirmation and a valid event identity are required" });
+    }
+    try {
+      const operation = await getLegacyEventWrite(db, user.userId, body.type, body.target);
+      if (!operation || operation.state !== "uncertain") {
+        return res.status(409).json({ error: "No uncertain external write exists for this identity" });
+      }
+      if (activeLegacyWrites.has(operation.operation_id)) {
+        return res.status(409).json({ error: "This operation is still active in this server process" });
+      }
+      const config = await getIntervalsConfig(db, user.userId);
+      if (!config || config.athleteId !== operation.details.athlete_id) {
+        return res.status(409).json({ error: "The original Intervals.icu account is required" });
+      }
+      const eventPath = `/athlete/${encodeURIComponent(config.athleteId)}/events/${body.event_id}`;
+      const response = await requestIntervals(config, eventPath);
+      if (body.type === "event") {
+        if (response.status !== 404) return res.status(409).json({ error: "The event absence could not be verified" });
+      } else {
+        if (!response.ok) return res.status(502).json({ error: "Intervals.icu event could not be verified" });
+        const event = await readJson(response);
+        const details = operation.details;
+        if (Number(event?.id) !== body.event_id || event.uid !== body.target ||
+            event.start_date_local !== `${details.date}T00:00:00` || event.name !== details.name ||
+            event.category !== details.category) {
+          return res.status(409).json({ error: "Intervals.icu event does not match the unresolved write" });
+        }
+        const download = await requestIntervals(config, `${eventPath}/download.zwo`);
+        if (!download.ok) return res.status(502).json({ error: "Intervals.icu workout could not be verified" });
+        if (await download.text() !== details.xml) {
+          return res.status(409).json({ error: "Downloaded workout does not exactly match the unresolved write" });
+        }
+      }
+      await settleLegacyEventWrite(db, user.userId, operation.operation_id, true);
+      return res.json({ reconciled: true });
+    } catch (error) {
+      console.error("[INTERVALS] Could not reconcile external write:", error.message);
+      return res.status(502).json({ error: "Could not verify the external write; it remains unresolved" });
+    }
+  });
+
+  router.get("/api/integrations/intervals/events/write-status", async (req, res) => {
+    const user = await currentUser(req, res);
+    if (!user) return;
+    if (!exactQuery(req.query, ["type", "target"]) || !validWriteTarget(req.query.type, req.query.target)) {
+      return res.status(400).json({ error: "A valid external write target is required" });
+    }
+    try {
+      const operation = await getLegacyEventWrite(db, user.userId, req.query.type, req.query.target);
+      return res.json({ operation: operation ? {
+        operation_id: operation.operation_id, state: operation.state, athlete_id: operation.details.athlete_id,
+        type: req.query.type, target: req.query.target,
+      } : null });
+    } catch (error) {
+      console.error("[INTERVALS] Could not inspect external write:", error.message);
+      return res.status(500).json({ error: "Could not inspect external write" });
+    }
+  });
+
+  router.post("/api/integrations/intervals/events/resolve-write", async (req, res) => {
+    const user = await currentUser(req, res);
+    if (!user) return;
+    const body = req.body;
+    const prepared = body?.action === "cancel-prepared";
+    const expected = prepared ? ["type", "target", "operation_id", "action", "confirmed"]
+      : ["type", "target", "operation_id", "action", "confirmed", "provider_inspected",
+        "prior_processes_stopped", "acknowledge_delayed_write"];
+    if (!exactQuery(req.query) || !exactObject(body, expected) || !validWriteTarget(body.type, body.target) ||
+        typeof body.operation_id !== "string" || !body.operation_id || body.confirmed !== true ||
+        (!prepared && (body.action !== "release" || body.provider_inspected !== true ||
+          body.prior_processes_stopped !== true || body.acknowledge_delayed_write !== true))) {
+      return res.status(400).json({ error: "Explicit operation and risk confirmations are required" });
+    }
+    if (!prepared && activeLegacyWrites.has(body.operation_id)) {
+      return res.status(409).json({ error: "This operation is still active in this server process" });
+    }
+    try {
+      await resolveLegacyEventWrite(db, user.userId, body.type, body.target, body.operation_id, prepared);
+      return res.json(prepared ? { cancelled: true } : { released: true, external_outcome: "unknown" });
+    } catch (error) {
+      if (error.status === 409) return res.status(409).json({ error: error.message });
+      console.error("[INTERVALS] Could not resolve external write:", error.message);
+      return res.status(500).json({ error: "Could not resolve external write" });
+    }
   });
 
   router.get("/api/integrations/intervals/events/:eventId", async (req, res) => {
@@ -341,9 +471,39 @@ function createIntegrationRouter(db, {
     } catch {
       return res.status(500).json({ error: "Could not load Intervals.icu settings" });
     }
+    const reservation = await reserveEvent(user.userId, "event", req.params.eventId,
+      { athlete_id: config.athleteId }, res);
+    if (!reservation) return;
+    const reservations = [reservation];
+    if (reservation.operationId) {
+      let existing;
+      try {
+        const response = await requestIntervals(config,
+          `/athlete/${encodeURIComponent(config.athleteId)}/events/${req.params.eventId}`);
+        if (response.ok) existing = await readJson(response);
+      } catch (error) {
+        console.error("[INTERVALS] Could not verify event before deletion:", error.message);
+      }
+      if (Number(existing?.id) !== Number(req.params.eventId) ||
+          (existing.uid != null && (typeof existing.uid !== "string" || !UID_PATTERN.test(existing.uid)))) {
+        await settleLegacyEventWrite(db, user.userId, reservation.operationId, true);
+        activeLegacyWrites.delete(reservation.operationId);
+        return res.status(409).json({ error: "The Intervals event could not be verified; nothing was deleted" });
+      }
+      if (existing.uid) {
+        const related = await reserveEvent(user.userId, "uid", existing.uid,
+          { athlete_id: config.athleteId }, res, reservation.operationId);
+        if (!related) {
+          await settleLegacyEventWrite(db, user.userId, reservation.operationId, true);
+          activeLegacyWrites.delete(reservation.operationId);
+          return;
+        }
+        reservations.push(related);
+      }
+    }
     return proxy(req, res, config,
       `/athlete/${encodeURIComponent(config.athleteId)}/events/${req.params.eventId}`, { method: "DELETE" },
-      () => ({ deleted: true }));
+      () => ({ deleted: true }), reservations);
   });
 
   router.get("/api/integrations/intervals/activities", async (req, res) => {

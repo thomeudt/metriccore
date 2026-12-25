@@ -28,6 +28,63 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("versioned session editor", () => {
+  it("synchronizes a saved cycling workout with its plan revision", async () => {
+    const ridePlan = { ...structuredClone(plan), sessions: [{
+      session_id: "ride", sport: "cycling", exercises: [], workout_link: { workout_id: "wk" },
+    }] };
+    const uploaded = structuredClone(ridePlan);
+    uploaded.sessions[0].workout_link = { workout_id: "wk", provider: "intervals", uid: "stable", event_id: 17 };
+    props.getJson.mockImplementation(async (path) => path.includes("/plans/")
+      ? { day: structuredClone(ridePlan), revision: 3 } : { day: structuredClone(actual), revision: 4 });
+    props.postJson.mockResolvedValue({ day: uploaded, revision: 5 });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SessionV2Editor {...props} planOnly />);
+    fireEvent.click(await screen.findByRole("button", { name: "Workout an Intervals übertragen" }));
+    await waitFor(() => expect(props.postJson).toHaveBeenCalledWith(
+      `/v2/sessions/plans/${date}/sessions/ride/workout-sync`, { confirmed: true }, { "If-Match": "3" }));
+    expect(await screen.findByText("Intervals-Ereignis und lokale Zuordnung bestätigt.")).toBeInTheDocument();
+  });
+
+  it("deletes the confirmed external event and retains the local workout", async () => {
+    const ridePlan = { ...structuredClone(plan), sessions: [{
+      session_id: "ride", sport: "cycling", exercises: [],
+      workout_link: { workout_id: "wk", provider: "intervals", uid: "stable", event_id: 17 },
+    }] };
+    const removed = structuredClone(ridePlan);
+    removed.sessions[0].workout_link = { workout_id: "wk" };
+    props.getJson.mockImplementation(async (path) => path === "/integrations/intervals"
+      ? { connected: true, athleteId: "athlete" } : path.includes("/plans/")
+      ? { day: structuredClone(ridePlan), revision: 3 } : { day: structuredClone(actual), revision: 4 });
+    props.postJson.mockResolvedValue({ day: removed, revision: 5 });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SessionV2Editor {...props} planOnly />);
+    fireEvent.click(await screen.findByRole("button", { name: "Intervals-Ereignis löschen" }));
+    await waitFor(() => expect(props.postJson).toHaveBeenCalledWith(
+      `/v2/sessions/plans/${date}/sessions/ride/workout-sync/delete`,
+      { confirmed: true, athlete_id: "athlete", uid: "stable", event_id: 17 }, { "If-Match": "3" }));
+    expect(await screen.findByText("Intervals-Ereignis gelöscht. Das lokale Workout bleibt erhalten.")).toBeInTheDocument();
+  });
+
+  it("sends explicit risk acknowledgements when releasing an interrupted upload", async () => {
+    const ridePlan = { ...structuredClone(plan), sessions: [{
+      session_id: "ride", sport: "cycling", exercises: [], workout_link: { workout_id: "wk" },
+    }] };
+    props.getJson.mockImplementation(async (path) => path.endsWith("/workout-sync")
+      ? { operation: { state: "inflight", operation_id: "op-1", uid: "u", date, athlete_id: "athlete" } }
+      : path.includes("/plans/") ? { day: structuredClone(ridePlan), revision: 3 }
+        : { day: structuredClone(actual), revision: 4 });
+    props.postJson.mockResolvedValue({ released: true, external_outcome: "unknown" });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SessionV2Editor {...props} planOnly />);
+    fireEvent.click(await screen.findByRole("button", { name: "Übertragungsstatus prüfen" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Nach Prüfung manuell freigeben" }));
+    await waitFor(() => expect(props.postJson).toHaveBeenCalledWith(
+      `/v2/sessions/plans/${date}/sessions/ride/workout-sync/release`,
+      { confirmed: true, operation_id: "op-1", provider_inspected: true,
+        prior_processes_stopped: true, acknowledge_delayed_write: true }));
+    expect(await screen.findByText(/externe Ausgang bleibt unbekannt/)).toBeInTheDocument();
+  });
+
   it("uses the recording workflow instead of a second training editor from planning", async () => {
     const onOpenEntry = vi.fn();
     render(<SessionV2Editor {...props} planOnly onOpenEntry={onOpenEntry} />);

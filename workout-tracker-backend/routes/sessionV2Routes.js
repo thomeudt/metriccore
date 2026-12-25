@@ -3,6 +3,11 @@ const { requireUser } = require("../config/auth");
 const { validDate } = require("../services/isoDate");
 const legacyPlans = require("../services/dailyPlanStore");
 const store = require("../services/sessionV2Store");
+const { ensurePlannerSchema, getWorkout } = require("../services/plannerStore");
+const { getIntervalsConfig } = require("../services/integrationConfigStore");
+const { requestIntervals } = require("../services/intervalsRequest");
+
+const activeWorkoutOperations = new Set();
 
 function revision(req) {
   const header = req.get("If-Match");
@@ -14,7 +19,9 @@ function revision(req) {
   return Number(header);
 }
 
-module.exports = function createSessionV2Router(db, databaseReady = Promise.resolve(true)) {
+module.exports = function createSessionV2Router(db, databaseReady = Promise.resolve(true), {
+  fetchImpl = global.fetch, loadIntervalsConfig = getIntervalsConfig,
+} = {}) {
   const router = express.Router();
   let ready;
   router.use(async (req, res, next) => {
@@ -87,6 +94,199 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
     }
     res.json(await store.setWorkoutLink(db, res.locals.userId, req.params.date, req.params.sessionId,
       req.body.link, revision(req)));
+  });
+  router.get("/plans/:date/sessions/:sessionId/workout-sync", async (req, res) => {
+    const current = await store.get(db, res.locals.userId, "plan", req.params.date);
+    if (!current.day?.sessions.some((session) => session.session_id === req.params.sessionId)) {
+      return res.status(404).json({ error: "Planned session not found." });
+    }
+    res.json({ operation: await store.workoutSyncStatus(db, res.locals.userId, req.params.sessionId) });
+  });
+  router.post("/plans/:date/sessions/:sessionId/workout-sync", async (req, res) => {
+    if (!req.body || Object.keys(req.body).length !== 1 || req.body.confirmed !== true) {
+      return res.status(400).json({ error: "Explicit confirmation is required." });
+    }
+    const expected = revision(req);
+    const config = await loadIntervalsConfig(db, res.locals.userId);
+    if (!config) return res.status(404).json({ error: "Intervals.icu is not configured." });
+    if (!["WORKOUT", "NOTE"].includes(config.workoutType)) {
+      return res.status(400).json({ error: "Intervals.icu workout type must be Workout or Note." });
+    }
+    await ensurePlannerSchema(db);
+    const op = await store.beginWorkoutSync(db, res.locals.userId, req.params.date, req.params.sessionId,
+      expected, config.athleteId, config.workoutType);
+    activeWorkoutOperations.add(op.operation_id);
+    try {
+      if (op.event_id != null) {
+        let existing;
+        try {
+          const response = await requestIntervals(fetchImpl, config,
+            `/athlete/${encodeURIComponent(config.athleteId)}/events/${op.event_id}`);
+          if (response.ok) existing = await response.json();
+        } catch (error) {
+          console.error("[SESSIONS V2] Event verification before upload failed:", error.message);
+        }
+        if (Number(existing?.id) !== op.event_id || existing.uid !== op.uid) {
+          await store.failWorkoutSyncBeforeSend(db, res.locals.userId, req.params.sessionId, op.operation_id);
+          return res.status(409).json({ error: "The linked Intervals event could not be verified; nothing was uploaded." });
+        }
+      }
+      await store.markWorkoutSyncSending(db, res.locals.userId, req.params.sessionId, op.operation_id);
+      let eventId = null;
+      try {
+        const response = await requestIntervals(fetchImpl, config,
+          `/athlete/${encodeURIComponent(config.athleteId)}/events`, {
+            method: "POST", query: { upsertOnUid: true },
+            body: { uid: op.uid, start_date_local: op.start_date_local, name: op.name,
+              category: config.workoutType, type: "Ride", filename: "workout.zwo", file_contents: op.xml },
+          });
+        if (!response.ok) throw new Error("Provider did not confirm the event.");
+        const data = await response.json();
+        eventId = Number(data?.id);
+        if (!Number.isSafeInteger(eventId) || eventId < 1 || (op.event_id != null && op.event_id !== eventId)) {
+          eventId = null;
+          throw new Error("Provider returned an invalid event identity.");
+        }
+        const result = await store.finishWorkoutSync(db, res.locals.userId, req.params.sessionId, op.operation_id, eventId);
+        return res.json(result);
+      } catch (error) {
+        await store.markWorkoutSyncUncertain(db, res.locals.userId, req.params.sessionId, op.operation_id, eventId);
+        console.error("[SESSIONS V2] Workout synchronization not confirmed.");
+        return res.status(502).json({ error: "Intervals outcome is uncertain; inspect the operation before retrying.",
+          code: "WORKOUT_SYNC_UNCERTAIN" });
+      }
+    } finally {
+      activeWorkoutOperations.delete(op.operation_id);
+    }
+  });
+  router.post("/plans/:date/sessions/:sessionId/workout-sync/delete", async (req, res) => {
+    if (!req.body || Object.keys(req.body).length !== 4 || req.body.confirmed !== true ||
+        typeof req.body.uid !== "string" || !req.body.uid || typeof req.body.athlete_id !== "string" ||
+        !req.body.athlete_id ||
+        !Number.isSafeInteger(req.body.event_id) || req.body.event_id < 1) {
+      return res.status(400).json({ error: "Explicit confirmation and the reviewed event identity are required." });
+    }
+    const config = await loadIntervalsConfig(db, res.locals.userId);
+    if (!config) return res.status(404).json({ error: "Intervals.icu is not configured." });
+    if (config.athleteId !== req.body.athlete_id) {
+      return res.status(409).json({ error: "Intervals account changed; review the deletion again." });
+    }
+    await ensurePlannerSchema(db);
+    const op = await store.beginWorkoutDeletion(db, res.locals.userId, req.params.date, req.params.sessionId,
+      revision(req), config.athleteId, config.workoutType, req.body.uid, req.body.event_id);
+    activeWorkoutOperations.add(op.operation_id);
+    try {
+      const eventPath = `/athlete/${encodeURIComponent(config.athleteId)}/events/${op.event_id}`;
+      let existing;
+      try {
+        const response = await requestIntervals(fetchImpl, config, eventPath);
+        if (response.ok) existing = await response.json();
+      } catch (error) {
+        console.error("[SESSIONS V2] Event verification before deletion failed:", error.message);
+      }
+      if (Number(existing?.id) !== op.event_id || existing.uid !== op.uid) {
+        await store.failWorkoutSyncBeforeSend(db, res.locals.userId, req.params.sessionId, op.operation_id);
+        return res.status(409).json({ error: "The linked Intervals event could not be verified; nothing was deleted." });
+      }
+      await store.markWorkoutSyncSending(db, res.locals.userId, req.params.sessionId, op.operation_id);
+      try {
+        const response = await requestIntervals(fetchImpl, config, eventPath, { method: "DELETE" });
+        if (!response.ok) throw new Error("Provider did not confirm the deletion.");
+        return res.json(await store.finishWorkoutDeletion(db, res.locals.userId, req.params.sessionId, op.operation_id));
+      } catch (error) {
+        await store.markWorkoutSyncUncertain(db, res.locals.userId, req.params.sessionId, op.operation_id);
+        console.error("[SESSIONS V2] Workout deletion not confirmed.");
+        return res.status(502).json({ error: "Intervals deletion is uncertain; inspect the operation before retrying.",
+          code: "WORKOUT_SYNC_UNCERTAIN" });
+      }
+    } finally {
+      activeWorkoutOperations.delete(op.operation_id);
+    }
+  });
+  router.post("/plans/:date/sessions/:sessionId/workout-sync/cancel-prepared", async (req, res) => {
+    if (!req.body || Object.keys(req.body).length !== 2 || req.body.confirmed !== true ||
+        typeof req.body.operation_id !== "string" || !req.body.operation_id) {
+      return res.status(400).json({ error: "Explicit confirmation and the operation ID are required." });
+    }
+    await store.cancelPreparedWorkoutSync(db, res.locals.userId, req.params.date, req.params.sessionId,
+      req.body.operation_id);
+    return res.json({ cancelled: true });
+  });
+  router.post("/plans/:date/sessions/:sessionId/workout-sync/release", async (req, res) => {
+    if (!req.body || Object.keys(req.body).length !== 5 || req.body.confirmed !== true ||
+        req.body.provider_inspected !== true || req.body.prior_processes_stopped !== true ||
+        req.body.acknowledge_delayed_write !== true ||
+        typeof req.body.operation_id !== "string" || !req.body.operation_id) {
+      return res.status(400).json({ error: "Explicit inspection and risk confirmations are required." });
+    }
+    if (activeWorkoutOperations.has(req.body.operation_id)) {
+      return res.status(409).json({ error: "This operation is still active in this server process." });
+    }
+    await store.releaseUncertainWorkoutSync(db, res.locals.userId, req.params.date, req.params.sessionId,
+      req.body.operation_id);
+    return res.json({ released: true, external_outcome: "unknown" });
+  });
+  router.post("/plans/:date/sessions/:sessionId/workout-sync/reconcile", async (req, res) => {
+    if (!req.body || Object.keys(req.body).length !== 2 || req.body.confirmed !== true ||
+        !Number.isSafeInteger(req.body.event_id) || req.body.event_id < 1) {
+      return res.status(400).json({ error: "Explicit confirmation and an event ID are required." });
+    }
+    const op = await store.workoutSyncStatus(db, res.locals.userId, req.params.sessionId);
+    if (!op || op.date !== req.params.date || op.state !== "uncertain") {
+      return res.status(409).json({ error: "No unresolved synchronization exists for this session." });
+    }
+    if (activeWorkoutOperations.has(op.operation_id)) {
+      return res.status(409).json({ error: "This operation is still active in this server process." });
+    }
+    const config = await loadIntervalsConfig(db, res.locals.userId);
+    if (!config || config.athleteId !== op.athlete_id) {
+      return res.status(409).json({ error: "The original Intervals account is required to reconcile." });
+    }
+    if (op.operation_kind === "delete") {
+      if (req.body.event_id !== op.event_id) return res.status(409).json({ error: "The event ID does not match." });
+      let response;
+      try {
+        response = await requestIntervals(fetchImpl, config,
+          `/athlete/${encodeURIComponent(config.athleteId)}/events/${op.event_id}`);
+      } catch {
+        return res.status(502).json({ error: "Intervals event could not be verified; deletion remains unresolved." });
+      }
+      if (response.status !== 404) {
+        return res.status(response.ok ? 409 : 502)
+          .json({ error: "Intervals did not confirm the event is absent; deletion remains unresolved." });
+      }
+      return res.json(await store.finishWorkoutDeletion(db, res.locals.userId, req.params.sessionId, op.operation_id));
+    }
+    if (op.operation_kind !== "upload") return res.status(409).json({ error: "Unknown workout operation." });
+    let response, event;
+    try {
+      response = await requestIntervals(fetchImpl, config,
+        `/athlete/${encodeURIComponent(config.athleteId)}/events/${req.body.event_id}`);
+      if (response.ok) event = await response.json();
+    } catch {
+      return res.status(502).json({ error: "Intervals event could not be verified; synchronization remains unresolved." });
+    }
+    if (!response.ok) return res.status(502).json({ error: "Intervals event could not be verified; synchronization remains unresolved." });
+    const workout = await getWorkout(db, res.locals.userId, op.workout_id);
+    if (Number(event?.id) !== req.body.event_id || event.uid !== op.uid ||
+        event.start_date_local !== op.start_date_local ||
+        !workout || event.name !== workout.original.name ||
+        event.category !== op.workout_type) {
+      return res.status(409).json({ error: "The provider event does not match the pending synchronization." });
+    }
+    let download, xml;
+    try {
+      download = await requestIntervals(fetchImpl, config,
+        `/athlete/${encodeURIComponent(config.athleteId)}/events/${req.body.event_id}/download.zwo`);
+      if (download.ok) xml = await download.text();
+    } catch {
+      return res.status(502).json({ error: "Intervals workout could not be verified; synchronization remains unresolved." });
+    }
+    if (!download.ok) return res.status(502).json({ error: "Intervals workout could not be verified; synchronization remains unresolved." });
+    if (xml !== workout.xml) {
+      return res.status(409).json({ error: "The downloaded workout does not exactly match the pending upload." });
+    }
+    res.json(await store.finishWorkoutSync(db, res.locals.userId, req.params.sessionId, op.operation_id, req.body.event_id));
   });
   router.post("/plans/:date/move-preview", async (req, res) => {
     const { destination, targetRevision, swap } = req.body || {};

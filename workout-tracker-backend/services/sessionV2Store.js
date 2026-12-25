@@ -8,6 +8,8 @@ const { actualRules, planRules, validateChanged } = require("./domainValidation"
 const { assertLegacyDocument } = require("./sessionVersionGuard");
 const { assertRetainedFields } = require("./retainedFields");
 const { ensureActualRevisions } = require("./actualRevisions");
+const { randomUUID } = require("node:crypto");
+const { assertNoExternalWrite } = require("./sessionExternalGuard");
 
 const definitions = new Map(catalog.exercises.map((exercise) => [exercise.id, exercise]));
 const v2ActualRules = Object.fromEntries(Object.entries(actualRules).flatMap(([path, max]) =>
@@ -95,6 +97,18 @@ function initialize(db) {
       date TEXT NOT NULL, session_id TEXT NOT NULL, payload TEXT NOT NULL,
       PRIMARY KEY (user_id, provider, account_id, external_id)
     )`);
+    await run(conn, `CREATE TABLE IF NOT EXISTS session_v2_workout_sync (
+      user_id TEXT NOT NULL, session_id TEXT NOT NULL, operation_id TEXT NOT NULL,
+      date TEXT NOT NULL, revision INTEGER NOT NULL, workout_id TEXT NOT NULL,
+      uid TEXT NOT NULL, athlete_id TEXT NOT NULL, start_date_local TEXT NOT NULL,
+      workout_type TEXT NOT NULL, state TEXT NOT NULL,
+      event_id INTEGER, operation_kind TEXT NOT NULL DEFAULT 'upload',
+      PRIMARY KEY (user_id, session_id)
+    )`);
+    const syncColumns = await all(conn, "PRAGMA table_info(session_v2_workout_sync)");
+    if (!syncColumns.some((column) => column.name === "operation_kind")) {
+      await run(conn, "ALTER TABLE session_v2_workout_sync ADD COLUMN operation_kind TEXT NOT NULL DEFAULT 'upload'");
+    }
     await run(conn, `CREATE TABLE IF NOT EXISTS session_v2_legacy_write_gate (
       id INTEGER PRIMARY KEY CHECK(id = 1), blocked INTEGER NOT NULL CHECK(blocked IN (0, 1))
     )`);
@@ -262,7 +276,15 @@ async function save(db, userId, kind, day, expected) {
   return transaction(db, (conn) => saveInTransaction(conn, userId, kind, day, expected));
 }
 
-async function saveInTransaction(conn, userId, kind, day, expected, allowWorkoutLinkChange = false) {
+async function assertNoPendingWorkoutSync(conn, userId, dates) {
+  for (const date of dates) {
+    const [pending] = await all(conn, `SELECT 1 FROM session_v2_workout_sync
+      WHERE user_id = ? AND date = ? AND state IN ('prepared', 'inflight', 'uncertain') LIMIT 1`, [userId, date]);
+    if (pending) throw failure(409, "A workout synchronization is unresolved; reconcile it before changing the plan.");
+  }
+}
+
+async function saveInTransaction(conn, userId, kind, day, expected, allowWorkoutLinkChange = false, allowPendingSync = false) {
   if (!["plan", "actual"].includes(kind) || !validateSessionDay(kind, day)) {
     throw failure(400, "Invalid versioned session day.");
   }
@@ -282,6 +304,7 @@ async function saveInTransaction(conn, userId, kind, day, expected, allowWorkout
   }
   await validateReferences(conn, userId, kind, day);
   if (kind === "plan") {
+    if (!allowPendingSync) await assertNoPendingWorkoutSync(conn, userId, [day.date]);
     if (!allowWorkoutLinkChange) {
       const before = new Map((current.day?.sessions ?? []).map((session) => [session.session_id, session.workout_link ?? null]));
       const after = new Map(day.sessions.map((session) => [session.session_id, session.workout_link ?? null]));
@@ -382,6 +405,7 @@ async function setWorkoutLink(db, userId, date, sessionId, link, expected) {
     throw failure(400, "A session, workout link and current revision are required.");
   }
   return transaction(db, async (conn) => {
+    await assertNoPendingWorkoutSync(conn, userId, [date]);
     const current = await get(conn, userId, "plan", date);
     if (current.revision !== expected) throw failure(409, "Session day changed; reload it before linking.");
     const day = current.day;
@@ -401,8 +425,254 @@ async function setWorkoutLink(db, userId, date, sessionId, link, expected) {
         [userId, link.uid, link.workout_id, link.event_id])).length)) {
         throw failure(400, "Scheduled workout not found.");
       }
+      if (link.uid) {
+        await assertNoExternalWrite(conn, userId, link.uid, link.event_id);
+        const plans = await all(conn, "SELECT data FROM session_v2_days WHERE user_id = ? AND kind = 'plan'", [userId]);
+        for (const row of plans) {
+          let stored;
+          try {
+            stored = JSON.parse(row.data);
+          } catch {
+            throw failure(409, "Stored session data is incompatible; the workout was not linked.");
+          }
+          if (!validateSessionDay("plan", stored)) {
+            throw failure(409, "Stored session data is incompatible; the workout was not linked.");
+          }
+          if (stored.sessions.some((item) => item.session_id !== sessionId &&
+              item.workout_link?.provider === "intervals" &&
+              (item.workout_link.uid === link.uid || item.workout_link.event_id === link.event_id))) {
+            throw failure(409, "The Intervals event is already linked to another planned session.");
+          }
+        }
+      }
     }
     return saveInTransaction(conn, userId, "plan", updated, expected, true);
+  });
+}
+
+async function workoutSyncStatus(db, userId, sessionId) {
+  const [row] = await all(db, `SELECT operation_id, date, revision, workout_id, uid, athlete_id, start_date_local,
+    workout_type, state, event_id, operation_kind
+    FROM session_v2_workout_sync WHERE user_id = ? AND session_id = ?`, [userId, sessionId]);
+  return row ?? null;
+}
+
+async function beginWorkoutSync(db, userId, date, sessionId, expected, athleteId, workoutType) {
+  return transaction(db, async (conn) => {
+    const current = await get(conn, userId, "plan", date);
+    if (current.revision !== expected || !current.day) throw failure(409, "Session day changed; reload it first.");
+    if (!validateSessionDay("plan", current.day)) throw failure(409, "Stored session data is incompatible.");
+    await assertNoPendingWorkoutSync(conn, userId, [date]);
+    const session = current.day.sessions.find((item) => item.session_id === sessionId);
+    if (!session) throw failure(404, "Planned session not found.");
+    if (!["ride", "cycling", "bike", "rad"].includes(session.sport.trim().toLowerCase())) {
+      throw failure(400, "Only cycling sessions can be synchronized.");
+    }
+    const time = session.start_time?.trim() || "00:00";
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)) {
+      throw failure(400, "A planned start time must use HH:MM or HH:MM:SS.");
+    }
+    const startDateLocal = `${date}T${time.length === 5 ? `${time}:00` : time}`;
+    const link = session.workout_link;
+    if (!link?.workout_id) throw failure(409, "Link a saved workout before synchronization.");
+    const previous = await workoutSyncStatus(conn, userId, sessionId);
+    if (previous && ["prepared", "inflight", "uncertain"].includes(previous.state)) {
+      throw failure(409, "This workout synchronization is unresolved.");
+    }
+    if (link.uid && previous?.uid === link.uid && previous.athlete_id !== athleteId) {
+      throw failure(409, "The linked event belongs to a different Intervals account.");
+    }
+    const [workout] = await all(conn, `SELECT original_json, xml FROM planner_workouts
+      WHERE user_id = ? AND workout_id = ?`, [userId, link.workout_id]);
+    if (!workout) throw failure(409, "The linked workout no longer exists.");
+    let original;
+    try { original = JSON.parse(workout.original_json); } catch { throw failure(409, "Stored workout is invalid."); }
+    if (typeof original?.name !== "string" || !original.name.trim() || original.name.length > 200 ||
+        typeof workout.xml !== "string" || !workout.xml.trim()) {
+      throw failure(409, "Stored workout is invalid.");
+    }
+    const uid = link.uid ?? (previous?.state === "released" && previous.operation_kind === "upload" &&
+      previous.workout_id === link.workout_id && previous.athlete_id === athleteId
+      ? previous.uid : `metriccore-v2-${randomUUID()}`);
+    await assertNoExternalWrite(conn, userId, uid, link.event_id);
+    if (link.uid) {
+      const plans = await all(conn, "SELECT data FROM session_v2_days WHERE user_id = ? AND kind = 'plan'", [userId]);
+      for (const row of plans) {
+        let day;
+        try { day = JSON.parse(row.data); } catch { throw failure(409, "Stored session data is incompatible."); }
+        if (!validateSessionDay("plan", day) || day.sessions.some((item) =>
+          item.session_id !== sessionId && item.workout_link?.provider === "intervals" &&
+          (item.workout_link.uid === uid || item.workout_link.event_id === link.event_id))) {
+          throw failure(409, "The Intervals event has an ambiguous session association.");
+        }
+      }
+    }
+    const operationId = randomUUID();
+    await run(conn, `INSERT INTO session_v2_workout_sync
+      (user_id, session_id, operation_id, date, revision, workout_id, uid, athlete_id, start_date_local,
+       workout_type, state, event_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?)
+      ON CONFLICT(user_id, session_id) DO UPDATE SET operation_id=excluded.operation_id,
+      date=excluded.date, revision=excluded.revision, workout_id=excluded.workout_id, uid=excluded.uid,
+      athlete_id=excluded.athlete_id, start_date_local=excluded.start_date_local,
+      workout_type=excluded.workout_type, state=excluded.state, event_id=excluded.event_id,
+      operation_kind='upload'`,
+    [userId, sessionId, operationId, date, expected, link.workout_id, uid, athleteId, startDateLocal, workoutType,
+      link.event_id ?? null]);
+    return { operation_id: operationId, uid, name: original.name, xml: workout.xml, start_date_local: startDateLocal,
+      event_id: link.event_id ?? null };
+  });
+}
+
+async function beginWorkoutDeletion(db, userId, date, sessionId, expected, athleteId, workoutType,
+  reviewedUid, reviewedEventId) {
+  return transaction(db, async (conn) => {
+    const current = await get(conn, userId, "plan", date);
+    if (current.revision !== expected || !current.day) throw failure(409, "Session day changed; reload it first.");
+    if (!validateSessionDay("plan", current.day)) throw failure(409, "Stored session data is incompatible.");
+    await assertNoPendingWorkoutSync(conn, userId, [date]);
+    const session = current.day.sessions.find((item) => item.session_id === sessionId);
+    if (!session) throw failure(404, "Planned session not found.");
+    const link = session.workout_link;
+    if (link?.provider !== "intervals" || !link.uid || !Number.isSafeInteger(link.event_id) || link.event_id < 1) {
+      throw failure(409, "No linked Intervals event exists.");
+    }
+    if (link.uid !== reviewedUid || link.event_id !== reviewedEventId) {
+      throw failure(409, "The event changed; review the deletion again.");
+    }
+    const previous = await workoutSyncStatus(conn, userId, sessionId);
+    if (previous?.uid === link.uid && previous.event_id === link.event_id && previous.athlete_id !== athleteId) {
+      throw failure(409, "The original Intervals account and event association must be verified first.");
+    }
+    await assertNoExternalWrite(conn, userId, link.uid, link.event_id);
+    const [scheduled] = await all(conn, `SELECT 1 FROM planner_scheduled_workouts
+      WHERE user_id=? AND uid=? AND workout_id=? AND event_id=?`,
+    [userId, link.uid, link.workout_id, link.event_id]);
+    if (!scheduled) throw failure(409, "The scheduled workout association no longer matches.");
+    const operationId = randomUUID();
+    await run(conn, `INSERT INTO session_v2_workout_sync
+      (user_id, session_id, operation_id, date, revision, workout_id, uid, athlete_id, start_date_local,
+       workout_type, state, event_id, operation_kind)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?, 'delete')
+      ON CONFLICT(user_id, session_id) DO UPDATE SET operation_id=excluded.operation_id,
+      date=excluded.date, revision=excluded.revision, workout_id=excluded.workout_id, uid=excluded.uid,
+      athlete_id=excluded.athlete_id, start_date_local=excluded.start_date_local, workout_type=excluded.workout_type,
+      state=excluded.state, event_id=excluded.event_id, operation_kind=excluded.operation_kind`,
+    [userId, sessionId, operationId, date, expected, link.workout_id, link.uid, athleteId,
+      `${date}T00:00:00`, workoutType, link.event_id]);
+    return { operation_id: operationId, uid: link.uid, event_id: link.event_id };
+  });
+}
+
+async function finishWorkoutDeletion(db, userId, sessionId, operationId) {
+  return transaction(db, async (conn) => {
+    const operation = await workoutSyncStatus(conn, userId, sessionId);
+    if (!operation || operation.operation_id !== operationId || operation.operation_kind !== "delete" ||
+        !["inflight", "uncertain"].includes(operation.state)) {
+      throw failure(409, "Workout deletion is no longer pending.");
+    }
+    const current = await get(conn, userId, "plan", operation.date);
+    const session = current.day?.sessions.find((item) => item.session_id === sessionId);
+    const link = session?.workout_link;
+    if (current.revision !== operation.revision || link?.provider !== "intervals" ||
+        link.workout_id !== operation.workout_id || link.uid !== operation.uid || link.event_id !== operation.event_id) {
+      throw failure(409, "The planned session changed during deletion.");
+    }
+    const [scheduled] = await all(conn, `SELECT 1 FROM planner_scheduled_workouts
+      WHERE user_id=? AND uid=? AND workout_id=? AND event_id=?`,
+    [userId, operation.uid, operation.workout_id, operation.event_id]);
+    if (!scheduled) throw failure(409, "The scheduled workout association no longer matches.");
+    const next = structuredClone(current.day);
+    next.sessions.find((item) => item.session_id === sessionId).workout_link = { workout_id: operation.workout_id };
+    const saved = await saveInTransaction(conn, userId, "plan", next, operation.revision, true, true);
+    await run(conn, `DELETE FROM planner_scheduled_workouts
+      WHERE user_id=? AND uid=? AND workout_id=? AND event_id=?`,
+    [userId, operation.uid, operation.workout_id, operation.event_id]);
+    await run(conn, `UPDATE session_v2_workout_sync SET state='completed'
+      WHERE user_id=? AND session_id=? AND operation_id=?`, [userId, sessionId, operationId]);
+    return saved;
+  });
+}
+
+async function markWorkoutSyncUncertain(db, userId, sessionId, operationId, eventId = null) {
+  return transaction(db, async (conn) => {
+    await run(conn, `UPDATE session_v2_workout_sync SET state='uncertain', event_id=COALESCE(?, event_id)
+      WHERE user_id=? AND session_id=? AND operation_id=? AND state='inflight'`,
+    [eventId, userId, sessionId, operationId]);
+  });
+}
+
+async function markWorkoutSyncSending(db, userId, sessionId, operationId) {
+  return transaction(db, async (conn) => {
+    const result = await run(conn, `UPDATE session_v2_workout_sync SET state='inflight'
+      WHERE user_id=? AND session_id=? AND operation_id=? AND state='prepared'`, [userId, sessionId, operationId]);
+    if (result.changes !== 1) throw failure(409, "The prepared operation was cancelled or changed; no request was sent.");
+  });
+}
+
+async function failWorkoutSyncBeforeSend(db, userId, sessionId, operationId) {
+  return transaction(db, async (conn) => {
+    const result = await run(conn, `UPDATE session_v2_workout_sync SET state='failed'
+      WHERE user_id=? AND session_id=? AND operation_id=? AND state='prepared'`,
+    [userId, sessionId, operationId]);
+    if (result.changes !== 1) throw failure(409, "The prepared operation was cancelled or changed.");
+  });
+}
+
+async function cancelPreparedWorkoutSync(db, userId, date, sessionId, operationId) {
+  return transaction(db, async (conn) => {
+    const result = await run(conn, `UPDATE session_v2_workout_sync SET state='failed'
+      WHERE user_id=? AND session_id=? AND date=? AND operation_id=? AND state='prepared'`,
+    [userId, sessionId, date, operationId]);
+    if (result.changes !== 1) throw failure(409, "The operation is no longer prepared; inspect its current status.");
+  });
+}
+
+async function releaseUncertainWorkoutSync(db, userId, date, sessionId, operationId) {
+  return transaction(db, async (conn) => {
+    const result = await run(conn, `UPDATE session_v2_workout_sync SET state='released'
+      WHERE user_id=? AND session_id=? AND date=? AND operation_id=? AND state IN ('inflight', 'uncertain')`,
+    [userId, sessionId, date, operationId]);
+    if (result.changes !== 1) throw failure(409, "The operation is no longer unresolved; inspect its current status.");
+  });
+}
+
+async function finishWorkoutSync(db, userId, sessionId, operationId, eventId) {
+  return transaction(db, async (conn) => {
+    const operation = await workoutSyncStatus(conn, userId, sessionId);
+    if (!operation || operation.operation_id !== operationId || operation.operation_kind !== "upload" ||
+        !["inflight", "uncertain"].includes(operation.state)) {
+      throw failure(409, "Workout synchronization is no longer pending.");
+    }
+    if (!Number.isSafeInteger(eventId) || eventId < 1 ||
+        (operation.event_id != null && operation.event_id !== eventId)) {
+      throw failure(409, "Intervals returned a different event identity.");
+    }
+    const current = await get(conn, userId, "plan", operation.date);
+    const session = current.day?.sessions.find((item) => item.session_id === sessionId);
+    if (current.revision !== operation.revision || !session || session.workout_link?.workout_id !== operation.workout_id ||
+        (session.workout_link.uid != null && session.workout_link.uid !== operation.uid)) {
+      throw failure(409, "The planned session changed during synchronization.");
+    }
+    const [alias] = await all(conn, `SELECT 1 FROM planner_scheduled_workouts
+      WHERE user_id=? AND event_id=? AND uid<>? LIMIT 1`, [userId, eventId, operation.uid]);
+    const [existing] = await all(conn, `SELECT workout_id, event_id FROM planner_scheduled_workouts
+      WHERE user_id=? AND uid=?`, [userId, operation.uid]);
+    if (alias || (existing && (existing.workout_id !== operation.workout_id || existing.event_id !== eventId))) {
+      throw failure(409, "The event is already associated with another workout.");
+    }
+    await run(conn, `INSERT INTO planner_scheduled_workouts (user_id, uid, date, workout_id, event_id)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, uid) DO UPDATE SET
+      date=excluded.date, workout_id=excluded.workout_id, event_id=excluded.event_id, updated_at=datetime('now')`,
+    [userId, operation.uid, operation.date, operation.workout_id, eventId]);
+    const next = structuredClone(current.day);
+    next.sessions.find((item) => item.session_id === sessionId).workout_link = {
+      workout_id: operation.workout_id, provider: "intervals", uid: operation.uid, event_id: eventId,
+    };
+    const saved = await saveInTransaction(conn, userId, "plan", next, operation.revision, true, true);
+    await run(conn, `UPDATE session_v2_workout_sync SET state='completed', event_id=?
+      WHERE user_id=? AND session_id=? AND operation_id=?`, [eventId, userId, sessionId, operationId]);
+    return saved;
   });
 }
 
@@ -415,6 +685,7 @@ function validateMove(sourceDate, destinationDate, sourceRevision, destinationRe
 }
 
 async function prepareMove(conn, userId, sourceDate, destinationDate, sourceRevision, destinationRevision, swap) {
+  await assertNoPendingWorkoutSync(conn, userId, [sourceDate, destinationDate]);
   const source = await get(conn, userId, "plan", sourceDate);
   const destination = await get(conn, userId, "plan", destinationDate);
   if (source.revision !== sourceRevision || destination.revision !== destinationRevision) {
@@ -520,4 +791,6 @@ async function importActivity(db, userId, date, session) {
   });
 }
 
-module.exports = { initialize, get, timeline, exportDays, save, setWorkoutLink, previewMove, movePlan, importActivity };
+module.exports = { initialize, get, timeline, exportDays, save, setWorkoutLink, previewMove, movePlan, importActivity,
+  workoutSyncStatus, beginWorkoutSync, beginWorkoutDeletion, markWorkoutSyncSending, markWorkoutSyncUncertain,
+  failWorkoutSyncBeforeSend, cancelPreparedWorkoutSync, releaseUncertainWorkoutSync, finishWorkoutSync, finishWorkoutDeletion };
