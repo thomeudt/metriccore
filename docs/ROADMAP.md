@@ -6,7 +6,7 @@ separate review and approval before implementation of the next. Preserve public
 contracts, user isolation, delegated authorization, and existing workflows; do
 not deploy or access production data as part of this work.
 
-## 1. CI and recoverability — ready for review
+## 1. CI and recoverability — merged
 
 - Add MetricCore push/PR CI for the checks each project actually provides.
 - Verify Zwift-MCP's existing CI, establish baseline results, and rehearse
@@ -39,7 +39,7 @@ not deploy or access production data as part of this work.
   MCP against an old backend is rejected before upload; an old MCP against a
   new backend still uses create-only behavior.
 
-## 3. Actuals data integrity — ready for review
+## 3. Actuals data integrity — merged and deployed
 
 - The frontend and MCP used read-modify-write replacements; concurrent edits
   could overwrite one another and concurrent creates could add duplicate days.
@@ -56,12 +56,18 @@ not deploy or access production data as part of this work.
   writes against an old backend; old clients retain their prior behavior.
 - Tests use synthetic databases, including concurrent SQLite connections.
 
-## 4. MCP contracts and cycling metrics
+## 4. MCP contracts and cycling metrics — ready for review
 
-- Verify tool annotations and profile side effects; make read-only operations
-  actually read-only.
-- Review NP, IF, TSS, untargeted riding, and FTP scaling assumptions with
-  explicit definitions and regression tests.
+- Remove implicit FTP writes from profile and zones reads. Correct MCP tool
+  annotations, including masterplan snapshot initialization on read and
+  potentially destructive UID upserts.
+- Estimate IF and TSS using full rolling 30-second target-power averages and
+  working FTP; document scaling and rounding assumptions. Free riding or less
+  than 30 seconds yields unknown values instead of assuming zero power.
+- Approved public output change: `IF` and `TSS` can be `null`; consumers must
+  handle unknown values. Existing tool names and inputs are unchanged.
+- Tests use synthetic provider responses only; no live provider writes or
+  production deployments were performed.
 
 ## 5. Domain validation
 
