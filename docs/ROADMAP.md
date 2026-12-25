@@ -111,3 +111,14 @@ not deploy or access production data as part of this work.
   production database access, provider writes, or deployment is part of this
   increment. Authentication may maintain identities or rotate tokens; training
   and plan reads do not persist changes.
+
+## Exercise registry, session model and movement pilot — design review
+
+- [Phase 0 architecture and migration proposal](session-model-proposal.md)
+  records the verified baseline, versioned domain, coverage gate, migration,
+  compatibility, rollback and proposed sequence.
+- Phase 3 is an optional frontend-only pilot independent of data migration;
+  its three draft visualizations must not appear in production before review.
+- Phases 1, 2 and 4 require separately approved implementation. Each phase is
+  a reviewable milestone with one PR per affected repository; no production
+  migration, deployment or cross-phase work is authorized by this proposal.
