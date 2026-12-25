@@ -25,6 +25,17 @@ const get = (user = "a") => request(app).get("/api/training/coaching-context")
 const actual = (user, date, data) => run("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)",
   [user, date, JSON.stringify({ date, ...data })]);
 
+test("refuses an incomplete legacy context if its date range contains v2 sessions", async () => {
+  await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT)");
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?)", ["a", "plan", "2026-03-16"]);
+  const response = await get().expect(409);
+  expect(response.body.code).toBe("SESSION_V2_UPGRADE_REQUIRED");
+  await get("b").expect(200);
+  await run("DELETE FROM session_v2_days");
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?)", ["a", "actual", "2026-03-15"]);
+  await get().expect(409);
+});
+
 test("returns isolated context without training writes and never reads future actuals", async () => {
   await run("CREATE TABLE user_settings(user_id TEXT PRIMARY KEY, plan_id TEXT)");
   await run("CREATE TABLE masterplan_versions(user_id TEXT, plan_id TEXT, version INTEGER, created_at TEXT, snapshot TEXT)");

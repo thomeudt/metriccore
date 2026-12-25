@@ -15,7 +15,8 @@ function all(db, sql, params = []) {
     (error, rows) => error ? reject(error) : resolve(rows)));
 }
 
-async function transaction(db, work) {
+async function transaction(db, work, mode = "IMMEDIATE") {
+  if (!["IMMEDIATE", "DEFERRED"].includes(mode)) throw new TypeError("Invalid transaction mode.");
   const file = db.filename && db.filename !== ":memory:" ? db.filename : null;
   const previous = queues.get(db) || Promise.resolve();
   const current = previous.catch(() => {}).then(async () => {
@@ -27,7 +28,7 @@ async function transaction(db, work) {
     connection.configure("busyTimeout", 5000);
     let active = false;
     try {
-      await run(connection, "BEGIN IMMEDIATE");
+      await run(connection, `BEGIN ${mode}`);
       active = true;
       const result = await work(connection);
       await run(connection, "COMMIT");
@@ -76,6 +77,19 @@ function conflict(message) {
   return error;
 }
 
+async function assertLegacyWritable(db, userId, dates) {
+  const [table] = await all(db, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2_days'");
+  if (!table) return;
+  const placeholders = dates.map(() => "?").join(", ");
+  const rows = await all(db, `SELECT 1 FROM session_v2_days
+    WHERE user_id = ? AND kind = 'plan' AND date IN (${placeholders}) LIMIT 1`, [userId, ...dates]);
+  if (rows.length) {
+    const error = conflict("Session v2 data exists; upgrade is required.");
+    error.code = "SESSION_V2_UPGRADE_REQUIRED";
+    throw error;
+  }
+}
+
 async function rowFor(db, userId, date) {
   return (await all(db, "SELECT data, revision FROM daily_plans WHERE user_id = ? AND date = ?", [userId, date]))[0];
 }
@@ -88,6 +102,7 @@ function checkRevision(row, expected) {
 
 async function save(db, userId, plan, expected) {
   return transaction(db, async (conn) => {
+    await assertLegacyWritable(conn, userId, [plan.date]);
     const row = await rowFor(conn, userId, plan.date);
     checkRevision(row, expected);
     validateChanged(plan, row ? JSON.parse(row.data) : undefined, planRules);
@@ -101,6 +116,7 @@ async function save(db, userId, plan, expected) {
 
 async function remove(db, userId, date, expected) {
   return transaction(db, async (conn) => {
+    await assertLegacyWritable(conn, userId, [date]);
     const row = await rowFor(conn, userId, date);
     checkRevision(row, expected);
     if (!row) return false;
@@ -111,6 +127,7 @@ async function remove(db, userId, date, expected) {
 
 async function move(db, userId, date, destination, expected, targetExpected, swap) {
   return transaction(db, async (conn) => {
+    await assertLegacyWritable(conn, userId, [date, destination]);
     const source = await rowFor(conn, userId, date);
     const target = await rowFor(conn, userId, destination);
     checkRevision(source, expected);

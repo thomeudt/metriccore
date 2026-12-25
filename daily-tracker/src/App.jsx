@@ -17,6 +17,7 @@ import GoogleLoginButton from "./components/GoogleLoginButton.jsx";
 import AppHeader from "./components/AppHeader.jsx";
 import AppViewRouter from "./views/AppViewRouter.jsx";
 import { todayIso } from "./helpers/todayIso.js";
+import { validateTimelinePage } from "./helpers/sessionTimeline.js";
 
 function App() {
   const [view, setView] = useState("home"); // "home" | "plan" | "form" | "progress" | "admin" | "checkin"
@@ -98,7 +99,7 @@ function App() {
   }, []);
 
   const confirmPlanExit = () => {
-    if (view !== "plan-editor") return true;
+    if (view !== "plan-editor" && view !== "sessions-v2") return true;
     if (editorBusyRef.current) {
       window.alert("Bitte warte, bis die Aktion abgeschlossen ist.");
       return false;
@@ -119,7 +120,8 @@ function App() {
   const goBack = useViewHistory(view, (previous) => {
     if (!confirmPlanExit()) return false;
     // Ein geschlossener Entwurf laesst sich nicht wieder aufrufen
-    const target = (previous === "form" && !dailyActuals) || previous === "plan-editor" ? "home" : previous;
+    const target = (previous === "form" && !dailyActuals) ||
+      previous === "plan-editor" || previous === "sessions-v2" ? "home" : previous;
     if (target === "progress") loadInitial();
     setError("");
     setView(target);
@@ -642,6 +644,27 @@ function App() {
     }
   };
 
+  const handleDownloadSessionData = async () => {
+    try {
+      const data = await getJson("/v2/sessions/export");
+      if (data?.version !== "SESSION_DATA_EXPORT v1" ||
+          typeof data.exported_at !== "string" || !Number.isFinite(Date.parse(data.exported_at)) ||
+          !Array.isArray(data.limitations) || !data.limitations.every((item) => typeof item === "string")) {
+        throw new Error("Ungültige Exportantwort.");
+      }
+      for (const [kind, items] of [["plan", data.plans], ["actual", data.actuals]]) {
+        if (!Array.isArray(items)) throw new Error("Unvollständige Exportantwort.");
+        validateTimelinePage({ kind, items, pagination: {
+          limit: items.length, offset: 0, total: items.length, hasMore: false, nextOffset: null,
+        } }, kind, 0, items.length);
+      }
+      downloadJson(`metriccore_sitzungsdaten_${todayIso()}.json`, data);
+    } catch (error) {
+      console.error("Sitzungsdaten konnten nicht exportiert werden:", error);
+      alert("Sitzungsdaten konnten nicht vollständig exportiert werden.");
+    }
+  };
+
   const handleDownloadLatestJson = async () => {
     try {
 
@@ -757,6 +780,7 @@ function App() {
           onImportSubmit={handleImportSubmit}
           onDownloadJson={handleDownloadJson}
           onDownloadLatestJson={handleDownloadLatestJson}
+          onDownloadSessionData={handleDownloadSessionData}
 
           // Form
           dailyActuals={dailyActuals}
@@ -808,6 +832,12 @@ function App() {
           lastDailyPlanDate={lastDailyPlanDate}
           homeDate={homeDate}
           onOpenDailyPlan={(date) => { setEditorDate(date); setHomeDate(date); navigate("plan-editor"); }}
+          onOpenSessionV2={async (date) => {
+            if (!(await finishDraft())) return;
+            setEditorDate(date);
+            navigate("sessions-v2");
+          }}
+          onOpenHistory={handleShowProgress}
           onCloseDailyPlan={(completed) => { if (completed) setDailyPlanDirty(false); goBack(); }}
           onDailyPlanDirtyChange={setDailyPlanDirty}
           onDailyPlanBusyChange={setDailyPlanBusy}

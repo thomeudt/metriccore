@@ -65,4 +65,33 @@ if (typeof first.coachingContext === "function") {
 } else {
   console.log("coaching context contract not run: MCP build predates this tool");
 }
+if (process.env.EXPECT_SESSION_V2) {
+  const day = "2090-01-02";
+  const v2Plan = { version: "DAY_PLAN v2", date: day, status: "planned", sessions: [
+    { session_id: "one", sport: "strength", exercises: [] },
+    { session_id: "two", sport: "strength", exercises: [] },
+  ] };
+  assert.equal((await first.sessionCapabilities()).import_idempotency, true);
+  assert.equal((await first.sessionDay("plans", day)).revision, 0);
+  const v2Saved = await first.saveSessionDay("plans", v2Plan, 0);
+  assert.equal(v2Saved.day.sessions.length, 2);
+  assert.equal((await second.sessionDay("plans", day)).day, null);
+  await assert.rejects(first.saveSessionDay("plans", v2Plan, 0), /conflict/i);
+  await assert.rejects(first.getPlan(day), /versioned session tools/i);
+  const session = { session_id: "actual", sport: "strength", planned_session_id: "one", sets: [],
+    provider_activity: { provider: "intervals", account_id: "account", external_id: "event" } };
+  assert.equal((await first.importSession(day, session)).imported, true);
+  assert.equal((await first.importSession(day, session)).imported, false);
+  assert.equal((await first.sessionDay("actuals", day)).day.sessions[0].planned_session_id, "one");
+  const timeline = await first.sessionTimeline("actual", date, day, 100, 0);
+  assert(timeline.items.some((item) => item.source === "legacy" && item.date === date));
+  assert(timeline.items.some((item) => item.source === "v2" && item.data.sessions[0].session_id === "actual"));
+  assert.equal((await second.sessionTimeline("actual", day, day, 100, 0)).items.length, 0);
+  await assert.rejects(first.importSession(day, { ...session, notes: "changed" }), /conflict/i);
+  const preview = await first.previewSessionMove(day, "2090-01-03", v2Saved.revision, 0, false);
+  assert.equal(preview.affectedLinks[0].linked_actuals[0].session_id, "actual");
+  const moved = await first.moveSessionPlan(day, "2090-01-03", v2Saved.revision, 0, false, preview.affectedLinks);
+  assert.equal(moved.day.sessions[0].session_id, "one");
+  assert.equal((await first.sessionDay("actuals", day)).day.sessions[0].planned_session_id, "one");
+}
 console.log("contract passed");

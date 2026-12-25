@@ -16,6 +16,7 @@ function normalizeTrainingDashboard(raw) {
 export function useTrainingWeek(getJson, anchorIso) {
   const [byDate, setByDate] = useState({});
   const [error, setError] = useState("");
+  const [errorCode, setErrorCode] = useState(null);
   const [weeklyData, setWeeklyData] = useState({ monday: null, plans: null, actuals: null, error: "" });
   const cacheRef = useRef({});
   const dates = getWeekDates(anchorIso);
@@ -36,9 +37,13 @@ export function useTrainingWeek(getJson, anchorIso) {
         cacheRef.current = { ...cacheRef.current, ...Object.fromEntries(pairs) };
         setByDate(cacheRef.current);
         setError("");
+        setErrorCode(null);
       })
       .catch((e) => {
-        if (alive) setError(String(e?.message || e));
+        if (alive) {
+          setError(String(e?.message || e));
+          setErrorCode(e?.code ?? null);
+        }
       });
     return () => { alive = false; };
   }, [getJson, monday]);
@@ -82,18 +87,20 @@ export function useTrainingWeek(getJson, anchorIso) {
         revisions: result?.revisions,
         actuals: actualsResult.status === "fulfilled" ? actualsResult.value : null,
         error: failed ? String(failure?.message || failure || "Unbekannter Fehler") : "",
+        errorCode: failure?.code ?? null,
       });
     }
     load().catch((e) => {
-      if (active) setWeeklyData({ monday, plans: null, actuals: null, error: String(e?.message || e) });
+      if (active) setWeeklyData({ monday, plans: null, actuals: null,
+        error: String(e?.message || e), errorCode: e?.code ?? null });
     });
     return () => { active = false; };
   }, [getJson, monday]);
 
   const weekly = weeklyData.monday === monday ? weeklyData : { plans: null, actuals: null, error: "" };
   return {
-    dates, byDate, error, loading: !error && dates.some((d) => !byDate[d]),
+    dates, byDate, error, errorCode, loading: !error && dates.some((d) => !byDate[d]),
     plans: weekly.plans, revisions: weekly.revisions, actuals: weekly.actuals,
-    dailyError: weekly.error, dailyLoading: !weekly.error && !weekly.plans,
+    dailyError: weekly.error, dailyErrorCode: weekly.errorCode, dailyLoading: !weekly.error && !weekly.plans,
   };
 }

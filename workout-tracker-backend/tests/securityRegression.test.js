@@ -83,6 +83,10 @@ describe("API security regression tests", () => {
     await request(app).get("/api/uploads/photos/owner/2025-01-01/front.png").expect(404);
   });
 
+  test("does not expose the experimental session API by default", async () => {
+    await request(app).get("/api/v2/sessions/capabilities").set("X-Test-User", "owner").expect(404);
+  });
+
   test("filters actuals before pagination and isolates single-entry reads", async () => {
     const add = async (date, user) => (await request(app).post("/api/actuals")
       .set("X-Test-User", user).send({ date, gym: { sets: [{ reps: 5, load: 10 }] } }).expect(201)).body.id;
@@ -110,6 +114,27 @@ describe("API security regression tests", () => {
       .set("X-Test-User", "filter-owner").expect(200);
     expect(toOnly.body.pagination.total).toBe(1);
     expect(toOnly.body.items[0].id).toBe(first);
+  });
+
+  test("legacy actuals and aggregates reject v2 dates without affecting other users or ranges", async () => {
+    const { run } = require("../services/dailyPlanStore");
+    const v2 = require("../services/sessionV2Store");
+    await run(db, "CREATE TABLE daily_plans (user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
+    await v2.initialize(db);
+    const user = "v2-guard-owner", date = "2026-03-10";
+    await v2.save(db, user, "actual", { version: "DAILY_ACTUALS v2", date, sessions: [] }, 0);
+    const list = await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", user).expect(409);
+    expect(list.body.code).toBe("SESSION_V2_UPGRADE_REQUIRED");
+    await request(app).get("/api/actuals?to=2026-03-09").set("X-Test-User", user).expect(200);
+    await request(app).get(`/api/actuals?from=${date}`).set("X-Test-User", "other-owner").expect(200);
+    await request(app).get(`/api/weight/series?end=${date}&days=7`).set("X-Test-User", user).expect(409);
+    await request(app).get(`/api/nutrition/summary?date=${date}`).set("X-Test-User", user).expect(409);
+    await request(app).post("/api/actuals").set("X-Test-User", user).send({ date, sleep_h: 8 }).expect(409);
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+      .send({ changes: { sleep_h: 8 } }).expect(409);
+    await request(app).post("/api/actuals/import").set("X-Test-User", user)
+      .send({ mode: "replace", items: [{ date: "2026-03-09" }] }).expect(409);
   });
 
   test("round-trips a user-owned exercise identity in recorded actuals", async () => {

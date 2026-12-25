@@ -1,6 +1,8 @@
 const { getUserPlanVariantReadOnly } = require("../config/plans");
 const { buildPlanContextForUserAndDate, phaseProgress, parsePhaseRange } = require("./trainingPlanContext");
 const { validDate } = require("./isoDate");
+const { transaction } = require("./dailyPlanStore");
+const { assertLegacyReadable } = require("./legacyCompatibility");
 
 const all = (db, sql, args = []) => new Promise((resolve, reject) =>
   db.all(sql, args, (error, rows) => error ? reject(error) : resolve(rows)));
@@ -192,6 +194,14 @@ function strategy(plan, date, end) {
 
 async function buildCoachingContext(db, userId, date, historyDays, planningDays, includeActuals) {
   const from = addDays(date, 1 - historyDays), end = addDays(date, planningDays - 1);
+  return transaction(db, async (conn) => {
+    await assertLegacyReadable(conn, userId, ["plan"], from, end);
+    if (includeActuals) await assertLegacyReadable(conn, userId, ["actual"], from, date);
+    return buildLegacyCoachingContext(conn, userId, date, from, end, includeActuals);
+  }, "DEFERRED");
+}
+
+async function buildLegacyCoachingContext(db, userId, date, from, end, includeActuals) {
   const tables = new Set((await all(db, "SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name));
   const [plan, rawActuals, rawPlans, ftpRows, measurementRows] = await Promise.all([
     getUserPlanVariantReadOnly(db, userId),

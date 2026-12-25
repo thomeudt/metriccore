@@ -29,6 +29,7 @@ module.exports = function createCoachingContextRouter(db, now = () => new Date()
       return res.json(await buildCoachingContext(db, user.userId, date, Number(history), Number(planning), date === today));
     } catch (error) {
       if (error.status === 413) return res.status(413).json({ error: error.message });
+      if (error.status === 409) return res.status(409).json({ error: error.message, code: error.code });
       console.error("[COACHING CONTEXT] Could not load context:", error.message);
       return res.status(500).json({ error: "Could not load coaching context." });
     }

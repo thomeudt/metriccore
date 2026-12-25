@@ -1,5 +1,6 @@
 // src/AdminPrepPanel.jsx
-import React from "react";
+import React, { useState } from "react";
+import { todayIso } from "../helpers/todayIso.js";
 
 function AdminPrepPanel({
   planJson,
@@ -18,7 +19,11 @@ function AdminPrepPanel({
   onImportSubmit,
   onDownloadJson,
   onDownloadLatestJson,
+  onDownloadSessionData,
+  showSessionV2,
+  onOpenSessionV2,
 }) {
+  const [sessionDate, setSessionDate] = useState(todayIso);
   return (
     <section className="page">
       <div className="page-head"><h1>Daten und Import</h1></div>
@@ -30,6 +35,21 @@ function AdminPrepPanel({
           Nur neuesten Eintrag herunterladen
         </button>
       </div>
+      {showSessionV2 ? (
+        <section className="form-section">
+          <h2>Experimentelle Sitzungen</h2>
+          <p>Nur für synthetische Testdaten, nicht für den produktiven Einsatz.</p>
+          <label>Datum für Sitzungstest
+            <input type="date" value={sessionDate} onChange={(event) => setSessionDate(event.target.value)} />
+          </label>
+          <button type="button" disabled={!sessionDate} onClick={() => onOpenSessionV2(sessionDate)}>
+            Experimentellen Sitzungseditor öffnen
+          </button>
+          <p>Der Sitzungsexport enthält alte und neue Pläne und Ist-Tage. Er ist kein Backup:
+            Dateien, Übungsbibliothek, Provider-Zuordnungen und weitere App-Daten fehlen.</p>
+          <button type="button" onClick={onDownloadSessionData}>Sitzungsdaten exportieren</button>
+        </section>
+      ) : null}
 
       {/* DayPlan Import */}
       <section className="form-section">

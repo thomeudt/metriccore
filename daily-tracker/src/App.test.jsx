@@ -1,5 +1,5 @@
 import React, { StrictMode } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 import { todayIso } from "./helpers/todayIso.js";
@@ -65,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   localStorage.clear();
 });
 
@@ -106,6 +107,41 @@ it("warnt beim Verlassen eines geänderten Tagesplans einschließlich Browser-Zu
   window.confirm.mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
   expect(await screen.findByRole("heading", { name: "Plan" })).toBeInTheDocument();
+});
+
+it("protects a v2 editor draft during navigation and browser back", async () => {
+  const fetchDefault = fetch.getMockImplementation();
+  const v2Plan = { version: "DAY_PLAN v2", date: today, status: "planned",
+    sessions: [{ session_id: "p", sport: "strength", objective: "Kraft", exercises: [] }] };
+  const v2Actual = { version: "DAILY_ACTUALS v2", date: today, sessions: [] };
+  fetch.mockImplementation((url, options) => {
+    const path = String(url).replace(/.*\/api/, "");
+    const ok = (body) => Promise.resolve({ ok: true, json: async () => body });
+    if (path.startsWith("/actuals")) return Promise.resolve({
+      ok: false, status: 409, headers: { get: () => "application/json" },
+      json: async () => ({ error: "upgrade", code: "SESSION_V2_UPGRADE_REQUIRED" }),
+    });
+    if (path.startsWith("/v2/sessions/timeline?")) {
+      const kind = new URLSearchParams(path.split("?")[1]).get("kind");
+      const data = kind === "plan" ? v2Plan : v2Actual;
+      return ok({ kind, items: [{ date: today, source: "v2", legacy_id: null, revision: 1, data }],
+        pagination: { offset: 0, limit: 100, total: 1, hasMore: false, nextOffset: null } });
+    }
+    if (path === `/v2/sessions/plans/${today}`) return ok({ day: v2Plan, revision: 1 });
+    if (path === `/v2/sessions/actuals/${today}`) return ok({ day: v2Actual, revision: 1 });
+    return fetchDefault(url, options);
+  });
+  window.history.replaceState(null, "");
+  window.confirm.mockReturnValue(false);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: `Einheiten für ${today} öffnen` }));
+  fireEvent.change(await screen.findByLabelText("Ziel 1"), { target: { value: "Entwurf" } });
+  fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
+  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
+  expect(screen.getByLabelText("Ziel 1")).toHaveValue("Entwurf");
+  fireEvent.popState(window, { state: { view: "home", depth: 0 } });
+  expect(screen.getByLabelText("Ziel 1")).toHaveValue("Entwurf");
+  expect(window.history.state.view).toBe("sessions-v2");
 });
 
 async function openGym() {
@@ -283,6 +319,86 @@ it("erstellt bei einem Fehler auf einer Folgeseite kein Teilbackup", async () =>
 
   await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
     "Das Backup konnte nicht vollständig geladen werden. Bitte versuche es erneut.",
+  ));
+  expect(createObjectURL).not.toHaveBeenCalled();
+});
+
+it("exports validated mixed session data without calling it a backup", async () => {
+  vi.stubEnv("VITE_SESSION_V2_EXPERIMENTAL", "true");
+  const fetchDefault = fetch.getMockImplementation();
+  const exported = {
+    version: "SESSION_DATA_EXPORT v1", exported_at: "2026-03-10T12:00:00Z",
+    limitations: ["Not a restorable backup."], plans: [],
+    actuals: [{ date: today, source: "v2", legacy_id: null, revision: 1,
+      data: { version: "DAILY_ACTUALS v2", date: today, sessions: [] } }],
+  };
+  fetch.mockImplementation((url, options) => String(url).endsWith("/v2/sessions/export")
+    ? Promise.resolve({ ok: true, json: async () => exported }) : fetchDefault(url, options));
+  const createObjectURL = vi.fn(() => "blob:export");
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL: vi.fn() }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<App />);
+  tap("Konto und Daten");
+  tap("Daten und Import");
+  expect(screen.getByText(/Er ist kein Backup/)).toBeInTheDocument();
+  tap("Sitzungsdaten exportieren");
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(JSON.parse(reader.result));
+    reader.onerror = reject;
+    reader.readAsText(createObjectURL.mock.calls[0][0]);
+  });
+  expect(data).toEqual(exported);
+});
+
+it("opens the experimental editor from the app and saves a synthetic session", async () => {
+  vi.stubEnv("VITE_SESSION_V2_EXPERIMENTAL", "true");
+  const fetchDefault = fetch.getMockImplementation();
+  const syntheticWrites = [];
+  fetch.mockImplementation((url, options = {}) => {
+    const path = String(url).replace(/.*\/api/, "");
+    if (!path.startsWith("/v2/sessions/")) return fetchDefault(url, options);
+    if ((options.method ?? "GET") === "GET") {
+      return Promise.resolve({ ok: true, json: async () => ({ day: null, revision: 0 }) });
+    }
+    const day = JSON.parse(options.body);
+    syntheticWrites.push({ path, day, headers: options.headers });
+    return Promise.resolve({ ok: true, json: async () => ({ day, revision: 1 }) });
+  });
+  render(<App />);
+  tap("Konto und Daten");
+  tap("Daten und Import");
+  fireEvent.change(screen.getByLabelText("Datum für Sitzungstest"), { target: { value: "2026-03-10" } });
+  tap("Experimentellen Sitzungseditor öffnen");
+  const planSection = (await screen.findByRole("heading", { name: "Plan", level: 2 })).closest("section");
+  await within(planSection).findByText("Keine Einheiten.");
+  fireEvent.click(within(planSection).getByRole("button", { name: "Einheit hinzufügen" }));
+  fireEvent.change(within(planSection).getByLabelText("Sportart 1"), { target: { value: "cycling" } });
+  fireEvent.click(within(planSection).getByRole("button", { name: "Plan speichern" }));
+  await waitFor(() => expect(syntheticWrites).toHaveLength(1));
+  expect(syntheticWrites[0]).toMatchObject({
+    path: "/v2/sessions/plans/2026-03-10",
+    day: { date: "2026-03-10", sessions: [{ sport: "cycling" }] },
+    headers: { "If-Match": "0" },
+  });
+});
+
+it("does not download an incomplete session export", async () => {
+  vi.stubEnv("VITE_SESSION_V2_EXPERIMENTAL", "true");
+  const fetchDefault = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => String(url).endsWith("/v2/sessions/export")
+    ? Promise.resolve({ ok: true, json: async () => ({ version: "SESSION_DATA_EXPORT v1" }) })
+    : fetchDefault(url, options));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const createObjectURL = vi.fn();
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL: vi.fn() }));
+  render(<App />);
+  tap("Konto und Daten");
+  tap("Daten und Import");
+  tap("Sitzungsdaten exportieren");
+  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
+    "Sitzungsdaten konnten nicht vollständig exportiert werden.",
   ));
   expect(createObjectURL).not.toHaveBeenCalled();
 });

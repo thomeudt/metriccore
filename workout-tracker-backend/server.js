@@ -8,6 +8,8 @@ const { importActuals } = require("./services/importActuals");
 const { patchDay, version: actualVersion } = require("./services/actuals");
 const { validDate } = require("./services/isoDate");
 const { actualRules, validateChanged } = require("./services/domainValidation");
+const { withLegacySnapshot, asUpgradeError } = require("./services/legacyCompatibility");
+const { all } = require("./services/dailyPlanStore");
 
 const db = require("./db/connection");
 const { migrateCoachChat } = require("./services/identityStore");
@@ -116,8 +118,11 @@ function mountRouter(maybeFactoryOrRouter, mountPath) {
 
 app.use("/api/coach/masterplan", createMasterplanRouter(db));
 app.use("/api/training/masterplan", createMasterplanRouter(db));
-app.use("/api/daily-plans", createDailyPlanRouter(db));
+app.use("/api/daily-plans", createDailyPlanRouter(db, databaseReady));
 app.use("/api/exercises", createExerciseRegistryRouter(db, databaseReady));
+if (process.env.METRICCORE_SESSION_V2_EXPERIMENTAL === "true") {
+  app.use("/api/v2/sessions", require("./routes/sessionV2Routes")(db, databaseReady));
+}
 mountRouter(createTrainingRouter(db));
 mountRouter(createCoachingContextRouter(db));
 mountRouter(createNutritionRouter(db));
@@ -200,48 +205,23 @@ app.get("/api/actuals", async (req, res) => {
   const where = `user_id = ?${from !== undefined ? " AND date >= ?" : ""}${to !== undefined ? " AND date <= ?" : ""}`;
   const params = [userId, ...(from !== undefined ? [from] : []), ...(to !== undefined ? [to] : [])];
 
-  db.serialize(() => {
-    db.get(
-      `SELECT COUNT(*) AS cnt FROM actuals WHERE ${where}`,
-      params,
-      (errCount, countRow) => {
-        if (errCount) {
-          console.error("DB-Fehler Count in /api/actuals:", errCount.message);
-          return res.status(500).json({ error: errCount.message });
-        }
-
-        const total = countRow?.cnt || 0;
-
-        db.all(
-          `SELECT * FROM actuals WHERE ${where} ORDER BY date DESC, id ASC LIMIT ? OFFSET ?`,
-          [...params, limit, offset],
-          (err, rows) => {
-            if (err) {
-              console.error("DB-Fehler in /api/actuals:", err.message);
-              return res.status(500).json({ error: err.message });
-            }
-
-            const items = rows.map(formatActual);
-
-            const nextOffset = offset + items.length;
-            const hasMore = nextOffset < total;
-
-            return res.json({
-              items,
-              actuals_write_version: 1,
-              pagination: {
-                limit,
-                offset,
-                total,
-                hasMore,
-                nextOffset: hasMore ? nextOffset : null,
-              },
-            });
-          }
-        );
-      }
-    );
-  });
+  try {
+    const { total, rows } = await withLegacySnapshot(db, userId, ["actual"], from, to, async (conn) => {
+      const [count] = await all(conn, `SELECT COUNT(*) AS cnt FROM actuals WHERE ${where}`, params);
+      const rows = await all(conn, `SELECT * FROM actuals WHERE ${where} ORDER BY date DESC, id ASC LIMIT ? OFFSET ?`,
+        [...params, limit, offset]);
+      return { total: count.cnt, rows };
+    });
+    const items = rows.map(formatActual);
+    const nextOffset = offset + items.length;
+    const hasMore = nextOffset < total;
+    return res.json({ items, actuals_write_version: 1,
+      pagination: { limit, offset, total, hasMore, nextOffset: hasMore ? nextOffset : null } });
+  } catch (error) {
+    if (error.status === 409) return res.status(409).json({ error: error.message, code: error.code });
+    console.error("DB-Fehler in /api/actuals:", error.message);
+    return res.status(500).json({ error: "Could not load actuals." });
+  }
 });
 
 app.get("/api/actuals/:id", async (req, res) => {
@@ -280,6 +260,8 @@ app.post('/api/actuals', async (req, res) => {
 
   db.run(sql, params, function (err) {
     if (err) {
+      err = asUpgradeError(err);
+      if (err.status === 409) return res.status(409).json({ error: err.message, code: err.code });
       res.status(500).json({ error: err.message });
       return;
     }
@@ -331,7 +313,7 @@ app.post('/api/actuals/import', async (req, res) => {
     res.json({ message: 'Import abgeschlossen', ...counts });
   } catch (error) {
     console.error('Actuals-Import fehlgeschlagen:', error.message);
-    if (error.status === 409) return res.status(409).json({ error: error.message });
+    if (error.status === 409) return res.status(409).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     res.status(500).json({ error: 'Import fehlgeschlagen.' });
   }
 });
@@ -349,7 +331,8 @@ app.patch("/api/actuals/by-date/:date", async (req, res) => {
     return res.json(await patchDay(db, user.userId, req.params.date, body.changes,
       body.append === undefined ? false : body.append));
   } catch (error) {
-    if (error.status) return res.status(error.status).json({ error: error.message });
+    error = asUpgradeError(error);
+    if (error.status) return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     console.error("Actuals update failed:", error.message);
     return res.status(500).json({ error: "Actuals update failed." });
   }
@@ -394,7 +377,11 @@ app.put('/api/actuals/:id', async (req, res) => {
     const params = [data, dailyActuals.date, id, userId, dailyActuals.date, userId, dailyActuals.date, id,
       ...(match || legacyValues ? [row.date, row.data] : [])];
     db.run(sql, params, function (err) {
-      if (err) return res.status(500).json({ error: err.message });
+      if (err) {
+        err = asUpgradeError(err);
+        if (err.status === 409) return res.status(409).json({ error: err.message, code: err.code });
+        return res.status(500).json({ error: err.message });
+      }
       if (!this.changes) return res.status(409).json({ error: "Der Eintrag wurde geaendert oder ein Eintrag fuer diesen Tag existiert bereits." });
       return res.json({
         message: 'Erfolgreich aktualisiert!',

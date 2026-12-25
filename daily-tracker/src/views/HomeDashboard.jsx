@@ -13,6 +13,7 @@ import {
 import { matchesGroup, muscleGroup } from "../helpers/muscles.js";
 import { entryData, entryDate, loggedSets } from "../helpers/sessions.js";
 import { actualsByDate, displayDay } from "../helpers/dayPlanDisplay.js";
+import SessionWeek from "./SessionWeek.jsx";
 
 const WEIGHT_RANGES = [
   { key: "7", label: "7 T", name: "7 Tage" },
@@ -410,15 +411,15 @@ function useResource(getJson, path) {
     let alive = true;
     getJson(path)
       .then((data) => alive && setState({ path, data, error: "" }))
-      .catch((e) => alive && setState({ path, data: null, error: String(e?.message || e) }));
+      .catch((e) => alive && setState({ path, data: null, error: String(e?.message || e), errorCode: e?.code }));
     return () => { alive = false; };
   }, [getJson, path]);
   const loading = state.path !== path;
-  return { data: state.data, loading, error: loading ? "" : state.error };
+  return { data: state.data, loading, error: loading ? "" : state.error, errorCode: loading ? null : state.errorCode };
 }
 
 // ---------- Main ----------
-export default function HomeDashboard({ getJson, date, initialDate, onOpenCheckin, onStartEntry, onOpenPlan, onOpenDailyPlan }) {
+export default function HomeDashboard({ getJson, date, initialDate, onOpenCheckin, onStartEntry, onOpenPlan, onOpenDailyPlan, onOpenV2, onOpenHistory }) {
   const [viewDate, setViewDate] = useState(initialDate || date);
   const [weightRange, setWeightRange] = useState("30");
 
@@ -467,6 +468,11 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
       ))}
     </div>
   );
+
+  if ([actualsRes.errorCode, week.errorCode, week.dailyErrorCode].includes("SESSION_V2_UPGRADE_REQUIRED")) {
+    return <SessionWeek getJson={getJson} date={date} initialDate={viewDate}
+      onOpenV2={onOpenV2} onOpenHistory={onOpenHistory} />;
+  }
 
   return (
     <div className="home">
