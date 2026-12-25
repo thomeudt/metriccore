@@ -44,7 +44,11 @@ export default function PlanSelector({ withApi, authHeaders, onChanged }) {
 
     // Plan-Auswahl beim Mount laden
     useEffect(() => {
+        // Show the loading state immediately on mount.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         loadPlanSelection();
+        // This selection is loaded once per mount, as before.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const handlePlanChange = async (e) => {

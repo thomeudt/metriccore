@@ -381,6 +381,24 @@ the upload inventory/checksum, confirm MCP can open its restored store, and
 confirm encryption keys are available through the secret manager. Keep a second
 copy independent of the host and verify its checksums.
 
+### Synthetic restore regression checks
+
+These tests create and restore only temporary synthetic databases; they never
+open deployment paths or require production keys:
+
+```sh
+npm --prefix workout-tracker-backend test -- --runTestsByPath tests/backupRestore.test.js
+npm --prefix /path/to/zwift-mcp test -- test/backupRestore.test.ts
+```
+
+They exercise SQLite's backup API with committed WAL data, restore a snapshot,
+check integrity and foreign keys, verify application records and matching
+synthetic uploads, and reopen an encrypted MCP record using its test key. The
+operator's `sqlite3 .backup` and archive procedure was also rehearsed on
+synthetic databases and files. These checks do **not** validate a real backup,
+external volume, production encryption key, or service restart. Independently
+rehearse and verify each actual coordinated recovery point before relying on it.
+
 ## Migration and cutover (operator-run later)
 
 1. **Rehearse.** Restore the backups to a disconnected/disposable environment.

@@ -61,6 +61,8 @@ function App() {
   const { withApi, getJson, postJson, putJson, deleteJson } = useApi(authHeaders);
   useEffect(() => {
     if (!googleUser) {
+      // Reset availability immediately when the user signs out.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setNutritionEstimateAvailable(false);
       return;
     }
@@ -185,6 +187,8 @@ function App() {
     }
 
     if (!googleToken || !googleUser?.exp) {
+      // Clear the previous user's expiry warning when authentication ends.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSessionExpiringSoon(false);
       return;
     }
@@ -358,7 +362,7 @@ function App() {
           .filter(Boolean);
         setImportItems(normalized);
         setImportPreviewCount(normalized.length);
-      } catch (err) {
+      } catch {
         alert("Ungultiges JSON.");
         setImportItems([]);
         setImportPreviewCount(0);

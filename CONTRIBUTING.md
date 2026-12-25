@@ -15,14 +15,17 @@ npm ci
 npm test
 cd ../daily-tracker
 npm ci
+npm run lint
 npm test -- --run
 npm run build
 ```
 
-The frontend also has `npm run lint`; resolve relevant diagnostics and note
-pre-existing failures when reporting results. See the [README](README.md) for
-local configuration. Never run migrations against a real database while testing;
-use an isolated copy or temporary database.
+CI runs these checks on pushes and pull requests. The backend currently defines
+no lint, type-check, or production-build script; the JavaScript frontend has no
+type-check script. See the [README](README.md) for local configuration. Never
+run migrations against a real database while testing; use an isolated copy or
+temporary database. The test suites include synthetic SQLite backup and restore
+checks; the operator procedure is in [the rollout guide](docs/identity-and-integrations-rollout.md).
 
 Keep pull requests focused, explain behavior changes, and add tests for
 regressions. Do not include production URLs, credentials, or personal data in

@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import DailyCard from "./DailyCard.jsx";
 
 it("shows measured morning and activity data even without completion flags", () => {

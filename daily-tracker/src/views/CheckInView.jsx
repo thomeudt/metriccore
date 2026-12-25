@@ -122,6 +122,8 @@ export default function CheckinView({
   }
 
   useEffect(() => {
+    // Show loading immediately when switching dates.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date]);

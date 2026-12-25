@@ -1,6 +1,6 @@
 // src/GymSection.test.jsx
 import React from "react";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import GymSection from "./GymSection.jsx";
 
