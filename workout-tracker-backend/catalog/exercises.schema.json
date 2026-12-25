@@ -56,7 +56,8 @@
               "aliases": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/text" } },
               "mechanical_difference": { "$ref": "#/definitions/text" },
               "load_convention": { "$ref": "#/definitions/text" },
-              "repetition_convention": { "$ref": "#/definitions/text" }
+              "repetition_convention": { "$ref": "#/definitions/text" },
+              "visualization_id": { "$ref": "#/definitions/id" }
             }
           }
         }

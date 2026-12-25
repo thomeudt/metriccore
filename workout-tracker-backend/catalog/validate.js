@@ -41,8 +41,8 @@ function validateCatalog(value, { requiredIds = stableIds, requiredVariants = st
       variantIds.add(variantId);
       registerNames(variantId, [variant.name.de, variant.name.en, ...variant.aliases]);
     }
-    if (exercise.visualization_id && !movementIds.has(exercise.visualization_id)) {
-      throw new Error(`Unknown movement visualization: ${exercise.visualization_id}`);
+    for (const { visualization_id: movementId } of [exercise, ...(exercise.variants ?? [])]) {
+      if (movementId && !movementIds.has(movementId)) throw new Error(`Unknown movement visualization: ${movementId}`);
     }
     if (exercise.primary_muscles.some((muscle) => exercise.secondary_muscles.includes(muscle))) {
       throw new Error(`Muscle occurs as both primary and secondary: ${exercise.id}`);

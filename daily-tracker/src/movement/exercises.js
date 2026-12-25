@@ -1,8 +1,19 @@
 import { exerciseIndex } from "./exerciseIndex.js";
+import { MUSCLE_LABELS } from "./muscleLabels.js";
+import { lowerBody } from "./definitions/lowerBody.js";
+import { push } from "./definitions/push.js";
+import { pull } from "./definitions/pull.js";
+import { core } from "./definitions/core.js";
+
+const indexed = (id) => {
+  const entry = exerciseIndex.find((item) => item.id === id);
+  if (!entry) throw new Error(`Movement is missing from the index: ${id}`);
+  return entry;
+};
 
 export const exercises = [
   {
-    ...exerciseIndex[0],
+    ...indexed("leg-extension"),
     targetMuscles: "Vorderer Oberschenkel",
     view: "side",
     equipment: "leg-extension",
@@ -12,7 +23,7 @@ export const exercises = [
     cues: ["Knie auf Höhe der Drehachse einstellen", "Rücken und Gesäß am Polster halten", "Ohne Schwung strecken und kontrolliert ablassen"],
   },
   {
-    ...exerciseIndex[1],
+    ...indexed("lying-leg-curl"),
     targetMuscles: "Hinterer Oberschenkel",
     view: "side",
     equipment: "lying-leg-curl",
@@ -22,7 +33,7 @@ export const exercises = [
     cues: ["Knie auf Höhe der Drehachse ausrichten", "Hüfte auf der Bank halten", "Polster knapp oberhalb der Ferse einstellen"],
   },
   {
-    ...exerciseIndex[2],
+    ...indexed("lat-pulldown"),
     targetMuscles: "Breiter Rückenmuskel",
     view: "side",
     equipment: "lat-pulldown",
@@ -31,4 +42,9 @@ export const exercises = [
     description: "Eine sitzende Figur zieht eine Stange von oben zur oberen Brust.",
     cues: ["Oberschenkel unter dem Polster fixieren", "Ellbogen nach unten führen", "Oberkörper ruhig halten"],
   },
+  ...[...lowerBody, ...push, ...pull, ...core].map((definition) => ({
+    ...definition,
+    ...indexed(definition.id),
+    targetMuscles: definition.muscles.map((muscle) => MUSCLE_LABELS[muscle]).join(", "),
+  })),
 ];

@@ -30,8 +30,13 @@ export default function MovementView({ id, tempo: inputTempo, onClose }) {
           <div className="movement-info">
             <p id="movement-description">{exercise.description}</p>
             <p><strong>Zielmuskel:</strong> {exercise.targetMuscles}</p>
+            {exercise.shownWith && <p><strong>Dargestellt mit:</strong> {exercise.shownWith}</p>}
             <h3>Hinweise</h3>
             <ul>{exercise.cues.map((cue) => <li key={cue}>{cue}</li>)}</ul>
+            {exercise.review.status === "draft" && exercise.openPoints?.length > 0 && <details>
+              <summary>Offene Prüfpunkte</summary>
+              <ul>{exercise.openPoints.map((point) => <li key={point}>{point}</li>)}</ul>
+            </details>}
             <p><strong>{tempo.fallback ? "Beispieltempo" : "Tempo"}:</strong> {tempo.label} <span className="quiet">(exzentrisch · Start halten · konzentrisch · Ziel halten; X = 1 s)</span></p>
             <div className="movement-timeline" aria-label="Tempo-Phasen">
               {tempo.phases.map((item) => <span key={item.key} className={playback.phase === item.key ? "is-current" : ""} style={{ flexGrow: item.seconds }}>{item.label} {item.seconds}s</span>)}

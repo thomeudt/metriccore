@@ -350,6 +350,7 @@ input[type="radio"] { accent-color: var(--ink); }
 .movement-info { display: grid; gap: 10px; align-content: start; }
 .movement-info h3 { font-size: 18px; }
 .movement-info ul { padding-left: 20px; list-style: disc; }
+.movement-info summary { min-height: 44px; display: list-item; padding: 10px 0; font-weight: 600; }
 .movement-timeline { display: flex; gap: 3px; flex-wrap: wrap; }
 .movement-timeline span { padding: 5px; background: var(--recess); font-size: 12px; }
 .movement-timeline .is-current { outline: 2px solid var(--ink); outline-offset: -2px; }
