@@ -58,6 +58,12 @@ function DailyActualsForm({
           <button type="button" className="text-button" onClick={onSetSaved}>Erneut speichern</button>
         </p>
       ) : null}
+      {saveState === "conflict" ? (
+        <p className="notice is-error" role="alert">
+          Nicht gespeichert: Der Tag wurde zwischenzeitlich geändert oder bereits angelegt.
+          Deine Eingaben sind noch hier. Sichere sie und öffne den Tag erneut, um die Änderungen zu vergleichen.
+        </p>
+      ) : null}
 
       <div className="segmented form-tabs" role="group" aria-label="Bereich">
         {TABS.map((t) => (

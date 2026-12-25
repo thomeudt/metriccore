@@ -2,6 +2,9 @@ const express = require("express");
 const request = require("supertest");
 const sqlite3 = require("sqlite3");
 const { promisify } = require("node:util");
+const { mkdtempSync, unlinkSync, rmdirSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const path = require("node:path");
 
 describe("API security regression tests", () => {
   let app;
@@ -27,6 +30,7 @@ describe("API security regression tests", () => {
       },
     }));
     jest.doMock("../services/openaiClient", () => ({}));
+    jest.doMock("../routes/dailyPlanRoutes", () => () => express.Router());
     const listen = jest.spyOn(express.application, "listen").mockImplementation(function () {
       app = this;
     });
@@ -108,6 +112,128 @@ describe("API security regression tests", () => {
     expect(toOnly.body.items[0].id).toBe(first);
   });
 
+  test("prevents duplicate creates and stale replacements without affecting another user", async () => {
+    const date = "2026-03-10";
+    const create = (user) => request(app).post("/api/actuals")
+      .set("X-Test-User", user).send({ date, sleep_h: 8 });
+    const [first, second] = await Promise.all([create("race-owner"), create("race-owner")]);
+    expect([first.status, second.status].sort()).toEqual([201, 409]);
+    const created = first.status === 201 ? first.body : second.body;
+    await create("race-other").expect(201);
+    const saved = await request(app).get(`/api/actuals/${created.id}`)
+      .set("X-Test-User", "race-owner").expect(200);
+    expect(saved.body.item.revision).toBe(created.revision);
+    const updated = await request(app).put(`/api/actuals/${created.id}`)
+      .set("X-Test-User", "race-owner").set("If-Match", `"${created.revision}"`)
+      .send({ date, sleep_h: 7 }).expect(200);
+    expect(updated.body.revision).not.toBe(created.revision);
+    await request(app).put(`/api/actuals/${created.id}`)
+      .set("X-Test-User", "race-owner").set("If-Match", `"${created.revision}"`)
+      .send({ date, sleep_h: 6 }).expect(409);
+    await request(app).delete(`/api/actuals/${created.id}`)
+      .set("X-Test-User", "race-owner").set("If-Match", `"${created.revision}"`).expect(409);
+    await request(app).put(`/api/actuals/${created.id}`)
+      .set("X-Test-User", "race-other").set("If-Match", `"${updated.body.revision}"`)
+      .send({ date, sleep_h: 6 }).expect(404);
+    const parallel = await Promise.all([6, 9].map((sleep_h) =>
+      request(app).put(`/api/actuals/${created.id}`).set("X-Test-User", "race-owner")
+        .set("If-Match", `"${updated.body.revision}"`).send({ date, sleep_h })));
+    expect(parallel.map((response) => response.status).sort()).toEqual([200, 409]);
+    const latest = await request(app).get(`/api/actuals/${created.id}`)
+      .set("X-Test-User", "race-owner").expect(200);
+    expect([6, 9]).toContain(latest.body.item.data.sleep_h);
+    await request(app).delete(`/api/actuals/${created.id}`)
+      .set("X-Test-User", "race-owner").set("If-Match", `"${latest.body.item.revision}"`).expect(200);
+  });
+
+  test("atomically merges concurrent fields and appends without losing sets", async () => {
+    const date = "2026-04-10";
+    const patch = (changes, append = false) => request(app)
+      .patch(`/api/actuals/by-date/${date}`).set("X-Test-User", "patch-owner")
+      .send({ changes, append });
+    const results = await Promise.all([
+      patch({ sleep_h: 8 }),
+      patch({ ride: { RPE: 5 } }),
+      patch({ gym: { sets: [{ exercise: "Squat", reps: 8 }] } }, true),
+      patch({ gym: { sets: [{ exercise: "Row", reps: 6 }] } }, true),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([200, 200, 200, 200]);
+    expect(new Set(results.map((result) => result.body.id)).size).toBe(1);
+    expect(results[0].body).toMatchObject({ date, before: { sleep_h: null }, after: { sleep_h: 8 } });
+    const response = await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", "patch-owner").expect(200);
+    expect(response.body.items).toHaveLength(1);
+    expect(response.body.items[0].data).toMatchObject({ date, sleep_h: 8, ride: { RPE: 5 } });
+    expect(response.body.items[0].data.gym.sets).toEqual(expect.arrayContaining([
+      { exercise: "Squat", reps: 8 }, { exercise: "Row", reps: 6 },
+    ]));
+    expect(response.body.items[0].data.gym.sets).toHaveLength(2);
+  });
+
+  test("preserves ambiguous legacy records and allows explicit ID edits", async () => {
+    const date = "2026-05-10";
+    const run = promisify(db.run.bind(db));
+    await run("INSERT INTO actuals (user_id, date, data) VALUES (?, ?, ?), (?, ?, ?)",
+      ["legacy-duplicates", date, JSON.stringify({ date, notes: "first" }),
+        "legacy-duplicates", date, JSON.stringify({ date, notes: "second" })]);
+    const list = await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", "legacy-duplicates").expect(200);
+    expect(list.body.items).toHaveLength(2);
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", "legacy-duplicates")
+      .send({ changes: { sleep_h: 8 } }).expect(409);
+    await request(app).post("/api/actuals/import").set("X-Test-User", "legacy-duplicates")
+      .send({ mode: "merge", items: [{ date, notes: "imported" }] }).expect(409);
+    const item = list.body.items[1];
+    await request(app).put(`/api/actuals/${item.id}`).set("X-Test-User", "legacy-duplicates")
+      .set("If-Match", `"${item.revision}"`).send({ date, notes: "edited" }).expect(200);
+    const after = await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", "legacy-duplicates").expect(200);
+    expect(after.body.items.map((row) => row.data.notes)).toEqual(["first", "edited"]);
+  });
+
+  test("does not move an entry onto another existing date", async () => {
+    const user = "date-move";
+    const first = await request(app).post("/api/actuals").set("X-Test-User", user)
+      .send({ date: "2026-05-01", notes: "first" }).expect(201);
+    await request(app).post("/api/actuals").set("X-Test-User", user)
+      .send({ date: "2026-05-02", notes: "second" }).expect(201);
+    await request(app).put(`/api/actuals/${first.body.id}`).set("X-Test-User", user)
+      .set("If-Match", `"${first.body.revision}"`).send({ date: "2026-05-02", notes: "first" }).expect(409);
+    const list = await request(app).get("/api/actuals").set("X-Test-User", user).expect(200);
+    expect(list.body.items.map((row) => row.data.notes)).toEqual(["second", "first"]);
+  });
+
+  test("does not overwrite malformed legacy records or incompatible gym fields", async () => {
+    const date = "2026-06-10";
+    await promisify(db.run.bind(db))("INSERT INTO actuals (user_id, date, data) VALUES (?, ?, ?)",
+      ["malformed-owner", date, "{broken"]);
+    const entry = await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", "malformed-owner").expect(200);
+    expect(entry.body.items[0].revision).toBeNull();
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", "malformed-owner")
+      .send({ changes: { sleep_h: 8 } }).expect(409);
+    const created = await request(app).post("/api/actuals").set("X-Test-User", "legacy-gym")
+      .send({ date, gym: "legacy text" }).expect(201);
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", "legacy-gym")
+      .send({ changes: { gym: { sets: [{ exercise: "Row" }] } }, append: true }).expect(409);
+    const stored = await request(app).get(`/api/actuals/${created.body.id}`)
+      .set("X-Test-User", "legacy-gym").expect(200);
+    expect(stored.body.item.data.gym).toBe("legacy text");
+  });
+
+  test("preserves untouched legacy fields on a partial update", async () => {
+    const date = "2026-06-11";
+    const original = { date, gym: { sets: [], volume_kg: 321, legacy: "keep" }, custom: { flag: true } };
+    const created = await request(app).post("/api/actuals").set("X-Test-User", "partial-owner")
+      .send(original).expect(201);
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", "partial-owner")
+      .send({ changes: { sleep_h: 8 } }).expect(200);
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", "partial-owner")
+      .send({ changes: { gym: { volume_kg: 10 } } }).expect(400);
+    const row = await promisify(db.get.bind(db))("SELECT data FROM actuals WHERE id = ?", [created.body.id]);
+    expect(JSON.parse(row.data)).toEqual({ ...original, sleep_h: 8 });
+  });
+
   test.each([
     ["get", "/dashboard"], ["get", "/plans"], ["post", "/plans/reload"],
     ["get", "/plan/selection"], ["post", "/plan/selection"],
@@ -116,6 +242,32 @@ describe("API security regression tests", () => {
     await request(app)[method](`/api/coach${suffix}`).expect(401);
     await request(app)[method](`/api/training${suffix}`).expect(401);
   });
+});
+
+test("atomic appends remain intact across separate SQLite connections", async () => {
+  const { patchDay } = require("../services/actuals");
+  const dir = mkdtempSync(path.join(tmpdir(), "metriccore-actuals-"));
+  const file = path.join(dir, "test.sqlite");
+  const first = new sqlite3.Database(file);
+  const second = new sqlite3.Database(file);
+  first.configure("busyTimeout", 5000);
+  second.configure("busyTimeout", 5000);
+  try {
+    await promisify(first.run.bind(first))("CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT, data TEXT)");
+    const updates = Array.from({ length: 10 }, (_, index) =>
+      patchDay(index % 2 ? first : second, "synthetic", "2026-07-10",
+        { gym: { sets: [{ exercise: `set-${index}` }] } }, true));
+    await Promise.all(updates);
+    const rows = await promisify(first.all.bind(first))("SELECT data FROM actuals");
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].data).gym.sets.map((set) => set.exercise).sort())
+      .toEqual(Array.from({ length: 10 }, (_, index) => `set-${index}`));
+  } finally {
+    await promisify(first.close.bind(first))();
+    await promisify(second.close.bind(second))();
+    unlinkSync(file);
+    rmdirSync(dir);
+  }
 });
 
 test("AI quota applies across requests, resets, and isolates users", () => {

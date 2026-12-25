@@ -10,40 +10,46 @@ const plan = {
   version: "DAY_PLAN v1", date: today, ride: { planned: false },
   gym: { planned: true, session_type: "Lower B", targets: [{ exercise: "Beinpresse", sets: "3x12", load: "148.5kg", RIR: "2", tempo: "" }] },
 };
-let stored, writes, failWrites, releasePost;
+const revision = "a".repeat(64);
+let stored, writes, failWrites, conflictWrites, releasePost;
 
 beforeEach(() => {
-  stored = []; writes = []; failWrites = false; releasePost = null;
+  stored = []; writes = []; failWrites = false; conflictWrites = false; releasePost = null;
   localStorage.setItem("repify_google_token", "t");
   localStorage.setItem("repify_google_user", JSON.stringify({ name: "Test", exp: Date.now() / 1000 + 7200 }));
   window.scrollTo = vi.fn();
   window.alert = vi.fn();
   window.confirm = vi.fn(() => true);
-  vi.stubGlobal("fetch", vi.fn(async (url, { method = "GET", body } = {}) => {
+  vi.stubGlobal("fetch", vi.fn(async (url, { method = "GET", body, headers } = {}) => {
     const path = String(url).replace(/.*\/api/, "");
     const json = (data, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => data });
     if (method !== "GET") {
-      const data = JSON.parse(body);
-      writes.push([method, path, data]);
+      const data = body ? JSON.parse(body) : undefined;
+      writes.push([method, path, data, headers]);
+      if (conflictWrites) return { ok: false, status: 409 };
       if (failWrites) return json({}, false);
       if (method === "POST") {
         await new Promise((resolve) => { releasePost = resolve; });
         stored.push({ id: 7, date: data.date, data });
-        return json({ id: 7 });
+        return json({ id: 7, revision });
       }
       stored = [{ id: 7, date: data.date, data }];
-      return json({ message: "ok" });
+      return json({ message: "ok", revision });
     }
     if (path.startsWith("/actuals")) {
       const params = new URLSearchParams(path.split("?")[1]);
       const limit = Math.min(Number(params.get("limit")) || 30, 100);
       const offset = Number(params.get("offset")) || 0;
-      const items = stored.slice(offset, offset + limit);
+      const filtered = stored.filter((item) =>
+        (!params.get("from") || item.date >= params.get("from")) &&
+        (!params.get("to") || item.date <= params.get("to")));
+      const items = filtered.slice(offset, offset + limit).map((item) => ({ ...item, revision }));
       const end = offset + items.length;
-      const hasMore = end < stored.length;
+      const hasMore = end < filtered.length;
       return json({
         items: structuredClone(items),
-        pagination: { limit, offset, total: stored.length, hasMore, nextOffset: hasMore ? end : null },
+        actuals_write_version: 1,
+        pagination: { limit, offset, total: filtered.length, hasMore, nextOffset: hasMore ? end : null },
       });
     }
     if (path.startsWith("/daily-plans")) return json({ plan });
@@ -137,6 +143,66 @@ it("zeigt einen Fehler, behaelt den Satz und speichert auf Wunsch erneut", async
   expect(stored).toHaveLength(1);
 });
 
+it("behaelt Eingaben bei einem Versionskonflikt und schreibt nicht erneut", async () => {
+  stored = [{ id: 7, date: today, data: { date: today } }];
+  conflictWrites = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await openGym();
+  tap("Satz fertig");
+  expect(await screen.findByText(/zwischenzeitlich geändert/)).toBeInTheDocument();
+  expect(screen.getByText("1 von 3 Sätzen")).toBeInTheDocument();
+  expect(writes).toHaveLength(1);
+  expect(writes[0][3]["If-Match"]).toBe(`"${revision}"`);
+  expect(screen.queryByRole("button", { name: "Erneut speichern" })).not.toBeInTheDocument();
+});
+
+it("stoppt automatisches Oeffnen bei mehreren Eintraegen desselben Tages", async () => {
+  stored = [
+    { id: 7, date: today, data: { date: today } },
+    { id: 8, date: today, data: { date: today } },
+  ];
+  render(<App />);
+  tap("Erfassen");
+  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
+    expect.stringContaining("mehrere Einträge"),
+  ));
+  expect(writes).toHaveLength(0);
+});
+
+it("verhindert neue Eintraege gegen ein Backend ohne sichere Schreibunterstuetzung", async () => {
+  const normalFetch = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => {
+    if (String(url).includes("/actuals?from=")) {
+      return Promise.resolve({
+        ok: true, json: async () => ({ items: [], pagination: { total: 0 } }),
+      });
+    }
+    return normalFetch(url, options);
+  });
+  render(<App />);
+  tap("Erfassen");
+  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
+    expect.stringContaining("Backend unterstützt noch keine sichere Speicherung"),
+  ));
+  expect(writes).toHaveLength(0);
+});
+
+it("loescht einen zwischenzeitlich geaenderten Verlaufseintrag nicht", async () => {
+  stored = [{ id: 7, date: today, data: { date: today, sleep_h: 8 } }];
+  conflictWrites = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  render(<App />);
+  tap("Verlauf");
+  fireEvent.click(await screen.findByText("Morgenwerte"));
+  tap("Löschen");
+  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
+    expect.stringContaining("nicht gelöscht"),
+  ));
+  expect(writes[0][0]).toBe("DELETE");
+  expect(writes[0][3]["If-Match"]).toBe(`"${revision}"`);
+  expect(stored).toHaveLength(1);
+});
+
 it("bietet geplante Uebungen auch an, wenn morgens schon ohne Plan gespeichert wurde", async () => {
   stored = [{ id: 7, date: today, data: { date: today, sleep_h: 8, gym: { done: false, session_type: "", sets: [] } } }];
   await openGym();
@@ -144,6 +210,7 @@ it("bietet geplante Uebungen auch an, wenn morgens schon ohne Plan gespeichert w
   tap("Satz fertig");
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0][0]).toBe("PUT");
+  expect(writes[0][3]["If-Match"]).toBe(`"${revision}"`);
   expect(writes[0][2]).toMatchObject({ sleep_h: 8, gym: { session_type: "Lower B" } });
 });
 
@@ -177,7 +244,7 @@ it("exportiert alle 205 Einträge über drei API-Seiten in ein Backup", async ()
     reader.onerror = reject;
     reader.readAsText(createObjectURL.mock.calls[0][0]);
   });
-  expect(backup.items).toEqual(stored);
+  expect(backup.items).toEqual(stored.map((item) => ({ ...item, revision })));
   expect(backup.pagination).toMatchObject({ total: 205, hasMore: false, nextOffset: null });
 });
 

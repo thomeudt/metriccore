@@ -27,10 +27,15 @@ async function importActuals(database, userId, mode, items) {
     const counts = { inserted: 0, updated: 0 };
     for (const { date, data } of items) {
       const row = await get(
-        "SELECT id FROM actuals WHERE date = ? AND user_id = ? ORDER BY id LIMIT 1",
+        "SELECT MIN(id) AS id, COUNT(*) AS count FROM actuals WHERE date = ? AND user_id = ?",
         [date, userId],
       );
-      if (row) {
+      if (row.count > 1) {
+        const error = new Error("Multiple entries exist for an imported date. Resolve them before merging.");
+        error.status = 409;
+        throw error;
+      }
+      if (row.count === 1) {
         await run("UPDATE actuals SET data = ? WHERE id = ? AND user_id = ?", [data, row.id, userId]);
         counts.updated++;
       } else {

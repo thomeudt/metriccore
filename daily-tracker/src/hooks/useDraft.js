@@ -1,9 +1,8 @@
 // Entwurf eines Trainingstags mit Speicher-Warteschlange.
-// Speichervorgaenge laufen strikt nacheinander: Das Backend legt bei jedem POST eine neue
-// Zeile an, zwei parallele Anfragen wuerden denselben Tag also doppelt anlegen.
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const AUTOSAVE_DELAY = 1200;
+export const validRevision = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 export function useDraft({ postJson, putJson }) {
   const [data, setData] = useState(null);
@@ -16,8 +15,9 @@ export function useDraft({ postJson, putJson }) {
     if (sessionRef.current && data) sessionRef.current.data = data;
   }, [data]);
 
-  const open = useCallback((nextData, nextId = null) => {
-    sessionRef.current = { data: nextData, id: nextId, base: JSON.stringify(nextData), chain: Promise.resolve() };
+  const open = useCallback((nextData, nextId = null, revision = null) => {
+    if (nextId && !validRevision(revision)) throw new Error("Backend liefert keine gueltige Eintragsrevision.");
+    sessionRef.current = { data: nextData, id: nextId, revision, conflict: false, base: JSON.stringify(nextData), chain: Promise.resolve() };
     setData(nextData);
     setId(nextId);
     setSaveState(null);
@@ -44,22 +44,29 @@ export function useDraft({ postJson, putJson }) {
     const isCurrent = () => sessionRef.current === session;
 
     session.chain = session.chain.catch(() => {}).then(async () => {
+      if (session.conflict) throw new Error("Speicherkonflikt; Eintrag erneut laden.");
       const json = JSON.stringify(session.data);
       if (session.id && json === session.base) return;
       if (isCurrent()) setSaveState("saving");
       try {
+        let result;
         if (session.id) {
-          await putJson(`/actuals/${session.id}`, session.data);
+          result = await putJson(`/actuals/${session.id}`, JSON.parse(json), { "If-Match": `"${session.revision}"` });
         } else {
-          const result = await postJson("/actuals", session.data);
+          result = await postJson("/actuals", JSON.parse(json));
           if (!result?.id) throw new Error("Backend hat keine id geliefert.");
+        }
+        if (!validRevision(result?.revision)) throw new Error("Backend liefert keine gueltige Eintragsrevision.");
+        if (!session.id) {
           session.id = result.id;
           if (isCurrent()) setId(result.id);
         }
+        session.revision = result.revision;
         session.base = json;
         if (isCurrent()) setSaveState("saved");
       } catch (e) {
-        if (isCurrent()) setSaveState("error");
+        if (e?.status === 409) session.conflict = true;
+        if (isCurrent()) setSaveState(session.conflict ? "conflict" : "error");
         throw e;
       }
     });

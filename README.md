@@ -287,6 +287,7 @@ General:
 - `GET /api/actuals?limit=30&offset=0`
 - `GET /api/actuals/:id`; optional inclusive `from` and `to` filters on the list
 - `POST /api/actuals`
+- `PATCH /api/actuals/by-date/:date`
 - `PUT /api/actuals/:id`
 - `DELETE /api/actuals/:id`
 - `POST /api/actuals/import`
@@ -308,6 +309,21 @@ Training:
 
 The corresponding `/api/coach/` training paths are deprecated aliases retained
 for existing MCP clients; they use the same authentication and scope checks.
+
+Actuals reads, creates and full replacements return a content-based `revision`
+outside the daily record. Send it quoted in `If-Match` when replacing or deleting an
+entry; a 409 retains the app's unsaved draft and requires review. The date-based PATCH atomically merges
+fields or appends gym sets, but a repeated append adds the sets again. Ambiguous
+legacy dates are not automatically modified; use the history to inspect and
+edit individual IDs. A malformed entry has a null revision and needs manual
+recovery. Legacy replacements and deletes without `If-Match` remain unconditional and
+can overwrite or remove newer changes. Identical stored content has the same revision,
+even if intermediate changes occurred. Duplicate prevention applies to API
+writes; direct database modifications are not protected by a unique index.
+
+For a separately approved rollout, update MetricCore before Zwift-MCP. The new
+frontend and MCP refuse to write actuals against an older backend, while older
+clients do not gain concurrency protection until they are updated.
 
 Daily-plan revisions are returned outside `DAY_PLAN v1`: single reads return
 `revision` (0 means absent), while list reads return a date-keyed `revisions`

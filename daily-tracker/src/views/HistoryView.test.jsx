@@ -40,7 +40,7 @@ describe("HistoryView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ist-Daten erfassen" }));
     expect(onStartFromSavedPlan).toHaveBeenLastCalledWith(plan, morningEntry);
     fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
-    expect(onStartFromSavedPlan).toHaveBeenLastCalledWith(plan, morningEntry);
+    expect(onStartFromSavedPlan).toHaveBeenLastCalledWith(plan, morningEntry, true);
     const doneEntry = { id: 1, data: { date, gym: { done: true } } };
     rerender(<HistoryView {...props} historyItems={[doneEntry]} />);
     expect(screen.queryByText("Geplant")).toBeNull();
