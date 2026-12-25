@@ -290,11 +290,11 @@ describe("identity migration foundations", () => {
     };
     const accessToken = signToken(pair.privateKey, claims);
 
-    const user = await verifyOidcAccessToken(accessToken, db, "GET", { config, nowSeconds });
+    const user = await verifyOidcAccessToken(accessToken, db, "GET", "/", { config, nowSeconds });
     expect(user.userId).toBeTruthy();
     expect(user.identity).toEqual({ issuer: claims.iss, subject: claims.sub });
     expect(user.authMethod).toBe("oidc_access_token");
-    const repeated = await verifyOidcAccessToken(accessToken, db, "GET", { config, nowSeconds });
+    const repeated = await verifyOidcAccessToken(accessToken, db, "GET", "/", { config, nowSeconds });
     expect(repeated.userId).toBe(user.userId);
     const readOnly = signToken(pair.privateKey, { ...claims, scope: "metriccore:read" });
     for (const prefix of ["/api/coach", "/api/training"]) {
@@ -364,15 +364,15 @@ describe("identity migration foundations", () => {
       groups: ["metriccore-users"],
     };
     expect(await verifyOidcAccessToken(signToken(pair.privateKey, { ...claims, aud: "other-api" }),
-      db, "GET", { config, nowSeconds })).toBeNull();
+      db, "GET", "/", { config, nowSeconds })).toBeNull();
     expect(await verifyOidcAccessToken(signToken(pair.privateKey, { ...claims, exp: nowSeconds - 1 }),
-      db, "GET", { config, nowSeconds })).toBeNull();
+      db, "GET", "/", { config, nowSeconds })).toBeNull();
     expect(await verifyOidcAccessToken(signToken(pair.privateKey, claims),
-      db, "POST", { config, nowSeconds })).toBeNull();
+      db, "POST", "/", { config, nowSeconds })).toBeNull();
     expect(await verifyOidcAccessToken(signToken(pair.privateKey, { ...claims, groups: ["other"] }),
-      db, "GET", { config, nowSeconds })).toBeNull();
+      db, "GET", "/", { config, nowSeconds })).toBeNull();
     expect(await verifyOidcAccessToken(signToken(pair.privateKey, { ...claims, nonce: "an-id-token-nonce" }),
-      db, "GET", { config, nowSeconds })).toBeNull();
+      db, "GET", "/", { config, nowSeconds })).toBeNull();
   });
 
   test("logs only a fixed rejection category when OIDC diagnostics are explicitly enabled", async () => {
@@ -400,16 +400,31 @@ describe("identity migration foundations", () => {
       };
       const token = signToken(pair.privateKey, claims);
       delete process.env.METRICCORE_OIDC_DIAGNOSTICS;
-      expect(await verifyOidcAccessToken(token, db, "GET", { config, nowSeconds: claims.iat })).toBeNull();
+      expect(await verifyOidcAccessToken(token, db, "GET", "/", { config, nowSeconds: claims.iat })).toBeNull();
       expect(warn).not.toHaveBeenCalled();
       process.env.METRICCORE_OIDC_DIAGNOSTICS = "true";
-      expect(await verifyOidcAccessToken(token, db, "GET", { config, nowSeconds: claims.iat })).toBeNull();
+      expect(await verifyOidcAccessToken(token, db, "GET", "/", { config, nowSeconds: claims.iat })).toBeNull();
       expect(warn).toHaveBeenCalledWith("[AUTH] OIDC access token rejected: group");
       expect(JSON.stringify(warn.mock.calls)).not.toContain(token);
       expect(JSON.stringify(warn.mock.calls)).not.toContain("private-");
     } finally {
       if (previous === undefined) delete process.env.METRICCORE_OIDC_DIAGNOSTICS;
       else process.env.METRICCORE_OIDC_DIAGNOSTICS = previous;
+    }
+  });
+
+  test("never takes OIDC configuration from the request path argument", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch").mockRejectedValue(new Error("unexpected request"));
+    try {
+      const token = [{ alg: "RS256", kid: "key" }, {}, {}]
+        .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
+      const attacker = {
+        config: { issuer: "https://attacker.example", jwksUri: "https://attacker.example/jwks" },
+      };
+      expect(await verifyOidcAccessToken(token, {}, "GET", attacker, { config: null })).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 

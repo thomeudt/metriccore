@@ -240,10 +240,6 @@ async function verifyOidcAccessToken(token, db, method, requestPath, {
   config = getOidcResourceConfig(),
   nowSeconds = Math.floor(Date.now() / 1000),
 } = {}) {
-  if (requestPath && typeof requestPath === "object") {
-    ({ config = getOidcResourceConfig(), nowSeconds = Math.floor(Date.now() / 1000) } = requestPath);
-    requestPath = "/";
-  }
   if (!config) return rejectAccessToken("resource_configuration");
   if (typeof token !== "string" || token.length > 16_384) return rejectAccessToken("token_format");
   const segments = token.split(".");
