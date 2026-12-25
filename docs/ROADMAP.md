@@ -117,8 +117,10 @@ not deploy or access production data as part of this work.
 - [Phase 0 architecture and migration proposal](session-model-proposal.md)
   records the verified baseline, versioned domain, coverage gate, migration,
   compatibility, rollback and proposed sequence.
-- Phase 3 is a frontend-only pilot independent of data migration; its three
-  draft visualizations must not appear in production before review. Optional
+- Phase 3 is frontend-only and independent of data migration. The pilot's three
+  movements were extended to every catalog exercise and variant (see the
+  [coverage table](movement-coverage.md)); all are drafts and must not appear
+  in production before review. Optional
   active-set guidance shares the preview tempo engine, is not a measurement
   and never records repetitions automatically. Unapproved movements use
   tempo-only guidance. See the [movement guide](movement-visualization.md).

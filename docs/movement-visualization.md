@@ -1,16 +1,17 @@
-# Movement visualization pilot
+# Movement visualization
 
-The SetLogger can show a still image and a movement view for three explicitly
-matched exercises. All are **drafts**, visible only in Vite development mode;
-production builds show only definitions explicitly marked `approved`. Their
-geometry, equipment and cues are estimates, not verified exercise instruction.
-The athlete must compare each against footage of their own equipment before
-approval. No exercise is approved by this pilot.
+The SetLogger can show a still image and a movement view for every exercise and
+variant in the [shared catalog](../workout-tracker-backend/catalog/README.md).
+All are **drafts**, visible only in Vite development mode; production builds
+show only definitions explicitly marked `approved`. Their geometry, equipment
+and cues are estimates, not verified exercise instruction. The athlete must
+compare each against footage of their own equipment before approval.
+[`movement-coverage.md`](movement-coverage.md) lists the movement used by each
+catalog entry and the points to settle before approval.
 
-These frontend-only pilot IDs and aliases are not the future shared exercise
-catalog or a migration of historical exercise names. Unrecognized or ambiguous
-names show no button; an available exercise ID takes precedence over the name.
-The original logged name is never changed.
+Matching never changes a logged name or merges historical exercises. Only
+catalog names and aliases match; unrecognized or ambiguous names show no
+button, and an available exercise ID takes precedence over the name.
 
 ## Editing a movement
 
@@ -18,8 +19,10 @@ The small matching index lives in
 [`exerciseIndex.js`](../daily-tracker/src/movement/exerciseIndex.js); the
 lazy-loaded poses and descriptions are in
 [`exercises.js`](../daily-tracker/src/movement/exercises.js). The index owns
-each pilot's ID, names, aliases and review status. Keep IDs unique and add
+each movement's ID, names, aliases and review status. Keep IDs unique and add
 aliases only where they unambiguously identify that exact movement.
+
+For the three pilot movements:
 
 - Adjust `pose` points for the starting posture; knee-driven movements use
   `motion.start` and `motion.end` angles in degrees, with zero pointing right
@@ -28,16 +31,43 @@ aliases only where they unambiguously identify that exact movement.
   forearm lengths. Both endpoints and the intervening hand path must remain
   reachable. [`geometry.js`](../daily-tracker/src/movement/geometry.js)
   calculates the intermediate joint and equipment shapes without the DOM.
+For all movements:
+
 - Edit the accessible `description`, `targetMuscles` and exactly three `cues`
   in the definition. Do not infer instructions from exercise names.
 - After technical and biomechanical review against the athlete's own footage,
   change the corresponding index entry's `review.status` to `approved` in a
-  separately reviewed change. Do not approve on the basis of this pilot alone.
+  separately reviewed change. Do not approve on the basis of these estimates alone.
 - For a new exercise, add a unique index entry and a matching full definition,
   initially `draft`; supply supported geometry and focused tests. Reuse the
   equipment shapes and avoid adding an exercise merely as an ambiguous alias.
   Run `npm test -- --run`, `npm run lint` and `npm run build` in
   `daily-tracker`, then review start, middle and end visually in both themes.
+
+## Articulated figure
+
+The three pilot movements keep their original geometry. All others are plain
+data in [`definitions/`](../daily-tracker/src/movement/definitions), drawn by
+[`rig.js`](../daily-tracker/src/movement/rig.js) from two poses. Position 0 is
+the posture before the concentric phase (for a squat, the bottom); position 1
+is the target. Body measurements are fixed and scaled per movement.
+
+- `view` is `side`, `front`, `back` or `top`. Angles are degrees: 0 points
+  right, 90 down. `end` lists only top-level pose keys that differ from `start`.
+- A side pose needs one anchor: `hip`, `shoulder`, `knee`, `ankle` or `toe`.
+  Limbs take `upper` and `lower` angles or a `target`, from which elbow or knee
+  is calculated. An unreachable target throws an error. `curl` bends the torso.
+- Points are `[x, y]`, `[joint, dx, dy]`, `{ center, radius, angle }` for
+  machine arcs or `{ from, to }` for moving parts. Equipment is listed in
+  `behind` and `front`, using the kinds defined in `EQUIPMENT` in `rig.js`.
+- `muscles` must equal the catalog's primary muscles. The marking is
+  schematic; an arm in front of the torso can cover part of it.
+- `openPoints` records what the reviewer must settle. The development view
+  shows it for drafts.
+
+To add a catalog entry's movement, add its index entry, definition,
+`visualization_id` and a row in the coverage table. Tests check references,
+names, limb lengths, canvas bounds, smooth motion and the coverage table.
 
 Tempo digits specify eccentric, starting hold, concentric and target hold.
 Playback begins with the concentric movement. `X` lasts one second; invalid,

@@ -57,4 +57,13 @@ describe("exercise catalog", () => {
     pulldown.variants = [];
     expect(() => validateCatalog(copy)).toThrow(/Previously published variant ID is missing/);
   });
+
+  test("references an existing movement for every exercise and variant", () => {
+    for (const exercise of catalog.exercises) {
+      for (const entry of [exercise, ...(exercise.variants ?? [])]) expect(entry.visualization_id).toEqual(expect.any(String));
+    }
+    const copy = structuredClone(catalog);
+    copy.exercises.find((exercise) => exercise.variants).variants[0].visualization_id = "does-not-exist";
+    expect(() => validateCatalog(copy)).toThrow(/Unknown movement visualization: does-not-exist/);
+  });
 });

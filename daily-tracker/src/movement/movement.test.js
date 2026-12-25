@@ -7,7 +7,7 @@ import { createTempoClock, parseTempo, positionAt, tempoAt, tempoEventsBetween }
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 describe("movement geometry", () => {
-  for (const exercise of exercises) {
+  for (const exercise of exercises.filter((item) => !item.rig)) {
     it(`preserves limb lengths and finite coordinates for ${exercise.name}`, () => {
       for (let step = 0; step <= 100; step++) {
         const geometry = exerciseGeometry(exercise, step / 100);
@@ -38,7 +38,8 @@ describe("exercise matching", () => {
   it("normalizes explicit aliases and known suffixes without guessing variants", () => {
     expect(findExercise({ name: "  LYING-leg  curl (Back-off Set) " }, true)?.id).toBe("lying-leg-curl");
     expect(findExercise({ name: "Beinbeuger liegend Top" }, true)?.id).toBe("lying-leg-curl");
-    expect(findExercise({ name: "Beinbeuger sitzend" }, true)).toBeNull();
+    expect(findExercise({ name: "Beinbeuger sitzend" }, true)?.id).toBe("seated-leg-curl");
+    expect(findExercise({ name: "Beinbeuger stehend" }, true)).toBeNull();
     expect(findExercise({ name: "Beinbeuger" }, true)).toBeNull();
     expect(findExercise({ id: "unknown", name: "Beinstrecker" }, true)).toBeNull();
     expect(findExercise({ id: "leg-extension", name: "unknown" }, true)?.id).toBe("leg-extension");

@@ -9,7 +9,8 @@ hyphenated ID, German and English names, aliases, a movement pattern, muscle
 groups and equipment categories. Descriptions, variants, muscle focus and
 visualization references are optional. Variants have bilingual names and
 aliases, IDs unique within their exercise, and descriptions of mechanical
-differences and load and repetition conventions. A variant's identity is the
+differences and load and repetition conventions. A variant may name its own
+`visualization_id`; share its parent's movement only if device and motion match. A variant's identity is the
 pair of exercise and variant IDs; it must not be collapsed into its parent.
 Muscle focus identifies an emphasis within a muscle group, not exclusive
 recruitment or a separate set count.
