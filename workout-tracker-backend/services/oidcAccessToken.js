@@ -17,6 +17,7 @@ let jwksCache;
 function getOidcResourceConfig(env = process.env) {
   const issuer = env.METRICCORE_OIDC_ISSUER;
   const audience = env.METRICCORE_OIDC_AUDIENCE;
+  const jwksUri = env.METRICCORE_OIDC_JWKS_URI;
   const clientId = env.METRICCORE_OIDC_CLIENT_ID || null;
   const allowedGroups = new Set(
     (env.OIDC_ALLOWED_GROUPS || "").split(",").map((group) => group.trim()).filter(Boolean),
@@ -24,13 +25,14 @@ function getOidcResourceConfig(env = process.env) {
   const adminGroups = new Set(
     (env.OIDC_ADMIN_GROUPS || "").split(",").map((group) => group.trim()).filter(Boolean),
   );
-  if (!issuer || !audience || allowedGroups.size === 0) return null;
+  if (!issuer || !audience || !jwksUri || allowedGroups.size === 0) return null;
   try {
     const url = new URL(issuer);
     if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
       return null;
     }
     if (url.username || url.password || url.search || url.hash) return null;
+    validateRequestUrl(jwksUri, url.origin);
     const resourceUrl = new URL(audience);
     if (resourceUrl.protocol !== "https:" &&
         resourceUrl.hostname !== "localhost" && resourceUrl.hostname !== "127.0.0.1") {
@@ -40,7 +42,7 @@ function getOidcResourceConfig(env = process.env) {
   } catch {
     return null;
   }
-  return { issuer, audience, clientId, allowedGroups, adminGroups };
+  return { issuer, audience, jwksUri: new URL(jwksUri).href, clientId, allowedGroups, adminGroups };
 }
 
 function getProtectedResourceMetadata(env = process.env) {
@@ -93,14 +95,8 @@ function validateRequestUrl(url, expectedOrigin) {
   return requestUrl;
 }
 
-async function fetchJson(url, expectedOrigin) {
-  const requestUrl = validateRequestUrl(url, expectedOrigin);
-  const pathname = requestUrl.pathname.split("/")
-    .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
-    .join("/");
-  const query = Array.from(requestUrl.searchParams, ([key, value]) =>
-    `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&");
-  const response = await fetch(`${expectedOrigin}${pathname}${query ? `?${query}` : ""}`, {
+async function fetchJson(url) {
+  const response = await fetch(url, {
     signal: AbortSignal.timeout(5000),
     redirect: "error",
   });
@@ -109,27 +105,33 @@ async function fetchJson(url, expectedOrigin) {
 }
 
 async function getDiscovery(config, now = Date.now()) {
-  if (discoveryCache?.issuer === config.issuer && discoveryCache.expiresAt > now) {
+  if (discoveryCache?.issuer === config.issuer &&
+      discoveryCache.jwksUri === config.jwksUri && discoveryCache.expiresAt > now) {
     return discoveryCache.value;
   }
   const issuerUrl = new URL(config.issuer);
   const discoveryUrl = `${issuerUrl.href.replace(/\/$/, "")}/.well-known/openid-configuration`;
-  const metadata = await fetchJson(discoveryUrl, issuerUrl.origin);
+  const metadata = await fetchJson(discoveryUrl);
   if (metadata.issuer !== config.issuer || typeof metadata.jwks_uri !== "string") {
     throw new Error("OIDC discovery issuer or JWKS URI is invalid");
   }
-  metadata.jwks_uri = validateRequestUrl(metadata.jwks_uri, issuerUrl.origin).href;
-  discoveryCache = { issuer: config.issuer, value: metadata, expiresAt: now + DISCOVERY_CACHE_MS };
+  const discoveredJwksUri = validateRequestUrl(metadata.jwks_uri, issuerUrl.origin).href;
+  if (discoveredJwksUri !== config.jwksUri) {
+    throw new Error("OIDC discovery JWKS URI does not match the configured JWKS URI");
+  }
+  discoveryCache = {
+    issuer: config.issuer, jwksUri: config.jwksUri, value: metadata, expiresAt: now + DISCOVERY_CACHE_MS,
+  };
   jwksCache = null;
   return metadata;
 }
 
 async function getSigningKey(config, keyId, algorithm, now = Date.now()) {
-  const metadata = await getDiscovery(config, now);
-  if (!jwksCache || jwksCache.uri !== metadata.jwks_uri || jwksCache.expiresAt <= now) {
-    const jwks = await fetchJson(metadata.jwks_uri, new URL(config.issuer).origin);
+  await getDiscovery(config, now);
+  if (!jwksCache || jwksCache.uri !== config.jwksUri || jwksCache.expiresAt <= now) {
+    const jwks = await fetchJson(config.jwksUri);
     if (!Array.isArray(jwks.keys)) throw new Error("OIDC JWKS response is invalid");
-    jwksCache = { uri: metadata.jwks_uri, keys: jwks.keys, expiresAt: now + DISCOVERY_CACHE_MS };
+    jwksCache = { uri: config.jwksUri, keys: jwks.keys, expiresAt: now + DISCOVERY_CACHE_MS };
   }
   const matches = jwksCache.keys.filter((key) =>
     key.kid === keyId &&

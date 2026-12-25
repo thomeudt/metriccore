@@ -22,6 +22,7 @@ describe("OIDC browser authorization code flow", () => {
   let pair;
   const envKeys = [
     "METRICCORE_OIDC_ISSUER",
+    "METRICCORE_OIDC_JWKS_URI",
     "METRICCORE_OIDC_AUDIENCE",
     "OIDC_ALLOWED_GROUPS",
     "OIDC_ADMIN_GROUPS",
@@ -38,6 +39,7 @@ describe("OIDC browser authorization code flow", () => {
     for (const key of envKeys) delete process.env[key];
     Object.assign(process.env, {
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
       METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
       OIDC_ALLOWED_GROUPS: "metriccore-users",
       METRICCORE_OIDC_CLIENT_ID: "metriccore-web",

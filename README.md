@@ -129,6 +129,7 @@ Auth / access control:
 - `ALLOW_ALL_IN_DEV` - set to `1` to bypass the allowlist in dev (token still must be valid)
 - `GOOGLE_AUTH_ENABLED` - set to `false` to disable the existing Google bearer-token path (default: enabled for transition)
 - `METRICCORE_OIDC_ISSUER` - exact OIDC issuer URI used for discovery and token `iss` validation; the discovered JWKS URI must use the same origin
+- `METRICCORE_OIDC_JWKS_URI` - required exact `jwks_uri` from the issuer's discovery document; must use the issuer's origin and HTTPS (HTTP is permitted for localhost/127.0.0.1 only). Configure this before deploying; otherwise OIDC authentication is disabled.
 - `METRICCORE_OIDC_AUDIENCE` - exact MetricCore resource URI; the access token `aud` must contain this value
 - `METRICCORE_OIDC_DIAGNOSTICS` - set to `true` temporarily to log fixed access-token rejection categories without tokens or claims; omit or set `false` after troubleshooting
 - `OIDC_ALLOWED_GROUPS` - comma-separated exact group names; the signed token must contain at least one in its `groups` claim
@@ -164,7 +165,7 @@ METRICCORE_DEFAULT_PLAN_ID=hybrid_gym-and-bike
 
 ### OIDC resource-server contract for MCP
 
-When all three `METRICCORE_OIDC_ISSUER`, `METRICCORE_OIDC_AUDIENCE`, and
+When `METRICCORE_OIDC_ISSUER`, `METRICCORE_OIDC_AUDIENCE`, `METRICCORE_OIDC_JWKS_URI`, and
 `OIDC_ALLOWED_GROUPS` settings are present, MetricCore acts as an OAuth resource
 server for user-delegated access tokens:
 
@@ -172,7 +173,8 @@ server for user-delegated access tokens:
   the configured authorization server, resource URI, and supported scopes. For
   a resource URI with a path, the corresponding path-suffixed metadata URL is
   also served.
-- MetricCore fetches the issuer's OIDC discovery document and JWKS, then validates
+- MetricCore fetches the issuer's OIDC discovery document, verifies its JWKS URI
+  matches the configured URI, and fetches the JWKS from that configured URI. It validates
   the signature (RS256 or ES256), exact issuer, resource audience, expiry/not-before,
   signed `client_id`, and required scope. `GET`/`HEAD` require `metriccore:read`;
   other methods require `metriccore:write`. Intervals routes instead require

@@ -80,6 +80,7 @@ describe("identity migration foundations", () => {
     const config = getOidcResourceConfig({
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
       METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
       OIDC_ALLOWED_GROUPS: "metriccore-users",
     });
 
@@ -88,6 +89,7 @@ describe("identity migration foundations", () => {
     expect(getProtectedResourceMetadataUrl(getOidcResourceConfig({
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
       METRICCORE_OIDC_AUDIENCE: "http://api.example/metriccore",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
       OIDC_ALLOWED_GROUPS: "metriccore-users",
     }))).toBeNull();
   });
@@ -102,6 +104,7 @@ describe("identity migration foundations", () => {
     const config = getOidcResourceConfig({
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
       METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
       OIDC_ALLOWED_GROUPS: "metriccore-users",
     });
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
@@ -114,6 +117,38 @@ describe("identity migration foundations", () => {
 
     await expect(getDiscovery(config)).rejects.toThrow("configured issuer origin");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("rejects a same-origin JWKS URI not explicitly configured", async () => {
+    const config = getOidcResourceConfig({
+      METRICCORE_OIDC_ISSUER: "https://issuer.example",
+      METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
+      OIDC_ALLOWED_GROUPS: "metriccore-users",
+    });
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ issuer: config.issuer, jwks_uri: "https://issuer.example/admin" }),
+    });
+    await expect(getDiscovery(config)).rejects.toThrow("does not match the configured JWKS URI");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("revalidates cached discovery when the configured JWKS URI changes", async () => {
+    const config = getOidcResourceConfig({
+      METRICCORE_OIDC_ISSUER: "https://issuer.example",
+      METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
+      OIDC_ALLOWED_GROUPS: "metriccore-users",
+    });
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ issuer: config.issuer, jwks_uri: config.jwksUri }),
+    });
+    await expect(getDiscovery(config)).resolves.toMatchObject({ jwks_uri: config.jwksUri });
+    await expect(getDiscovery({ ...config, jwksUri: "https://issuer.example/other" }))
+      .rejects.toThrow("does not match the configured JWKS URI");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   test("assigns ADMIN only from an exact configured group", () => {
@@ -233,6 +268,7 @@ describe("identity migration foundations", () => {
     const config = getOidcResourceConfig({
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
       METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/keys%2Fgroup/jwks?key=a%2Fb&key=x+y",
       OIDC_ALLOWED_GROUPS: "metriccore-users,admins",
     });
     const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async (url) => ({
@@ -296,7 +332,7 @@ describe("identity migration foundations", () => {
     expect(global.fetch).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "https://issuer.example/keys%2Fgroup/jwks?key=a%2Fb&key=x%20y",
+      "https://issuer.example/keys%2Fgroup/jwks?key=a%2Fb&key=x+y",
       expect.objectContaining({ redirect: "error" }),
     );
   });
@@ -307,6 +343,7 @@ describe("identity migration foundations", () => {
     const config = getOidcResourceConfig({
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
       METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
       OIDC_ALLOWED_GROUPS: "metriccore-users",
     });
     jest.spyOn(global, "fetch").mockImplementation(async (url) => ({
@@ -347,6 +384,7 @@ describe("identity migration foundations", () => {
       const config = getOidcResourceConfig({
         METRICCORE_OIDC_ISSUER: "https://issuer.example",
         METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
+        METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
         OIDC_ALLOWED_GROUPS: "allowed",
       });
       jest.spyOn(global, "fetch").mockImplementation(async (url) => ({
@@ -389,7 +427,7 @@ describe("identity migration foundations", () => {
     expect(getRequiredScope(method, `/api/coach${suffix}`)).toBe(scope);
   });
 
-  test("requires explicit issuer, audience, and group allowlist configuration", () => {
+  test("requires explicit issuer, audience, JWKS URI, and group allowlist configuration", () => {
     expect(getOidcResourceConfig({})).toBeNull();
     const config = {
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
@@ -397,8 +435,14 @@ describe("identity migration foundations", () => {
     };
     expect(getOidcResourceConfig(config)).toBeNull();
     expect(getProtectedResourceMetadata(config)).toBeNull();
+    expect(getOidcResourceConfig({ ...config, OIDC_ALLOWED_GROUPS: "metriccore-users" })).toBeNull();
+    expect(getOidcResourceConfig({
+      ...config, OIDC_ALLOWED_GROUPS: "metriccore-users",
+      METRICCORE_OIDC_JWKS_URI: "https://other.example/jwks",
+    })).toBeNull();
     expect(getProtectedResourceMetadata({
       ...config,
+      METRICCORE_OIDC_JWKS_URI: "https://issuer.example/jwks",
       OIDC_ALLOWED_GROUPS: "metriccore-users",
     })).toEqual({
       resource: config.METRICCORE_OIDC_AUDIENCE,

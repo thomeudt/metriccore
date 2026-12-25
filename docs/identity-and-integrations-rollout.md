@@ -120,7 +120,11 @@ The configured issuer (`METRICCORE_OIDC_ISSUER` and MCP `OIDC_ISSUER`) must
 exactly match the `issuer` returned by Pocket ID discovery, not merely its host.
 Use Pocket ID's displayed **Discovery URL** and verify it at
 `https://<POCKET_ID_HOST>/.well-known/openid-configuration`; do not guess an
-issuer path.
+issuer path. Set `METRICCORE_OIDC_JWKS_URI` to the exact `jwks_uri` from that
+document before deploying this version. It must use the issuer's origin and
+HTTPS (HTTP is allowed only on localhost/127.0.0.1). OIDC authentication is
+disabled when the setting is missing or invalid, or when discovery advertises a
+different JWKS URI.
 
 ### Register separate browser and MCP clients
 
@@ -164,6 +168,7 @@ secret/configuration system, not committed to `.env` files:
 | MetricCore setting | Operator value |
 | --- | --- |
 | `METRICCORE_OIDC_ISSUER` | Exact Pocket ID discovery `issuer` |
+| `METRICCORE_OIDC_JWKS_URI` | Exact Pocket ID discovery `jwks_uri`, on the issuer origin |
 | `METRICCORE_OIDC_AUDIENCE` | Exact registered resource URI |
 | `OIDC_ALLOWED_GROUPS` | Comma-separated exact eligible group names |
 | `OIDC_ADMIN_GROUPS` | Optional comma-separated exact admin groups |
