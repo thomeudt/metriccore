@@ -55,6 +55,12 @@ function workingSet(item) {
   return { exercise: text(set.exercise), reps, load_kg: load, rir: number(set.RIR) ?? text(set.RIR) };
 }
 
+function hasRideObservation(row) {
+  const ride = object(row.data.ride);
+  return ride.done === true || ["duration_min", "NP_W", "avg_HR", "RPE", "HR_drift_pct", "HF_drift_pct"]
+    .some((field) => ride[field] != null && ride[field] !== "" && ride[field] !== 0);
+}
+
 function strength(rows, date, from, excludedDates) {
   const sessions = rows.flatMap((row) => {
     const gym = object(row.data.gym);
@@ -75,7 +81,8 @@ function strength(rows, date, from, excludedDates) {
     const start = weekStart(session.date);
     const item = weekly.get(start) || { week_start: start, recorded_sessions: 0, completed_sets: 0, working_sets: null, incomplete_sessions: 0, exercises: Object.create(null) };
     item.recorded_sessions++;
-    if (session.completed_sets === null || session.incomplete_sets > 0 || session.sets_truncated) item.incomplete_sessions++;
+    if (session.completed_sets === null || session.incomplete_sets > 0 || session.sets_truncated ||
+        session.sets.some((set) => !set.exercise)) item.incomplete_sessions++;
     item.completed_sets += session.completed_sets ?? 0;
     for (const set of session.sets) {
       if (set.exercise) item.exercises[set.exercise] = (item.exercises[set.exercise] || 0) + 1;
@@ -89,7 +96,8 @@ function strength(rows, date, from, excludedDates) {
       const previous = session.session_type
         ? sessions.slice(index + 1).find((candidate) => candidate.session_type === session.session_type)
         : null;
-      const progression = previous ? [...new Set(session.sets.map((set) => set.exercise).filter(Boolean))]
+      const progression = previous && !session.sets_truncated && !previous.sets_truncated
+        ? [...new Set(session.sets.map((set) => set.exercise).filter(Boolean))]
         .flatMap((exercise) => {
           const current = session.sets.filter((set) => set.exercise === exercise).at(-1);
           const prior = previous.sets.filter((set) => set.exercise === exercise).at(-1);
@@ -104,7 +112,7 @@ function strength(rows, date, from, excludedDates) {
     sessions_truncated: sessions.length > 10,
     weekly: [...weekly.values()].map((item) => {
       const end = addDays(item.week_start, 6);
-      const excluded = excludedDates.filter((day) => day >= item.week_start && day <= end).length;
+      const excluded = new Set(excludedDates.filter((day) => day >= item.week_start && day <= end)).size;
       return {
         ...item, coverage_from: item.week_start < from ? from : item.week_start,
         coverage_to: end > date ? date : end, excluded_ambiguous_dates: excluded,
@@ -116,16 +124,18 @@ function strength(rows, date, from, excludedDates) {
 
 function strategy(plan, date, end) {
   if (!plan) return { plan_id: null, revision: null, snapshot_created_at: null, template: null,
-    phase: null, targets: { ftp_w: null, weight_kg: null, body_comp: null }, priorities: null, constraints: null,
+    text: null, phase: null, targets: { ftp_w: null, weight_kg: null, body_comp: null }, priorities: null, constraints: null,
     milestones: [], competitions: [], overrides: [], weekly_expectations: [] };
   const data = object(plan.data), training = object(data.training), goals = object(data.goals);
   const template = object(data.meta).template === true;
+  const neutralTemplate = template && (plan.version == null || plan.version <= 1);
   const context = buildPlanContextForUserAndDate(plan, date);
   const phase = object(context?.macro_phase);
   const phaseRange = parsePhaseRange(context?.macro_phase);
-  const events = (items) => (Array.isArray(items) ? items : []).filter((item) =>
+  const events = (items, includeTargets = false) => (Array.isArray(items) ? items : []).filter((item) =>
     validDate(item?.date) && item.date >= date).sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 10).map((item) => ({ date: item.date, label: text(item.label ?? item.name), sport: text(item.sport) }));
+    .slice(0, 10).map((item) => ({ date: item.date, label: text(item.label ?? item.name), sport: text(item.sport),
+      ...(includeTargets ? { targets: item.targets ?? null } : {}) }));
   const overrides = (Array.isArray(training.microcycle_overrides) ? training.microcycle_overrides : [])
     .filter((item) => validDate(item?.start_date) && validDate(item?.end_date) &&
       item.start_date <= end && item.end_date >= date)
@@ -140,20 +150,20 @@ function strategy(plan, date, end) {
   }
   return {
     plan_id: plan.id ?? null, revision: plan.version ?? null, snapshot_created_at: plan.created_at ?? null,
-    template,
+    template, text: text(data.strategy),
     phase: context?.macro_phase ? {
       id: text(phase.phase_id), name: text(phase.name), start_date: phaseRange?.start ?? null,
       end_date: phaseRange?.end ?? null, focus: Array.isArray(phase.focus) ? phase.focus.map(text).filter(Boolean).slice(0, 20) : [],
       progress: validDate(phaseRange?.start) && validDate(phaseRange?.end)
         ? phaseProgress({ start_date: phaseRange.start, end_date: phaseRange.end }, date) : null,
     } : null,
-    targets: { ftp_w: template ? null : number(context?.ftp_target),
-      weight_kg: template ? null : number(context?.long_term_weight_goal_kg ?? context?.body_comp_goal?.target_weight_kg),
-      body_comp: template ? null : (context?.body_comp_goal ?? null) },
-    priorities: template ? null : (object(object(goals.performance).gym).priority_muscle_groups ?? null),
-    constraints: template ? null : (data.constraints ?? null),
-    milestones: template ? [] : events(goals.milestones),
-    competitions: template ? [] : events(object(goals.performance).competitions),
+    targets: { ftp_w: neutralTemplate ? null : number(context?.ftp_target),
+      weight_kg: neutralTemplate ? null : number(context?.long_term_weight_goal_kg ?? context?.body_comp_goal?.target_weight_kg),
+      body_comp: neutralTemplate ? null : (context?.body_comp_goal ?? null) },
+    priorities: neutralTemplate ? null : (object(object(goals.performance).gym).priority_muscle_groups ?? null),
+    constraints: neutralTemplate ? null : (data.constraints ?? null),
+    milestones: neutralTemplate ? [] : events(goals.milestones, true),
+    competitions: neutralTemplate ? [] : events(object(goals.performance).competitions),
     overrides, weekly_expectations: weekly,
   };
 }
@@ -232,7 +242,7 @@ async function buildCoachingContext(db, userId, date, historyDays, planningDays,
   ].sort((a, b) => b.date.localeCompare(a.date));
   const readiness = {
     sleep_h: latest(rows, date, (data) => boundedNumber(data.sleep_h, 0, 24)),
-    stress: latest(rows, date, (data) => text(data.stress)),
+    stress: latest(rows, date, (data) => number(data.stress) ?? text(data.stress)),
     energy: observation("energy"), soreness: observation("soreness"), discomfort: observation("discomfort"),
     weight_kg: weights[0] ? { ...weights[0], age_days: daysBetween(weights[0].date, date) } : null,
     recent_weights: includeActuals ? weights.slice(0, 10) : null,
@@ -248,6 +258,7 @@ async function buildCoachingContext(db, userId, date, historyDays, planningDays,
   for (let day = date; day <= end; day = addDays(day, 1)) {
     if (!upcoming.some((item) => item.date === day) && !invalidRecords.some((item) => item.source === "daily_plan" && item.date === day)) missing.push(day);
   }
+  const rides = rows.filter(hasRideObservation);
   return {
     as_of: date, history: { from, to: date }, planning_horizon: { from: date, to: end },
     strategy: strategy(plan, date, end), readiness,
@@ -261,7 +272,7 @@ async function buildCoachingContext(db, userId, date, historyDays, planningDays,
         working_ftp: boundedNumber(ftpRows[0].working_ftp, Number.MIN_VALUE),
         updated_at: ftpRows[0].updated_at ?? null,
       } : { reference_ftp: null, working_ftp: null, updated_at: null },
-      manual_observations: includeActuals ? rows.filter((row) => row.data.ride && typeof row.data.ride === "object")
+      manual_observations: includeActuals ? rides
         .slice(0, 10).map((row) => {
           const ride = object(row.data.ride);
           return { date: row.date, record_id: row.id, done: ride.done ?? null,
@@ -275,7 +286,7 @@ async function buildCoachingContext(db, userId, date, historyDays, planningDays,
       invalid_records: invalidRecords.slice(0, 100), invalid_records_truncated: invalidRecords.length > 100,
       invalid_observations: invalidObservations.slice(0, 100), invalid_observations_truncated: invalidObservations.length > 100,
       manual_observations_truncated: includeActuals
-        ? rows.filter((row) => row.data.ride && typeof row.data.ride === "object").length > 10 : null,
+        ? rides.length > 10 : null,
       actuals_excluded_for_historical_reference: !includeActuals,
       history_records: includeActuals ? rawActuals.length : null, usable_records: includeActuals ? rows.length : null,
       measurements_truncated: includeActuals ? measurementRows.length > 500 : null,
@@ -284,7 +295,7 @@ async function buildCoachingContext(db, userId, date, historyDays, planningDays,
         "Duplicate dates are excluded from observations and aggregates.",
         "Only explicitly completed gym sessions and sets with positive reps and recorded nonnegative load are counted. The model does not reliably distinguish warm-up from working sets.",
         "Exercise names are not mapped to muscle groups; matching session types requires an exact name.",
-        "Progression compares only the last completed logged set for exactly matching exercise and session names, not equivalent effort.",
+        "Progression compares only the last completed logged set for exactly matching exercise and session names, not equivalent effort, and is omitted for truncated sessions.",
         "Counts cover the requested date range only, not necessarily complete calendar weeks.",
         "Plan, FTP, and weekly template reflect currently stored data, not a reconstructed historical snapshot.",
         "For historical reference dates, MetricCore actuals and measurements are excluded because their recording or editing times cannot be reliably reconstructed.",

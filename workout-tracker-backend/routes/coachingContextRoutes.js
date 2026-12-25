@@ -24,8 +24,9 @@ module.exports = function createCoachingContextRouter(db, now = () => new Date()
       if (error instanceof RangeError) return res.status(400).json({ error: "Invalid IANA timezone." });
       throw error;
     }
+    if (date > today) return res.status(400).json({ error: "Reference date cannot be in the future." });
     try {
-      return res.json(await buildCoachingContext(db, user.userId, date, Number(history), Number(planning), date >= today));
+      return res.json(await buildCoachingContext(db, user.userId, date, Number(history), Number(planning), date === today));
     } catch (error) {
       if (error.status === 413) return res.status(413).json({ error: error.message });
       console.error("[COACHING CONTEXT] Could not load context:", error.message);

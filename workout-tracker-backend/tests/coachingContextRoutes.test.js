@@ -83,6 +83,7 @@ test("reports no active phase when the stored macrocycle has expired", async () 
   const response = await get().expect(200);
   expect(response.body.strategy.phase).toBeNull();
   expect(response.body.strategy.plan_id).toBe("expired");
+  expect(response.body.strategy.text).toBeNull();
 });
 
 test("excludes unversioned actuals and measurements for historical dates using the requested timezone", async () => {
@@ -131,4 +132,87 @@ test("rejects invalid dates and unbounded ranges", async () => {
   await request(app).get("/api/training/coaching-context").set("X-Test-User", "a")
     .query({ date: "2026-03-15", history_days: 91, planning_days: 7 }).expect(400);
   await request(app).get("/api/training/coaching-context").expect(401);
+});
+
+test("rejects future references using the requested timezone", async () => {
+  await actual("a", "2026-03-16", { morning_weight_kg: 80, ride: { done: true } });
+  const boundaryApp = express();
+  boundaryApp.use(createRouter(db, () => new Date("2026-03-16T00:30:00Z")));
+  const read = (timezone) => request(boundaryApp).get("/api/training/coaching-context")
+    .set("X-Test-User", "a").query({ date: "2026-03-16", history_days: 28, planning_days: 7, timezone });
+  await read("America/Los_Angeles").expect(400);
+  const today = await read("Europe/Berlin").expect(200);
+  expect(today.body.readiness.weight_kg.value).toBe(80);
+  expect(today.body.cycling.manual_observations[0].done).toBe(true);
+});
+
+test("marks unnamed sets as incomplete and counts each ambiguous date once", async () => {
+  await actual("a", "2026-03-14", { gym: { done: true, sets: [{ reps: 8, load: 60 }] } });
+  const unnamed = await get().expect(200);
+  expect(unnamed.body.strength.weekly[0]).toMatchObject({
+    completed_sets: 1, incomplete_sessions: 1, exercises: {}, exercise_counts_complete: false,
+  });
+  await actual("a", "2026-03-13", {});
+  await run("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["a", "2026-03-13", "{"]);
+  const response = await get().expect(200);
+  expect(response.body.strength.weekly[0]).toMatchObject({
+    completed_sets: 1, incomplete_sessions: 1, exercises: {},
+    excluded_ambiguous_dates: 1, exercise_counts_complete: false,
+  });
+});
+
+test("omits progression when either comparable session has truncated sets", async () => {
+  const sets = (count, finalReps) => Array.from({ length: count }, (_, index) =>
+    ({ exercise: "Row", reps: index === count - 1 ? finalReps : 8, load: 60 }));
+  await actual("a", "2026-03-15", { gym: { done: true, session_type: "Upper", sets: sets(51, 10) } });
+  await actual("a", "2026-03-14", { gym: { done: true, session_type: "Upper", sets: sets(1, 8) } });
+  await actual("a", "2026-03-13", { gym: { done: true, session_type: "Upper", sets: sets(51, 10) } });
+  const response = await get().expect(200);
+  expect(response.body.strength.recent_sessions.map((session) => session.progression)).toEqual([[], [], []]);
+  expect(response.body.strength.recent_sessions[0]).toMatchObject({ completed_sets: 51, sets_truncated: true });
+});
+
+test("includes edited template goals, milestone targets and bounded strategy text", async () => {
+  await run("CREATE TABLE user_settings(user_id TEXT PRIMARY KEY, plan_id TEXT)");
+  await run("CREATE TABLE masterplan_versions(user_id TEXT, plan_id TEXT, version INTEGER, created_at TEXT, snapshot TEXT)");
+  const plan = { id: "starter", data: {
+    meta: { template: true }, strategy: "x".repeat(501), constraints: { days: 3 },
+    goals: { long_term_weight_goal_kg: 75, milestones: [
+      { date: "2026-04-01", label: "Goal", targets: { weight_kg: 75, waist_cm: [70, 80] } },
+    ], performance: { bike: { ftp_target_W: 260 }, competitions: [{ date: "2026-05-01", name: "Race" }] } },
+    training: { macrocycle: [] },
+  } };
+  await run("INSERT INTO user_settings VALUES('a','starter')");
+  await run("INSERT INTO masterplan_versions VALUES(?,?,?,?,?)", ["a", "starter", 1, "2026-03-01", JSON.stringify(plan)]);
+  const starter = await get().expect(200);
+  expect(starter.body.strategy.targets.ftp_w).toBeNull();
+  await run("INSERT INTO masterplan_versions VALUES(?,?,?,?,?)", ["a", "starter", 2, "2026-03-02", JSON.stringify(plan)]);
+  const response = await get().expect(200);
+  expect(response.body.strategy).toMatchObject({
+    template: true, text: "x".repeat(500), targets: { ftp_w: 260, weight_kg: 75 },
+    constraints: { days: 3 }, milestones: [{ label: "Goal", targets: { weight_kg: 75, waist_cm: [70, 80] } }],
+    competitions: [{ label: "Race" }],
+  });
+});
+
+test("keeps numeric and text stress and excludes placeholder rides before limiting", async () => {
+  for (let day = 15; day >= 5; day--) {
+    await actual("a", `2026-03-${String(day).padStart(2, "0")}`, {
+      ...(day === 15 ? { stress: 0 } : {}),
+      ride: { done: false, duration_min: 0, NP_W: 0, avg_HR: 0, RPE: 0, HF_drift_pct: 0 },
+    });
+  }
+  await actual("a", "2026-03-04", { stress: "high", ride: { done: true, duration_min: 60 } });
+  const response = await get().expect(200);
+  expect(response.body.readiness.stress).toMatchObject({ value: 0, date: "2026-03-15" });
+  expect(response.body.cycling.manual_observations).toHaveLength(1);
+  expect(response.body.cycling.manual_observations[0]).toMatchObject({ date: "2026-03-04", duration_min: 60 });
+  expect(response.body.data_quality.manual_observations_truncated).toBe(false);
+  await run("UPDATE actuals SET data = ? WHERE date = ?", [JSON.stringify({ stress: "high" }), "2026-03-15"]);
+  expect((await get().expect(200)).body.readiness.stress.value).toBe("high");
+  await run("UPDATE actuals SET data = ? WHERE date >= ? AND date <= ?",
+    [JSON.stringify({ ride: { done: true } }), "2026-03-05", "2026-03-14"]);
+  const truncated = await get().expect(200);
+  expect(truncated.body.cycling.manual_observations).toHaveLength(10);
+  expect(truncated.body.data_quality.manual_observations_truncated).toBe(true);
 });

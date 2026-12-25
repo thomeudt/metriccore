@@ -1650,14 +1650,15 @@ paths:
         Reads training and plan data without initializing a masterplan or changing
         training data. For historical reference dates, actuals and measurements
         are excluded because recording and update times cannot be reconstructed
-        reliably. Current plans and FTP are not historical snapshots.
+        reliably. Future reference dates are rejected. Current plans and FTP are
+        not historical snapshots.
       x-required-scope: metriccore:read
       parameters:
         - name: date
           in: query
           required: true
           schema: { type: string, format: date }
-          description: Reference date from 1900-01-01 through 9999-12-15.
+          description: Reference date from 1900-01-01 through today in the requested timezone, and no later than 9999-12-15.
         - name: history_days
           in: query
           required: true
@@ -1668,7 +1669,7 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 14 }
         - name: timezone
           in: query
-          description: IANA timezone used to determine whether the reference date is historical; defaults to the server timezone.
+          description: IANA timezone used to determine the current date; defaults to the server timezone.
           schema: { type: string, example: Europe/Berlin }
       responses:
         '200':
@@ -1682,7 +1683,7 @@ paths:
                   as_of: { type: string, format: date }
                   history: { type: object, required: [from, to], properties: { from: { type: string, format: date }, to: { type: string, format: date } } }
                   planning_horizon: { type: object, required: [from, to], properties: { from: { type: string, format: date }, to: { type: string, format: date } } }
-                  strategy: { type: object, description: Current plan phase, targets, overrides, and weekly-template expectations. }
+                  strategy: { type: object, description: Current plan text (up to 500 characters), phase, targets, overrides, and weekly-template expectations. }
                   readiness: { type: object, description: Dated observations; missing observations are null. }
                   cycling: { type: object, description: Planner FTP and separately reported manual observations. }
                   strength: { type: object, description: Completed sessions and weekly counts; unavailable historical values are null. }
