@@ -96,6 +96,28 @@ test("rejects malformed, mismatched and out-of-range data", async () => {
   await get("/" + plan.date).expect(200, { plan: null, revision: 0 });
 });
 
+test("validates new numeric targets and preserves unchanged legacy targets", async () => {
+  for (const targets of [
+    { ...plan.ride.targets, duration_min: -1 },
+    { ...plan.ride.targets, NP_W: -1 },
+    { ...plan.ride.targets, RPE: 11 },
+  ]) await put({ ...plan, ride: { ...plan.ride, targets } }).expect(400);
+  await put({ ...plan, nutrition: { ...plan.nutrition,
+    day_targets: { ...plan.nutrition.day_targets, protein_g: -1 } } }).expect(400);
+  const zero = { ...plan, ride: { ...plan.ride, targets: {
+    ...plan.ride.targets, duration_min: 0, NP_W: 0, cadence_rpm: 0, RPE: 0,
+  } } };
+  await put(zero).expect(200);
+  const legacy = { ...plan, ride: { ...plan.ride, targets: { ...plan.ride.targets, RPE: 15 } } };
+  await new Promise((resolve, reject) => db.run(
+    "UPDATE daily_plans SET data = ? WHERE user_id = ? AND date = ?",
+    [JSON.stringify(legacy), "one", plan.date], (error) => error ? reject(error) : resolve()));
+  await put({ ...legacy, plan_notes: "kept" }).expect(200);
+  await put({ ...legacy, ride: { ...legacy.ride, targets: { ...legacy.ride.targets, RPE: 16 } } }).expect(400);
+  await get("/" + plan.date).expect(200).expect(({ body }) =>
+    expect(body.plan).toMatchObject({ plan_notes: "kept", ride: { targets: { RPE: 15 } } }));
+});
+
 test("rejects unambiguous combined set types but accepts separate targets", async () => {
   const target = plan.gym.targets[0];
   for (const combined of [

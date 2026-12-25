@@ -1,0 +1,64 @@
+const express = require("express");
+const sqlite3 = require("sqlite3");
+const { promisify } = require("node:util");
+const { execFile } = require("node:child_process");
+const { mkdtempSync, unlinkSync, rmdirSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const path = require("node:path");
+
+test("the real MCP client interoperates with the isolated MetricCore API", async () => {
+  if (!process.env.MCP_REPO) throw new Error("MCP_REPO must point to a built Zwift-MCP checkout.");
+  const dir = mkdtempSync(path.join(tmpdir(), "metriccore-contract-"));
+  const file = path.join(dir, "test.sqlite");
+  const db = new sqlite3.Database(file);
+  db.configure("busyTimeout", 5000);
+  let listener;
+  try {
+    await promisify(db.exec.bind(db))(
+      "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT NOT NULL, data TEXT NOT NULL)",
+    );
+    jest.doMock("../db/connection", () => db);
+    jest.doMock("../config/auth", () => ({
+      requireUser: async (req, res) => {
+        const token = req.get("authorization");
+        if (token === "Bearer contract-user-a") return { userId: "contract-user-a" };
+        if (token === "Bearer contract-user-b") return { userId: "contract-user-b" };
+        res.sendStatus(401);
+        return null;
+      },
+      requireCsrf: async () => true,
+    }));
+    jest.doMock("dotenv", () => ({ config: () => ({ parsed: {} }) }));
+    jest.doMock("../services/openaiClient", () => ({}));
+    let app;
+    const originalListen = express.application.listen;
+    const listen = jest.spyOn(express.application, "listen").mockImplementation(function () {
+      app = this;
+    });
+    try {
+      require("../server");
+    } finally {
+      listen.mockRestore();
+    }
+    listener = originalListen.call(app, 0, "127.0.0.1");
+    await new Promise((resolve, reject) => {
+      listener.once("listening", resolve);
+      listener.once("error", reject);
+    });
+    const address = listener.address();
+    const run = promisify(execFile);
+    const { stdout } = await run(process.execPath, [path.join(__dirname, "mcp-contract-client.mjs")], {
+      env: {
+        MCP_REPO: process.env.MCP_REPO,
+        CONTRACT_URL: `http://127.0.0.1:${address.port}`,
+      },
+      timeout: 15000,
+    });
+    expect(stdout.trim()).toBe("contract passed");
+  } finally {
+    if (listener) await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
+    await promisify(db.close.bind(db))();
+    unlinkSync(file);
+    rmdirSync(dir);
+  }
+}, 30000);

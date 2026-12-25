@@ -8,6 +8,7 @@ export function useDraft({ postJson, putJson }) {
   const [data, setData] = useState(null);
   const [id, setId] = useState(null);
   const [saveState, setSaveState] = useState(null); // null | "saving" | "saved" | "error"
+  const [saveError, setSaveError] = useState("");
   const [saveRequests, setSaveRequests] = useState(0);
   const sessionRef = useRef(null); // { data, id, base, chain }
 
@@ -21,6 +22,7 @@ export function useDraft({ postJson, putJson }) {
     setData(nextData);
     setId(nextId);
     setSaveState(null);
+    setSaveError("");
   }, []);
 
   const close = useCallback(() => {
@@ -28,6 +30,7 @@ export function useDraft({ postJson, putJson }) {
     setData(null);
     setId(null);
     setSaveState(null);
+    setSaveError("");
   }, []);
 
   const isDirty = useCallback(() => {
@@ -47,7 +50,10 @@ export function useDraft({ postJson, putJson }) {
       if (session.conflict) throw new Error("Speicherkonflikt; Eintrag erneut laden.");
       const json = JSON.stringify(session.data);
       if (session.id && json === session.base) return;
-      if (isCurrent()) setSaveState("saving");
+      if (isCurrent()) {
+        setSaveState("saving");
+        setSaveError("");
+      }
       try {
         let result;
         if (session.id) {
@@ -66,7 +72,11 @@ export function useDraft({ postJson, putJson }) {
         if (isCurrent()) setSaveState("saved");
       } catch (e) {
         if (e?.status === 409) session.conflict = true;
-        if (isCurrent()) setSaveState(session.conflict ? "conflict" : "error");
+        if (isCurrent()) {
+          const field = e?.status === 400 && /^Invalid value at ([A-Za-z0-9._[\]]{1,100})$/.exec(e.message)?.[1];
+          setSaveError(field ? `Ungültiger Wert im Feld ${field}. Bitte korrigieren.` : "");
+          setSaveState(session.conflict ? "conflict" : "error");
+        }
         throw e;
       }
     });
@@ -105,5 +115,5 @@ export function useDraft({ postJson, putJson }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [isDirty]);
 
-  return { data, setData, id, saveState, open, close, isDirty, settle, save, requestSave };
+  return { data, setData, id, saveState, saveError, open, close, isDirty, settle, save, requestSave };
 }

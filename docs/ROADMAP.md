@@ -56,7 +56,7 @@ not deploy or access production data as part of this work.
   writes against an old backend; old clients retain their prior behavior.
 - Tests use synthetic databases, including concurrent SQLite connections.
 
-## 4. MCP contracts and cycling metrics — ready for review
+## 4. MCP contracts and cycling metrics — merged
 
 - Remove implicit FTP writes from profile and zones reads. Correct MCP tool
   annotations, including masterplan snapshot initialization on read and
@@ -69,11 +69,21 @@ not deploy or access production data as part of this work.
 - Tests use synthetic provider responses only; no live provider writes or
   production deployments were performed.
 
-## 5. Domain validation
+## 5. Domain validation — ready for review
 
-- Add semantic validation at write boundaries while retaining historical and
-  partially completed records and distinguishing missing from invalid values.
-- Add cross-repository API contract tests without changing public contracts.
+- Validate known actuals, daily-plan targets and measurements at write boundaries:
+  reject negative quantities, sleep outside 0–24 hours and RPE outside 0–10.
+  Keep missing and blank fields, zero placeholders and unchanged legacy values;
+  backup imports still restore historical data without numeric validation.
+- This intentionally rejects previously accepted invalid writes with HTTP 400;
+  request and successful response shapes are unchanged. Legacy values retained
+  during replacement use a guarded update to avoid races.
+- MetricCore CI runs the real Zwift-MCP client from its current `main` against
+  an isolated MetricCore API with a test-only authentication stub and synthetic
+  users; this does not replace OIDC integration tests. Run locally after building
+  Zwift-MCP with `MCP_REPO=/path/to/zwift-mcp npm test -- --testMatch '**/tests/*.contract.js'`
+  from `workout-tracker-backend`. MCP-only changes are not automatically tested
+  against MetricCore until a MetricCore CI run occurs.
 
 ## Separate documentation cleanup
 

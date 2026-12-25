@@ -86,6 +86,21 @@ describe('measurementsRoutes', () => {
     expect(rows.length).toBe(1);
   });
 
+  test('validates measurements and preserves unchanged historical values', async () => {
+    await request(app).post('/api/measurements').send({ date: '2025-02-30', weight_kg: 80 }).expect(400);
+    await request(app).post('/api/measurements').send({ date: '2025-02-01', weight_kg: -1 }).expect(400);
+    await request(app).post('/api/measurements').send({ date: '2025-02-01', weight_kg: '', navel_cm: 0 }).expect(200);
+    await runAsync(db, `UPDATE measurements SET weight_kg = -4 WHERE user_id = 1 AND date = '2025-01-01'`);
+    await request(app).post('/api/measurements').send({ date: '2025-01-01', weight_kg: -4, notes: 'kept' }).expect(200);
+    await request(app).post('/api/measurements').send({ date: '2025-01-01', weight_kg: -5 }).expect(400);
+    const rows = await allAsync(db, `SELECT weight_kg, notes FROM measurements WHERE user_id = 1 AND date = '2025-01-01'`);
+    expect(rows[0]).toEqual({ weight_kg: -4, notes: 'kept' });
+    await runAsync(db, `INSERT INTO measurements (user_id, date, weight_kg) VALUES (1, 'legacy-date', 80)`);
+    await request(app).post('/api/measurements').send({ date: 'legacy-date', weight_kg: 80, notes: 'edited' }).expect(200);
+    const legacy = await allAsync(db, `SELECT notes FROM measurements WHERE user_id = 1 AND date = 'legacy-date'`);
+    expect(legacy[0].notes).toBe('edited');
+  });
+
   test('DELETE removes only the signed-in user measurement', async () => {
     const url = '/api/measurements/2025-01-01';
     await request(app).delete(url).set('x-deny-auth', '1').expect(401);

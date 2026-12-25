@@ -7,6 +7,7 @@ const path = require('path');
 const { importActuals } = require("./services/importActuals");
 const { patchDay, version: actualVersion } = require("./services/actuals");
 const { validDate } = require("./services/isoDate");
+const { actualRules, validateChanged } = require("./services/domainValidation");
 
 const db = require("./db/connection");
 const { migrateCoachChat } = require("./services/identityStore");
@@ -261,6 +262,12 @@ app.post('/api/actuals', async (req, res) => {
   if (!dailyActuals || !dailyActuals.date) {
     return res.status(400).json({ error: 'Ungueltige Daten. Ein Datum ist erforderlich.' });
   }
+  try {
+    validateChanged(dailyActuals, undefined, actualRules, true);
+  } catch (error) {
+    if (error.status === 400) return res.status(400).json({ error: error.message });
+    throw error;
+  }
 
   const data = JSON.stringify(dailyActuals);
   const sql = `INSERT INTO actuals (date, data, user_id)
@@ -365,12 +372,23 @@ app.put('/api/actuals/:id', async (req, res) => {
     if (match && match !== `"${actualVersion(row)}"`) {
       return res.status(409).json({ error: "Der Eintrag wurde zwischenzeitlich geaendert." });
     }
+    let previous;
+    try { previous = JSON.parse(row.data); }
+    catch { previous = {}; }
+    let legacyValues;
+    try {
+      legacyValues = validateChanged(dailyActuals, { ...previous, date: row.date }, actualRules, true);
+    } catch (validationError) {
+      if (validationError.status === 400) return res.status(400).json({ error: validationError.message });
+      console.error("Actuals validation failed:", validationError.message);
+      return res.status(500).json({ error: "Actuals validation failed." });
+    }
     const data = JSON.stringify(dailyActuals);
     const sql = `UPDATE actuals SET data = ?, date = ? WHERE id = ? AND user_id = ?
       AND (? = date OR NOT EXISTS (SELECT 1 FROM actuals AS other WHERE other.user_id = ? AND other.date = ? AND other.id <> ?))
-      ${match ? "AND date = ? AND data = ?" : ""}`;
+      ${match || legacyValues ? "AND date = ? AND data = ?" : ""}`;
     const params = [data, dailyActuals.date, id, userId, dailyActuals.date, userId, dailyActuals.date, id,
-      ...(match ? [row.date, row.data] : [])];
+      ...(match || legacyValues ? [row.date, row.data] : [])];
     db.run(sql, params, function (err) {
       if (err) return res.status(500).json({ error: err.message });
       if (!this.changes) return res.status(409).json({ error: "Der Eintrag wurde geaendert oder ein Eintrag fuer diesen Tag existiert bereits." });

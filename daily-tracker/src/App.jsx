@@ -770,6 +770,7 @@ function App() {
           onFormFocusChange={setFormFocus}
           onStartEntry={handleStartEntry}
           saveState={draft.saveState}
+          saveError={draft.saveError}
           onSetSaved={draft.requestSave}
 
 

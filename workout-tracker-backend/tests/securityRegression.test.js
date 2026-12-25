@@ -234,6 +234,94 @@ describe("API security regression tests", () => {
     expect(JSON.parse(row.data)).toEqual({ ...original, sleep_h: 8 });
   });
 
+  test("validates new actual values while keeping incomplete records and zero placeholders", async () => {
+    const user = "validation-owner";
+    const date = "2026-08-01";
+    const create = (data) => request(app).post("/api/actuals").set("X-Test-User", user).send(data);
+    await create({ date: "2026-02-30" }).expect(400);
+    for (const changes of [
+      { sleep_h: -1 }, { sleep_h: 25 }, { sleep_h: "eight" }, { morning_weight_kg: -1 },
+      { gym: { sets: [{ reps: -1 }] } }, { gym: { sets: [{ load: -1 }] } },
+      { ride: { RPE: 11 } }, { ride: { NP_W: -1 } },
+      { nutrition: { totals_P_g: -1 } }, { body: { waist_cm: -1 } },
+    ]) await create({ date, ...changes }).expect(400);
+    const created = await create({
+      date, sleep_h: 24, gym: { sets: [{ exercise: "Row", reps: "", load: 0 }] },
+      ride: { RPE: 10, HR_drift_pct: -3 }, nutrition: { totals_kcal: null },
+    }).expect(201);
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+      .send({ changes: { gym: { sets: [{ exercise: "Squat", reps: -1 }] } }, append: true }).expect(400);
+    await request(app).put(`/api/actuals/${created.body.id}`).set("X-Test-User", user)
+      .send({ date, sleep_h: 25 }).expect(400);
+    const saved = await request(app).get(`/api/actuals/${created.body.id}`)
+      .set("X-Test-User", user).expect(200);
+    expect(saved.body.item.data.gym.sets[0]).toMatchObject({ reps: "", load: 0 });
+  });
+
+  test("restores and edits legacy values without accepting new invalid values", async () => {
+    const user = "legacy-validation";
+    const date = "2026-08-02";
+    const data = { date, sleep_h: 30, gym: { sets: [
+      { exercise: "First", reps: -2 }, { exercise: "Second", reps: 4 },
+    ] } };
+    await request(app).post("/api/actuals/import").set("X-Test-User", user)
+      .send({ mode: "merge", items: [data] }).expect(200);
+    const row = (await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", user).expect(200)).body.items[0];
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+      .send({ changes: { ride: { RPE: 5 } } }).expect(200);
+    const reordered = { ...data, notes: "kept", gym: {
+      sets: [...data.gym.sets].reverse().map(({ exercise, reps }) => ({ reps, exercise })),
+    } };
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send(reordered).expect(200);
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send({ ...reordered, sleep_h: 31 }).expect(400);
+    await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+      .send({ changes: { gym: { sets: [{ exercise: "Third", reps: -2 }] } }, append: true }).expect(400);
+  });
+
+  test.each(["reps", "load"])("binds legacy %s exceptions to unchanged sets", async (field) => {
+    const user = `legacy-set-${field}`;
+    const date = "2026-08-03";
+    const sets = [{ exercise: "Row", [field]: -2 }, { exercise: "Squat", [field]: 4 }];
+    const data = { date, gym: { sets } };
+    await request(app).post("/api/actuals/import").set("X-Test-User", user)
+      .send({ items: [data] }).expect(200);
+    const row = (await request(app).get(`/api/actuals?from=${date}&to=${date}`)
+      .set("X-Test-User", user).expect(200)).body.items[0];
+    for (const invalidSets of [
+      [{ exercise: "Row", [field]: 8 }, { exercise: "Squat", [field]: -2 }],
+      [{ ...sets[0], notes: "changed set" }, sets[1]],
+      [sets[0], sets[0], sets[1]],
+    ]) {
+      await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+        .send({ ...data, gym: { sets: invalidSets } }).expect(400);
+      await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+        .send({ changes: { gym: { sets: invalidSets } } }).expect(400);
+    }
+    const stored = await request(app).get(`/api/actuals/${row.id}`)
+      .set("X-Test-User", user).expect(200);
+    expect(stored.body.item.data).toEqual(row.data);
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send({ ...data, gym: { sets: [sets[1], sets[0]] } }).expect(200);
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send({ ...data, gym: { sets: [{ ...sets[0], [field]: 8 }, sets[1]] } }).expect(200);
+  });
+
+  test("keeps historical dates editable by ID without admitting new invalid dates", async () => {
+    const user = "legacy-date";
+    await request(app).post("/api/actuals/import").set("X-Test-User", user)
+      .send({ items: [{ date: "legacy-date", notes: "old" }] }).expect(200);
+    const row = (await request(app).get("/api/actuals").set("X-Test-User", user).expect(200)).body.items[0];
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send({ date: "legacy-date", notes: "edited" }).expect(200);
+    await request(app).put(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .send({ date: "2026-02-30", notes: "edited" }).expect(400);
+    await request(app).get(`/api/actuals/${row.id}`).set("X-Test-User", user)
+      .expect(200).expect(({ body }) => expect(body.item.data.notes).toBe("edited"));
+  });
+
   test.each([
     ["get", "/dashboard"], ["get", "/plans"], ["post", "/plans/reload"],
     ["get", "/plan/selection"], ["post", "/plan/selection"],

@@ -2,6 +2,7 @@
 const express = require("express");
 const { requireUser } = require("../config/auth.js");
 const { validDate } = require("../services/isoDate");
+const { measurementFields, measurementRules, validateChanged } = require("../services/domainValidation");
 const createRateLimiter = require("../services/rateLimiter");
 
 module.exports = function createMeasurementsRouter(db) {
@@ -48,20 +49,36 @@ module.exports = function createMeasurementsRouter(db) {
     const { userId } = user;
 
     const m = req.body || {};
-    if (!m.date) return res.status(400).json({ error: "date is required (YYYY-MM-DD)" });
+    if (typeof m.date !== "string" || !m.date)
+      return res.status(400).json({ error: "date is required (YYYY-MM-DD)" });
 
-    const fields = [
-      "weight_kg","shoulders_cm","waist_narrow_cm","navel_cm",
-      "arm_l_unflexed_cm","arm_r_unflexed_cm","arm_l_flexed_cm","arm_r_flexed_cm",
-      "quad_l_15_cm","quad_r_15_cm","quad_l_50_cm","quad_r_50_cm",
-      "calf_l_cm","calf_r_cm","notes"
-    ];
+    const fields = [...measurementFields, "notes"];
 
     const cols = fields.map(f => f).join(",");
     const placeholders = fields.map(() => "?").join(",");
     const updates = fields.map(f => `${f}=excluded.${f}`).join(",");
 
-    const values = fields.map(f => (m[f] === "" ? null : m[f]));
+    const values = fields.map(f => (m[f] === "" ? null : (m[f] ?? null)));
+    let previous;
+    try {
+      previous = await new Promise((resolve, reject) =>
+        db.get("SELECT * FROM measurements WHERE user_id = ? AND date = ?", [userId, m.date],
+          (error, row) => error ? reject(error) : resolve(row)));
+      const candidate = { date: m.date, ...Object.fromEntries(fields.map((f, index) => [f, values[index]])) };
+      const legacyValues = validateChanged(candidate, previous, measurementRules, true);
+      if (legacyValues) {
+        const result = await new Promise((resolve, reject) => db.run(
+          `UPDATE measurements SET ${fields.map(f => `${f}=?`).join(",")}, updated_at = datetime('now')
+           WHERE id = ? AND user_id = ? AND date = ? AND ${fields.map(f => `${f} IS ?`).join(" AND ")}`,
+          [...values, previous.id, userId, previous.date, ...fields.map(f => previous[f])],
+          function (error) { error ? reject(error) : resolve(this); }));
+        return result.changes ? res.json({ ok: true }) : res.status(409).json({ error: "Measurement changed; reload it before saving." });
+      }
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ error: error.message });
+      console.error("Measurement validation failed:", error.message);
+      return res.status(500).json({ error: "Measurement save failed." });
+    }
 
     db.run(
       `INSERT INTO measurements (user_id, date, ${cols})

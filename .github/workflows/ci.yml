@@ -37,3 +37,10 @@ jobs:
           cache-dependency-path: workout-tracker-backend/package-lock.json
       - run: npm ci
       - run: npm test
+      - uses: actions/checkout@v4
+        with:
+          repository: thomeudt/zwift-mcp
+          path: .contract/zwift-mcp
+      - run: npm ci --prefix "$GITHUB_WORKSPACE/.contract/zwift-mcp"
+      - run: npm run build --prefix "$GITHUB_WORKSPACE/.contract/zwift-mcp"
+      - run: MCP_REPO="$GITHUB_WORKSPACE/.contract/zwift-mcp" npm test -- --testMatch '**/tests/*.contract.js'

@@ -11,10 +11,10 @@ const plan = {
   gym: { planned: true, session_type: "Lower B", targets: [{ exercise: "Beinpresse", sets: "3x12", load: "148.5kg", RIR: "2", tempo: "" }] },
 };
 const revision = "a".repeat(64);
-let stored, writes, failWrites, conflictWrites, releasePost;
+let stored, writes, failWrites, conflictWrites, validationWrites, releasePost;
 
 beforeEach(() => {
-  stored = []; writes = []; failWrites = false; conflictWrites = false; releasePost = null;
+  stored = []; writes = []; failWrites = false; conflictWrites = false; validationWrites = false; releasePost = null;
   localStorage.setItem("repify_google_token", "t");
   localStorage.setItem("repify_google_user", JSON.stringify({ name: "Test", exp: Date.now() / 1000 + 7200 }));
   window.scrollTo = vi.fn();
@@ -27,6 +27,10 @@ beforeEach(() => {
       const data = body ? JSON.parse(body) : undefined;
       writes.push([method, path, data, headers]);
       if (conflictWrites) return { ok: false, status: 409 };
+      if (validationWrites) return {
+        ok: false, status: 400, headers: { get: () => "application/json" },
+        json: async () => ({ error: "Invalid value at gym.sets[].reps" }),
+      };
       if (failWrites) return json({}, false);
       if (method === "POST") {
         await new Promise((resolve) => { releasePost = resolve; });
@@ -141,6 +145,21 @@ it("zeigt einen Fehler, behaelt den Satz und speichert auf Wunsch erneut", async
   await act(async () => releasePost());
   expect(await screen.findByText("Gespeichert")).toBeInTheDocument();
   expect(stored).toHaveLength(1);
+});
+
+it("zeigt das ungültige Feld und bewahrt den Entwurf bis zur Korrektur", async () => {
+  validationWrites = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await openGym();
+  tap("Satz fertig");
+  expect(await screen.findByText(/Ungültiger Wert im Feld gym\.sets\[\]\.reps/)).toBeInTheDocument();
+  expect(screen.getByText("1 von 3 Sätzen")).toBeInTheDocument();
+  validationWrites = false;
+  tap("Erneut speichern");
+  await waitFor(() => expect(releasePost).toBeTruthy());
+  await act(async () => releasePost());
+  expect(await screen.findByText("Gespeichert")).toBeInTheDocument();
+  expect(screen.queryByText(/Ungültiger Wert im Feld/)).not.toBeInTheDocument();
 });
 
 it("behaelt Eingaben bei einem Versionskonflikt und schreibt nicht erneut", async () => {

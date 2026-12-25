@@ -30,6 +30,7 @@ function DailyActualsForm({
   onFocusChange,
   history,
   saveState,
+  saveError,
   onSetSaved,
 }) {
   const [localTab, setLocalTab] = useState("morning");
@@ -55,6 +56,7 @@ function DailyActualsForm({
       {saveState === "error" ? (
         <p className="notice is-error" role="alert">
           Nicht gespeichert. Deine Eingaben sind noch hier, lade die Seite nicht neu.{" "}
+          {saveError ? <>{saveError}{" "}</> : null}
           <button type="button" className="text-button" onClick={onSetSaved}>Erneut speichern</button>
         </p>
       ) : null}
