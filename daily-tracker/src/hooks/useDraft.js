@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const AUTOSAVE_DELAY = 1200;
 export const validRevision = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
-export function useDraft({ postJson, putJson }) {
+export function useDraft({ postJson, putJson, patchJson }) {
   const [data, setData] = useState(null);
   const [id, setId] = useState(null);
   const [saveState, setSaveState] = useState(null); // null | "saving" | "saved" | "error"
@@ -16,9 +16,10 @@ export function useDraft({ postJson, putJson }) {
     if (sessionRef.current && data) sessionRef.current.data = data;
   }, [data]);
 
-  const open = useCallback((nextData, nextId = null, revision = null) => {
+  const open = useCallback((nextData, nextId = null, revision = null, setOperations = []) => {
     if (nextId && !validRevision(revision)) throw new Error("Backend liefert keine gueltige Eintragsrevision.");
-    sessionRef.current = { data: nextData, id: nextId, revision, conflict: false, base: JSON.stringify(nextData), chain: Promise.resolve() };
+    sessionRef.current = { data: nextData, id: nextId, revision, conflict: false,
+      setOperations: structuredClone(setOperations), base: JSON.stringify(nextData), chain: Promise.resolve() };
     setData(nextData);
     setId(nextId);
     setSaveState(null);
@@ -38,6 +39,11 @@ export function useDraft({ postJson, putJson }) {
     return !!s && JSON.stringify(s.data) !== s.base;
   }, []);
 
+  const recordSetOperation = useCallback((operation) => {
+    if (!sessionRef.current) throw new Error("Kein offener Trainingsentwurf.");
+    sessionRef.current.setOperations.push(structuredClone(operation));
+  }, []);
+
   // Wartet laufende Speichervorgaenge ab, ohne einen neuen zu starten
   const settle = useCallback(() => sessionRef.current?.chain.catch(() => {}) ?? Promise.resolve(), []);
 
@@ -47,20 +53,38 @@ export function useDraft({ postJson, putJson }) {
     const isCurrent = () => sessionRef.current === session;
 
     session.chain = session.chain.catch(() => {}).then(async () => {
-      if (session.conflict) throw new Error("Speicherkonflikt; Eintrag erneut laden.");
+      if (session.conflict || session.uncertain) throw new Error("Speicherstand prüfen und Eintrag erneut laden.");
       const json = JSON.stringify(session.data);
+      const operations = session.setOperations.slice();
       if (session.id && json === session.base) return;
       if (isCurrent()) {
         setSaveState("saving");
         setSaveError("");
       }
+      let setUpdateStatus = "none";
       try {
         let result;
         if (session.id) {
-          result = await putJson(`/actuals/${session.id}`, JSON.parse(json), { "If-Match": `"${session.revision}"` });
+          if (operations.length) {
+            setUpdateStatus = "unknown";
+            const updated = await patchJson(`/actuals/${session.id}/sets`, { operations },
+              { "If-Match": `"${session.revision}"` });
+            if (!validRevision(updated?.revision) || !Array.isArray(updated?.data?.gym?.sets)) {
+              throw new Error("Backend liefert keine gueltigen Satzdaten.");
+            }
+            setUpdateStatus = "saved";
+            session.revision = updated.revision;
+            session.setOperations.splice(0, operations.length);
+            const base = JSON.parse(session.base);
+            base.gym = { ...base.gym, sets: updated.data.gym.sets };
+            session.base = JSON.stringify(base);
+          }
+          result = json === session.base ? { revision: session.revision }
+            : await putJson(`/actuals/${session.id}`, JSON.parse(json), { "If-Match": `"${session.revision}"` });
         } else {
           result = await postJson("/actuals", JSON.parse(json));
           if (!result?.id) throw new Error("Backend hat keine id geliefert.");
+          session.setOperations.splice(0, operations.length);
         }
         if (!validRevision(result?.revision)) throw new Error("Backend liefert keine gueltige Eintragsrevision.");
         if (!session.id) {
@@ -72,16 +96,25 @@ export function useDraft({ postJson, putJson }) {
         if (isCurrent()) setSaveState("saved");
       } catch (e) {
         if (e?.status === 409) session.conflict = true;
+        if (setUpdateStatus === "unknown" &&
+            (!Number.isInteger(e?.status) || e.status === 408 || e.status >= 500)) {
+          session.uncertain = true;
+        }
         if (isCurrent()) {
           const field = e?.status === 400 && /^Invalid value at ([A-Za-z0-9._[\]]{1,100})$/.exec(e.message)?.[1];
-          setSaveError(field ? `Ungültiger Wert im Feld ${field}. Bitte korrigieren.` : "");
-          setSaveState(session.conflict ? "conflict" : "error");
+          const setMessage = setUpdateStatus === "saved"
+            ? "Die Satzänderungen wurden bereits gespeichert; andere Änderungen möglicherweise nicht."
+            : session.uncertain
+              ? "Der Speicherstand der Satzänderungen ist unklar. Prüfe den Tag vor einem erneuten Versuch."
+              : "";
+          setSaveError([setMessage, field ? `Ungültiger Wert im Feld ${field}. Bitte korrigieren.` : ""].filter(Boolean).join(" "));
+          setSaveState(session.uncertain ? "uncertain" : session.conflict ? "conflict" : "error");
         }
         throw e;
       }
     });
     return session.chain;
-  }, [postJson, putJson]);
+  }, [postJson, putJson, patchJson]);
 
   // Speichert, sobald die gerade ausgeloesten Aenderungen im Entwurf angekommen sind
   const requestSave = useCallback(() => setSaveRequests((n) => n + 1), []);
@@ -115,5 +148,5 @@ export function useDraft({ postJson, putJson }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [isDirty]);
 
-  return { data, setData, id, saveState, saveError, open, close, isDirty, settle, save, requestSave };
+  return { data, setData, id, saveState, saveError, open, close, isDirty, settle, save, requestSave, recordSetOperation };
 }

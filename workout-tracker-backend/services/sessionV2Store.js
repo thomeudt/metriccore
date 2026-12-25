@@ -1,10 +1,13 @@
-const { all, run, transaction } = require("./dailyPlanStore");
+const { all, run, transaction, ensureDailyPlanRevisions } = require("./dailyPlanStore");
 const { validateSessionDay } = require("../schemas/sessionV2");
 const { catalog } = require("../catalog/validate");
 const { isDeepStrictEqual } = require("node:util");
 const { validDate } = require("./isoDate");
 const { version: actualVersion } = require("./actuals");
 const { actualRules, planRules, validateChanged } = require("./domainValidation");
+const { assertLegacyDocument } = require("./sessionVersionGuard");
+const { assertRetainedFields } = require("./retainedFields");
+const { ensureActualRevisions } = require("./actualRevisions");
 
 const definitions = new Map(catalog.exercises.map((exercise) => [exercise.id, exercise]));
 const v2ActualRules = Object.fromEntries(Object.entries(actualRules).flatMap(([path, max]) =>
@@ -26,12 +29,35 @@ function failure(status, message) {
   return error;
 }
 
+function assertDayOpenFieldsPreserved(kind, previous, next) {
+  if (!previous) return;
+  const fields = kind === "plan" ? ["nutrition", "supplements"] : ["observations", "nutrition", "supplements"];
+  for (const field of fields) {
+    if (Object.hasOwn(previous, field) && !Object.hasOwn(next, field)) {
+      throw failure(409, "Existing open fields must be included; use null to clear a field explicitly.");
+    }
+    assertRetainedFields(previous[field], next[field]);
+  }
+  if (kind === "actual") {
+    const sessions = new Map(previous.sessions.map((session) => [session.session_id, session]));
+    for (const session of next.sessions) {
+      const old = sessions.get(session.session_id);
+      if (old && Object.hasOwn(old, "measured") && !Object.hasOwn(session, "measured")) {
+        throw failure(409, "Existing open fields must be included; use null to clear a field explicitly.");
+      }
+      assertRetainedFields(old?.measured, session.measured);
+    }
+  }
+}
+
 function initialize(db) {
   return transaction(db, async (conn) => {
     const tables = new Set((await all(conn, "SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name));
     if (!tables.has("daily_plans") || !tables.has("actuals")) {
       throw new Error("Legacy plan and actuals tables must be initialized before session v2.");
     }
+    await ensureDailyPlanRevisions(conn);
+    await ensureActualRevisions(conn);
     await run(conn, `CREATE TABLE IF NOT EXISTS session_v2_days (
       user_id TEXT NOT NULL, kind TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL,
       revision INTEGER NOT NULL, PRIMARY KEY (user_id, kind, date)
@@ -69,6 +95,10 @@ function initialize(db) {
       date TEXT NOT NULL, session_id TEXT NOT NULL, payload TEXT NOT NULL,
       PRIMARY KEY (user_id, provider, account_id, external_id)
     )`);
+    await run(conn, `CREATE TABLE IF NOT EXISTS session_v2_legacy_write_gate (
+      id INTEGER PRIMARY KEY CHECK(id = 1), blocked INTEGER NOT NULL CHECK(blocked IN (0, 1))
+    )`);
+    await run(conn, "INSERT OR IGNORE INTO session_v2_legacy_write_gate (id, blocked) VALUES (1, 0)");
     const collisions = await all(conn, `SELECT 1 FROM session_v2_days AS v
       WHERE (v.kind = 'plan' AND EXISTS (
         SELECT 1 FROM daily_plans AS legacy WHERE legacy.user_id = v.user_id AND legacy.date = v.date))
@@ -79,6 +109,10 @@ function initialize(db) {
 
     for (const [table, kind] of [["daily_plans", "plan"], ["actuals", "actual"]]) {
       for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+        await run(conn, `CREATE TRIGGER IF NOT EXISTS session_v2_rollback_${table}_${operation.toLowerCase()}
+          BEFORE ${operation} ON ${table}
+          WHEN NOT EXISTS (SELECT 1 FROM session_v2_legacy_write_gate WHERE id = 1 AND blocked = 0)
+          BEGIN SELECT RAISE(ABORT, 'SESSION_V2_LEGACY_WRITES_BLOCKED'); END`);
         const checks = operation === "INSERT" ? ["NEW"] : operation === "DELETE" ? ["OLD"] : ["OLD", "NEW"];
         const condition = checks.map((row) => `EXISTS (
           SELECT 1 FROM session_v2_days WHERE user_id = ${row}.user_id AND date = ${row}.date AND kind = '${kind}'
@@ -109,7 +143,7 @@ async function get(db, userId, kind, date) {
 function timelineQuery(userId, kind, from, to) {
   const legacyTable = kind === "plan" ? "daily_plans" : "actuals";
   const legacyId = kind === "plan" ? "NULL" : "id";
-  const legacyRevision = kind === "plan" ? "revision" : "NULL";
+  const legacyRevision = kind === "plan" ? "revision" : "mutation_revision";
   const range = `${from ? " AND date >= ?" : ""}${to ? " AND date <= ?" : ""}`;
   const dateParams = [...(from ? [from] : []), ...(to ? [to] : [])];
   const query = `WITH entries AS (
@@ -124,13 +158,14 @@ function timelineQuery(userId, kind, from, to) {
 
 function timelineItem(kind, row) {
   const data = JSON.parse(row.data);
+  if (row.source === "legacy") assertLegacyDocument(data);
   if (!data || typeof data !== "object" || Array.isArray(data) ||
       (data.date !== undefined && data.date !== row.date) ||
       (row.source === "v2" && !validateSessionDay(kind, data))) {
     throw new Error("Stored session timeline contains invalid data.");
   }
   const revision = kind === "actual" && row.source === "legacy"
-    ? actualVersion({ id: row.legacy_id, date: row.date, data: row.data }) : row.revision;
+    ? actualVersion({ id: row.legacy_id, date: row.date, data: row.data, mutation_revision: row.revision }) : row.revision;
   return { date: row.date, source: row.source, legacy_id: row.legacy_id, revision, data };
 }
 
@@ -236,6 +271,10 @@ async function saveInTransaction(conn, userId, kind, day, expected, allowWorkout
   if (Buffer.byteLength(data) > 256 * 1024) throw failure(413, "A session day exceeds 256 KiB.");
   const current = await get(conn, userId, kind, day.date);
   if (current.revision !== expected) throw failure(409, "Session day changed; reload it before saving.");
+  if (current.day && !validateSessionDay(kind, current.day)) {
+    throw failure(409, "Stored session data is incompatible; it was not changed.");
+  }
+  assertDayOpenFieldsPreserved(kind, current.day, day);
   validateChanged(day, current.day, kind === "plan" ? v2PlanRules : v2ActualRules);
   const legacy = kind === "plan" ? "daily_plans" : "actuals";
   if ((await all(conn, `SELECT 1 FROM ${legacy} WHERE user_id = ? AND date = ? LIMIT 1`, [userId, day.date])).length) {

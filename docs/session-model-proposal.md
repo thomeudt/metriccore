@@ -1,18 +1,20 @@
 # Exercise registry and session model — Phase 0 proposal
 
-Status: **Phase 2 prototype in progress**. This document does not approve a
+Status: **Phase 2 prototype merged, production readiness incomplete**. This document does not approve a
 production migration or deployment. MetricCore remains the system of record;
 Zwift-MCP orchestrates user-delegated access and exposes context to an external
 coach.
 
 ## Phase 2 prototype status
 
-The unreleased branch contains a preliminary session schema and SQLite store,
+The merged prototype contains a preliminary session schema and SQLite store,
 including separate planned and actual sessions, explicit links, revision
 checks, provider-import idempotency, legacy read guards and database-level
 collision guards. A prototype router and MCP tools exist in their respective
 branches. A synthetic contract exercises the MCP client against the router
-mounted by the real server. A mixed-format timeline exposes legacy and v2
+mounted by the real server. The user reports that the experimental API is
+reachable through the production MCP; this has not been independently checked
+and does not establish production readiness. A mixed-format timeline exposes legacy and v2
 records without converting them; pagination is not a snapshot across requests.
 The frontend has a basic multi-session editor, workout-link action and
 move-preview confirmation. On an explicit v2 compatibility conflict, home and
@@ -32,6 +34,10 @@ entry under "Daten und Import" are separately hidden unless the frontend is
 built with `VITE_SESSION_V2_EXPERIMENTAL=true`. These switches are for isolated,
 synthetic fixtures only, not a production release mechanism. Disabling them
 does not undo v2 writes or restore legacy access to affected data.
+
+The current [workflow assessment](session-v2-compatibility.md) records
+integrity changes, client compatibility requirements and outstanding release
+blockers.
 
 Other v1 consumers, workout synchronization, full backup/restore and rollback
 paths still need implementation or verification. The guards and passing
@@ -273,6 +279,29 @@ for existing personal data is claimed here.
    v2-only information: retain a compatible write gate or make the service
    read-only until reconciliation. Do not claim rollback is safe merely
    because the schema is additive.
+
+### Legacy rollback gate (operator procedure, not authorization)
+
+The v2 schema installs `session_v2_legacy_write_gate` and SQLite triggers that
+block inserts, updates and deletes in the legacy plan and actuals tables when
+`blocked = 1`. An isolated WAL-restore test verifies these triggers survive a
+backup and reject writes after restoration. They do **not** make old reads
+complete, block every other table or protect writes that bypass or remove the
+triggers.
+
+For any separately approved rollback, stop application and background writers,
+put all browser and API access into maintenance mode (including direct
+upstream access), and preserve a verified WAL-safe database and uploads backup
+containing the latest writes. On a disposable restored copy, verify the gate
+table and all six legacy-table triggers exist, then enable the gate with
+`UPDATE session_v2_legacy_write_gate SET blocked = 1 WHERE id = 1`. Verify
+the update affected one row and that legacy inserts, updates and deletes fail.
+Do not expose an old binary for reads or writes while v2-only records exist.
+Restore or reconcile post-backup writes and verify identities, uploads, keys
+and data before any separately approved return to service. Restoring an older
+backup also restores earlier revision counters: invalidate stale clients and
+sessions before reopening. Never disable the gate or take production action
+without separate operator approval.
 
 ## Movement pilot
 

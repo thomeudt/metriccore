@@ -3,6 +3,7 @@ const sqlite3 = require("sqlite3");
 const request = require("supertest");
 const createRouter = require("../routes/exerciseRegistryRoutes");
 const { all, run } = require("../services/dailyPlanStore");
+const { createHash } = require("node:crypto");
 
 jest.mock("../config/auth", () => ({
   requireUser: async (req, res) => {
@@ -91,8 +92,29 @@ test("inventories sources without writes and reconciles repeatably without rewri
   expect(changed.occurrences.find((item) => item.original_name === "New machine").personal_id).toBeNull();
 });
 
+test("preserves existing mappings during upgrade but invalidates them after a reverted edit", async () => {
+  const first = (await as("get", "/coverage").expect(200)).body;
+  const mapped = (await as("post", "/coverage/reconcile").send({ fingerprint: first.fingerprint }).expect(200)).body;
+  const occurrence = mapped.occurrences.find((item) => item.source === "actuals" && item.record_id === "1");
+  const [row] = await all(db, "SELECT id, date, data FROM actuals WHERE id = 1");
+  const oldVersion = createHash("sha256").update(JSON.stringify([String(row.id), row.date, row.data])).digest("hex");
+  await run(db, `UPDATE exercise_occurrence_mappings SET source_version = ?
+    WHERE user_id = 'one' AND source = 'actuals' AND record_id = '1'`, [oldVersion]);
+  await run(db, "DELETE FROM exercise_source_revision_migrations WHERE source = 'actuals'");
+  await require("../services/exerciseRegistry").initialize(db);
+  const upgraded = (await as("get", "/coverage").expect(200)).body;
+  expect(upgraded.occurrences.find((item) => item.source === "actuals" && item.location === occurrence.location
+    && item.record_id === "1").personal_id).toBe(occurrence.personal_id);
+  await run(db, "UPDATE actuals SET data = ? WHERE id = 1", ['{"gym":{"sets":[]}}']);
+  await run(db, "UPDATE actuals SET data = ? WHERE id = 1", [row.data]);
+  const reverted = (await as("get", "/coverage").expect(200)).body;
+  expect(reverted.fingerprint).not.toBe(upgraded.fingerprint);
+  expect(reverted.occurrences.find((item) => item.source === "actuals" && item.record_id === "1").personal_id).toBeNull();
+  await as("post", "/coverage/reconcile").send({ fingerprint: upgraded.fingerprint }).expect(409);
+});
+
 test("reports malformed records and requires explicit user-owned mappings", async () => {
-  await run(db, "INSERT INTO actuals VALUES (?, ?, ?, ?)", [4, "2026-01-03", "{bad", "one"]);
+  await run(db, "INSERT INTO actuals (id, date, data, user_id) VALUES (?, ?, ?, ?)", [4, "2026-01-03", "{bad", "one"]);
   const report = (await as("get", "/coverage").expect(200)).body;
   expect(report.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ reason: "invalid_json" })]));
   const occurrence = report.occurrences[0];
@@ -109,7 +131,7 @@ test("reports malformed records and requires explicit user-owned mappings", asyn
 test("recognizes recorded personal IDs without merging other users' identities", async () => {
   const own = (await as("post", "/personal").send({ name: "Mine", exercise_id: "leg-press" }).expect(201)).body.exercise;
   const other = (await as("post", "/personal", "two").send({ name: "Other" }).expect(201)).body.exercise;
-  await run(db, "INSERT INTO actuals VALUES (?, ?, ?, ?)", [5, "2026-01-05", JSON.stringify({ gym: { sets: [
+  await run(db, "INSERT INTO actuals (id, date, data, user_id) VALUES (?, ?, ?, ?)", [5, "2026-01-05", JSON.stringify({ gym: { sets: [
     { exercise: "Mine", personal_exercise_id: own.id, exercise_id: "leg-press" },
     { exercise: "Other", personal_exercise_id: other.id },
   ] } }), "one"]);
@@ -124,7 +146,7 @@ test("recognizes recorded personal IDs without merging other users' identities",
 });
 
 test("treats general notes and unknown gym fields as reviewable text", async () => {
-  await run(db, "INSERT INTO actuals VALUES (?, ?, ?, ?)", [5, "2026-01-05", JSON.stringify({
+  await run(db, "INSERT INTO actuals (id, date, data, user_id) VALUES (?, ?, ?, ?)", [5, "2026-01-05", JSON.stringify({
     notes: "Additional leg press", gym: { sets: [], legacy: { movements: ["Calf raises"] } },
   }), "one"]);
   const report = (await as("get", "/coverage").expect(200)).body;

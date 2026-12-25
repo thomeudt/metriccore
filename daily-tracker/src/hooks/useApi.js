@@ -96,7 +96,23 @@ export function useApi(authHeaders) {
         },
         [withApi, authHeaders]
     );
-    // put/delete analog falls nötig
 
-    return { withApi, getJson, postJson, putJson, deleteJson };
+    const patchJson = useCallback(
+        async (path, body, extraHeaders = {}) => {
+            const res = await fetch(withApi(path), {
+                method: "PATCH",
+                credentials: "include",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...authHeaders(),
+                    ...extraHeaders,
+                },
+                body: JSON.stringify(body),
+            });
+            return readJson(res);
+        },
+        [withApi, authHeaders]
+    );
+
+    return { withApi, getJson, postJson, putJson, patchJson, deleteJson };
 }

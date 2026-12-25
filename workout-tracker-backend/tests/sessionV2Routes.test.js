@@ -1,7 +1,7 @@
 const express = require("express");
 const request = require("supertest");
 const sqlite3 = require("sqlite3");
-const { run } = require("../services/dailyPlanStore");
+const { all, run } = require("../services/dailyPlanStore");
 const { version: actualVersion } = require("../services/actuals");
 const createRouter = require("../routes/sessionV2Routes");
 
@@ -105,20 +105,31 @@ test("reads a user-scoped mixed timeline without projecting v2 into legacy data"
   expect(rest.body.items.map((item) => item.data)).toEqual([
     { date: legacyDate, gym: { done: true } }, { date: legacyDate, ride: { done: true } },
   ]);
-  expect(rest.body.items[0].revision).toBe(actualVersion({
-    id: 1, date: legacyDate, data: JSON.stringify({ date: legacyDate, gym: { done: true } }),
-  }));
+  const [legacyRow] = await all(db, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = 1");
+  expect(rest.body.items[0].revision).toBe(actualVersion(legacyRow));
   expect(rest.body.pagination).toMatchObject({ total: 3, hasMore: false, nextOffset: null });
   const plans = await get(`/timeline?kind=plan&from=${legacyDate}&to=${date}`).expect(200);
   expect(plans.body.items).toEqual([
     { date, source: "v2", legacy_id: null, revision: savedPlan.body.revision, data: plan },
-    { date: legacyDate, source: "legacy", legacy_id: null, revision: 7,
+    { date: legacyDate, source: "legacy", legacy_id: null, revision: 1,
       data: { version: "DAY_PLAN v1", date: legacyDate } },
   ]);
   await get(`/timeline?kind=actual&from=${date}&to=${date}`).expect(200)
     .expect(({ body }) => expect(body.pagination.total).toBe(1));
   await get("/timeline?kind=actual", "two").expect(200)
     .expect(({ body }) => expect(body.items.map((item) => item.date)).toEqual(["2026-12-26"]));
+});
+
+test("does not label misplaced v2 data as a legacy timeline item or export", async () => {
+  await get("/capabilities").expect(200);
+  const misplaced = { version: "DAILY_ACTUALS v2", date, sessions: [] };
+  await run(db, "INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)",
+    ["one", date, JSON.stringify(misplaced)]);
+  await get("/timeline?kind=actual").expect(409).expect(({ body }) =>
+    expect(body.code).toBe("SESSION_V2_UPGRADE_REQUIRED"));
+  await get("/export").expect(409);
+  await get("/timeline?kind=actual", "two").expect(200)
+    .expect(({ body }) => expect(body.items).toEqual([]));
 });
 
 test("rejects malformed timeline queries and reports invalid stored data", async () => {

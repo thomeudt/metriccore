@@ -32,6 +32,17 @@ beforeEach(() => {
         json: async () => ({ error: "Invalid value at gym.sets[].reps" }),
       };
       if (failWrites) return json({}, false);
+      if (method === "PATCH" && /^\/actuals\/\d+\/sets$/.test(path)) {
+        const entry = stored.find((item) => item.id === Number(path.split("/")[2]));
+        const sets = [...(entry.data.gym?.sets ?? [])];
+        for (const operation of data.operations) {
+          if (operation.op === "insert") sets.splice(operation.index, 0, operation.set);
+          else if (operation.op === "update") sets[operation.index] = { ...sets[operation.index], ...operation.changes };
+          else sets.splice(operation.index, 1);
+        }
+        entry.data = { ...entry.data, gym: { ...entry.data.gym, sets } };
+        return json({ data: entry.data, revision });
+      }
       if (method === "POST") {
         await new Promise((resolve) => { releasePost = resolve; });
         stored.push({ id: 7, date: data.date, data });
@@ -52,7 +63,7 @@ beforeEach(() => {
       const hasMore = end < filtered.length;
       return json({
         items: structuredClone(items),
-        actuals_write_version: 1,
+        actuals_write_version: 2,
         pagination: { limit, offset, total: filtered.length, hasMore, nextOffset: hasMore ? end : null },
       });
     }
@@ -175,7 +186,7 @@ it("zeigt einen Fehler, behaelt den Satz und speichert auf Wunsch erneut", async
   vi.spyOn(console, "error").mockImplementation(() => {});
   await openGym();
   tap("Satz fertig");
-  expect(await screen.findByText(/Nicht gespeichert/)).toBeInTheDocument();
+  expect(await screen.findByText(/Speichern nicht vollständig abgeschlossen/)).toBeInTheDocument();
   expect(screen.getByText("1 von 3 Sätzen")).toBeInTheDocument();
   failWrites = false;
   tap("Erneut speichern");
@@ -265,10 +276,93 @@ it("bietet geplante Uebungen auch an, wenn morgens schon ohne Plan gespeichert w
   await openGym();
   expect(screen.getByRole("heading", { name: "Beinpresse" })).toBeInTheDocument();
   tap("Satz fertig");
-  await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0][0]).toBe("PUT");
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[0][0]).toBe("PATCH");
   expect(writes[0][3]["If-Match"]).toBe(`"${revision}"`);
-  expect(writes[0][2]).toMatchObject({ sleep_h: 8, gym: { session_type: "Lower B" } });
+  expect(writes[1][0]).toBe("PUT");
+  expect(writes[1][2]).toMatchObject({ sleep_h: 8, gym: { session_type: "Lower B" } });
+});
+
+it("speichert Satzänderungen gezielt und erhält unbekannte Satzdetails", async () => {
+  stored = [{ id: 7, date: today, data: { date: today, gym: {
+    done: false, session_type: "Lower B",
+    sets: [{ exercise: "Beinpresse", reps: "", load: "", RIR: "", custom: { original: true } }],
+  } } }];
+  await openGym();
+  tap("Satz fertig");
+  await waitFor(() => expect(writes.some(([method]) => method === "PATCH")).toBe(true));
+  expect(writes[0][2].operations).toEqual([
+    expect.objectContaining({ op: "update", index: 0, changes: expect.objectContaining({ reps: expect.any(Number) }) }),
+  ]);
+  expect(stored[0].data.gym.sets[0].custom).toEqual({ original: true });
+});
+
+it("meldet einen Teilfehler, wenn nach gespeicherten Sätzen der restliche Tag kollidiert", async () => {
+  stored = [{ id: 7, date: today, data: { date: today, gym: {
+    done: false, session_type: "Lower B",
+    sets: [{ exercise: "Beinpresse", reps: "", load: "", RIR: "", custom: "keep" }],
+  } } }];
+  const defaultFetch = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => options?.method === "PUT" && String(url).endsWith("/actuals/7")
+    ? Promise.resolve({ ok: false, status: 409 }) : defaultFetch(url, options));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await openGym();
+  tap("Satz fertig");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Satzänderungen wurden bereits gespeichert");
+  expect(stored[0].data.gym.sets[0]).toMatchObject({ reps: expect.any(Number), custom: "keep" });
+});
+
+it("wiederholt Satzoperationen nach einer verlorenen Antwort nicht automatisch", async () => {
+  stored = [{ id: 7, date: today, data: { date: today, gym: {
+    done: false, session_type: "Lower B",
+    sets: [
+      { exercise: "Beinpresse", reps: "", load: "", RIR: "" },
+      { exercise: "Beinpresse", reps: "", load: "", RIR: "" },
+    ],
+  } } }];
+  const defaultFetch = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, options) => {
+    const response = await defaultFetch(url, options);
+    if (options?.method === "PATCH" && String(url).endsWith("/actuals/7/sets")) {
+      throw new TypeError("Network response lost");
+    }
+    return response;
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await openGym();
+  tap("Satz fertig");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Speicherstand der Satzänderungen ist unklar");
+  expect(screen.queryByRole("button", { name: "Erneut speichern" })).not.toBeInTheDocument();
+  act(() => window.dispatchEvent(new Event("online")));
+  tap("Satz fertig");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1400)));
+  expect(writes.filter(([method]) => method === "PATCH")).toHaveLength(1);
+});
+
+it("speichert weitere Satzänderungen nach einem laufenden Satz-PATCH", async () => {
+  stored = [{ id: 7, date: today, data: { date: today, gym: {
+    done: false, session_type: "Lower B",
+    sets: [
+      { exercise: "Beinpresse", reps: "", load: "", RIR: "", custom: "first" },
+      { exercise: "Beinpresse", reps: "", load: "", RIR: "", custom: "second" },
+    ],
+  } } }];
+  const defaultFetch = fetch.getMockImplementation();
+  let releasePatch;
+  fetch.mockImplementation(async (url, options) => {
+    if (options?.method === "PATCH" && !releasePatch) {
+      await new Promise((resolve) => { releasePatch = resolve; });
+    }
+    return defaultFetch(url, options);
+  });
+  await openGym();
+  tap("Satz fertig");
+  await waitFor(() => expect(releasePatch).toBeTruthy());
+  tap("Satz fertig");
+  await act(async () => releasePatch());
+  await waitFor(() => expect(stored[0].data.gym.sets.every((set) => typeof set.reps === "number")).toBe(true));
+  expect(writes.filter(([method]) => method === "PATCH")).toHaveLength(2);
+  expect(stored[0].data.gym.sets.map((set) => set.custom)).toEqual(["first", "second"]);
 });
 
 function openBackupExport() {
@@ -321,6 +415,66 @@ it("erstellt bei einem Fehler auf einer Folgeseite kein Teilbackup", async () =>
     "Das Backup konnte nicht vollständig geladen werden. Bitte versuche es erneut.",
   ));
   expect(createObjectURL).not.toHaveBeenCalled();
+});
+
+it("holt vor dem Import eine Vorschau und sendet deren Revisionen erst nach Bestätigung", async () => {
+  const defaultFetch = fetch.getMockImplementation();
+  const calls = [];
+  const expected = [{ id: 7, date: today, revision }];
+  fetch.mockImplementation((url, options) => {
+    if (String(url).endsWith("/actuals/import")) {
+      const body = JSON.parse(options.body);
+      calls.push(body);
+      return Promise.resolve({ ok: true, json: async () => body.preview
+        ? { expected } : { message: "ok", inserted: 0, updated: 1 } });
+    }
+    return defaultFetch(url, options);
+  });
+  const { container } = render(<App />);
+  tap("Konto und Daten");
+  tap("Daten und Import");
+  fireEvent.change(container.querySelector('input[type="file"]'), { target: {
+    files: [new File([JSON.stringify([{ date: today, notes: "Backup" }])], "backup.json", { type: "application/json" })],
+  } });
+  const button = screen.getByRole("button", { name: "Import starten" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[0]).toMatchObject({ preview: true, mode: "merge" });
+  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("1 vorhandene Einträge"));
+  expect(calls[1]).toMatchObject({ expected, mode: "merge" });
+});
+
+it("verwirft ein Backup mit ungültigen Einträgen vollständig", async () => {
+  const { container } = render(<App />);
+  tap("Konto und Daten");
+  tap("Daten und Import");
+  fireEvent.change(container.querySelector('input[type="file"]'), { target: {
+    files: [new File([JSON.stringify([{ date: today }, { notes: "ohne Datum" }])], "backup.json", { type: "application/json" })],
+  } });
+  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("Ungültige Backup-Datei")));
+  expect(screen.getByRole("button", { name: "Import starten" })).toBeDisabled();
+});
+
+it("ignoriert das verspätete Leseergebnis einer zuvor gewählten Datei", async () => {
+  const readers = [];
+  vi.stubGlobal("FileReader", class {
+    readAsText() { readers.push(this); }
+  });
+  const { container } = render(<App />);
+  tap("Konto und Daten");
+  tap("Daten und Import");
+  const input = container.querySelector('input[type="file"]');
+  fireEvent.change(input, { target: { files: [new File([""], "alt.json")] } });
+  fireEvent.change(input, { target: { files: [new File([""], "neu.json")] } });
+  await act(async () => {
+    readers[1].result = JSON.stringify([{ date: today }]);
+    readers[1].onload();
+    readers[0].result = "invalid";
+    readers[0].onload();
+  });
+  expect(screen.getByText("1 Einträge erkannt")).toBeInTheDocument();
+  expect(window.alert).not.toHaveBeenCalled();
 });
 
 it("exports validated mixed session data without calling it a backup", async () => {
@@ -413,7 +567,7 @@ it("speichert Eingaben von selbst und bleibt mit der Zurueck-Geste in der App", 
   fireEvent.click(await screen.findByRole("button", { name: "müde" }));
   expect(writes).toHaveLength(0);
   await screen.findByText("Gespeichert", {}, { timeout: 3000 });
-  expect(writes).toHaveLength(1);
+  expect(writes.map(([method]) => method)).toEqual(["PATCH", "PUT"]);
   expect(stored[0].data).toMatchObject({ sleep_h: 8, morning_check: { energy: "müde" } });
 
   act(() => window.history.back());

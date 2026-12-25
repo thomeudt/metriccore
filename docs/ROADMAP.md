@@ -112,6 +112,35 @@ not deploy or access production data as part of this work.
   increment. Authentication may maintain identities or rotate tokens; training
   and plan reads do not persist changes.
 
+## Session v2 production readiness — milestone 1 awaiting review
+
+- The prototype has been merged, but v2 is **not production-ready**. See the
+  [workflow and compatibility matrix](session-v2-compatibility.md) for the
+  evidence, unsupported workflows and remaining blockers.
+- This branch rejects known v2 documents on legacy write/import paths, detects
+  v2 documents already stored in legacy tables, and guards legacy writes and
+  imports against stale revisions. SQLite mutation counters also invalidate
+  revisions and exercise mappings after an exact content reversal. Missing
+  legacy revisions now fail with 428; older clients require updating. Existing
+  open-object fields and arrays are protected from implicit loss. V1 gym sets
+  use explicit indexed operations. These are intentional API changes.
+- Synthetic checks: backend `npm test` (29 suites, 242 tests); frontend
+  `npm test -- --run` (29 files, 401 tests), `npm run lint` and `npm run build`;
+  Zwift-MCP `npm run check` (11 files, 84 tests) and `npm run build`; the
+  cross-repository contract passed with `EXPECT_SESSION_V2=1` and
+  `EXPECT_COACHING_CONTEXT=1`, `EXPECT_ACTUALS_REVISIONS=1` and
+  `EXPECT_PLAN_TARGET_OPERATIONS=1`.
+- The isolated rollback-gate test does not constitute a complete restore or
+  make old binaries safe to expose. Import replacement is explicitly
+  destructive after confirmation. Legacy plan targets with unknown fields can
+  be edited or reordered only by explicit revision-checked operations;
+  removing a target also removes its unknown fields. MCP rejects unusual
+  historical keys it cannot preserve rather than projecting them silently.
+  See the matrix and rollback procedure. Do not deploy this branch yet.
+- Later milestones cover frontend parity, external workout lifecycle, MCP and
+  coaching, verified backup/restore and migration, then release verification.
+  Each requires review and approval before the next starts.
+
 ## Exercise registry, session model and movement pilot — phased delivery
 
 - [Phase 0 architecture and migration proposal](session-model-proposal.md)
@@ -137,6 +166,6 @@ not deploy or access production data as part of this work.
 - The frontend provides selection, search, details and optional
   visualization while continuing to accept custom names. Catalog maintenance
   remains repository-level work; no catalog or animation editor is planned.
-- Phases 1 and 3 are being prepared together for one MetricCore PR. Phase 2
-  and phase 4 remain separate future work. No production migration or deployment
-  is authorized by this implementation.
+- The catalog/movement work and experimental session prototype have since
+  been merged. The remaining production-readiness milestones above are separate
+  work; no production migration or deployment is authorized here.

@@ -4,17 +4,30 @@ const express = require('express');
 
 const cors = require('cors');
 const path = require('path');
+const { isDeepStrictEqual } = require("node:util");
 const { importActuals } = require("./services/importActuals");
-const { patchDay, version: actualVersion } = require("./services/actuals");
+const { patchDay, updateSets, version: actualVersion } = require("./services/actuals");
 const { validDate } = require("./services/isoDate");
 const { actualRules, validateChanged } = require("./services/domainValidation");
 const { withLegacySnapshot, asUpgradeError } = require("./services/legacyCompatibility");
-const { all } = require("./services/dailyPlanStore");
+const { upgradeRequired, isVersionedDocument } = require("./services/sessionVersionGuard");
+const { assertRetainedFields } = require("./services/retainedFields");
+const { all, run, transaction } = require("./services/dailyPlanStore");
+const { initializeActualRevisions } = require("./services/actualRevisions");
 
 const db = require("./db/connection");
 const { migrateCoachChat } = require("./services/identityStore");
 const databaseReady = migrateCoachChat(db).then(() => true, (error) => {
   console.error("[DB] Coach chat migration failed:", error.message);
+  return false;
+});
+const actualsReady = databaseReady.then(async (available) => {
+  if (!available) return false;
+  await require("./services/exerciseRegistry").initialize(db);
+  await initializeActualRevisions(db);
+  return true;
+}).catch((error) => {
+  console.error("[ACTUALS] Revision initialization failed:", error.message);
   return false;
 });
 const { requireUser, requireCsrf } = require("./config/auth");
@@ -118,10 +131,10 @@ function mountRouter(maybeFactoryOrRouter, mountPath) {
 
 app.use("/api/coach/masterplan", createMasterplanRouter(db));
 app.use("/api/training/masterplan", createMasterplanRouter(db));
-app.use("/api/daily-plans", createDailyPlanRouter(db, databaseReady));
-app.use("/api/exercises", createExerciseRegistryRouter(db, databaseReady));
+app.use("/api/daily-plans", createDailyPlanRouter(db, actualsReady));
+app.use("/api/exercises", createExerciseRegistryRouter(db, actualsReady));
 if (process.env.METRICCORE_SESSION_V2_EXPERIMENTAL === "true") {
-  app.use("/api/v2/sessions", require("./routes/sessionV2Routes")(db, databaseReady));
+  app.use("/api/v2/sessions", require("./routes/sessionV2Routes")(db, actualsReady));
 }
 mountRouter(createTrainingRouter(db));
 mountRouter(createCoachingContextRouter(db));
@@ -172,7 +185,21 @@ function formatActual(row) {
   if (data.gym && typeof data.gym === "object" && !Array.isArray(data.gym)) {
     data.gym.volume_kg = computeGymVolumeKg(data.gym);
   }
-  return { ...row, data, revision: valid ? actualVersion(row) : null };
+  const { mutation_revision, ...publicRow } = row;
+  return { ...publicRow, data, revision: valid ? actualVersion(row) : null };
+}
+
+function rejectVersionedActual(res, data) {
+  if (!isVersionedDocument(data)) return false;
+  const error = upgradeRequired();
+  res.status(error.status).json({ error: error.message, code: error.code });
+  return true;
+}
+
+function actualsFailure(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
 }
 
 
@@ -190,6 +217,11 @@ app.get("/api/me", async (req, res) => {
 
 
 // ROUTE: Trainingstage holen (mit Pagination)
+app.use("/api/actuals", async (_req, res, next) => {
+  if (!(await actualsReady)) return res.status(503).json({ error: "Actuals storage unavailable." });
+  next();
+});
+
 app.get("/api/actuals", async (req, res) => {
   const user = await requireUser(req, res);
   if (!user) return;
@@ -215,7 +247,7 @@ app.get("/api/actuals", async (req, res) => {
     const items = rows.map(formatActual);
     const nextOffset = offset + items.length;
     const hasMore = nextOffset < total;
-    return res.json({ items, actuals_write_version: 1,
+    return res.json({ items, actuals_write_version: 2,
       pagination: { limit, offset, total, hasMore, nextOffset: hasMore ? nextOffset : null } });
   } catch (error) {
     if (error.status === 409) return res.status(409).json({ error: error.message, code: error.code });
@@ -231,7 +263,9 @@ app.get("/api/actuals/:id", async (req, res) => {
     (error, row) => {
       if (error) return res.status(500).json({ error: error.message });
       if (!row) return res.status(404).json({ error: "Entry not found" });
-      res.json({ item: formatActual(row) });
+      const item = formatActual(row);
+      if (rejectVersionedActual(res, item.data)) return;
+      res.json({ item });
     });
 });
 
@@ -246,6 +280,7 @@ app.post('/api/actuals', async (req, res) => {
   if (!dailyActuals || !dailyActuals.date) {
     return res.status(400).json({ error: 'Ungueltige Daten. Ein Datum ist erforderlich.' });
   }
+  if (rejectVersionedActual(res, dailyActuals)) return;
   try {
     validateChanged(dailyActuals, undefined, actualRules, true);
   } catch (error) {
@@ -258,20 +293,21 @@ app.post('/api/actuals', async (req, res) => {
     SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM actuals WHERE user_id = ? AND date = ?)`;
   const params = [dailyActuals.date, data, userId, userId, dailyActuals.date];
 
-  db.run(sql, params, function (err) {
-    if (err) {
-      err = asUpgradeError(err);
-      if (err.status === 409) return res.status(409).json({ error: err.message, code: err.code });
-      res.status(500).json({ error: err.message });
-      return;
-    }
-    if (!this.changes) return res.status(409).json({ error: "Ein Eintrag fuer diesen Tag existiert bereits." });
-    res.status(201).json({
-      message: 'Erfolgreich gespeichert!',
-      id: this.lastID,
-      revision: actualVersion({ id: this.lastID, date: dailyActuals.date, data }),
+  try {
+    const saved = await transaction(db, async (conn) => {
+      const result = await run(conn, sql, params);
+      if (!result.changes) return null;
+      const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ?", [result.lastID]);
+      return row;
     });
-  });
+    if (!saved) return res.status(409).json({ error: "Ein Eintrag fuer diesen Tag existiert bereits." });
+    return res.status(201).json({ message: 'Erfolgreich gespeichert!', id: saved.id, revision: actualVersion(saved) });
+  } catch (error) {
+    error = asUpgradeError(error);
+    if (error.status) return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    console.error("Actuals creation failed:", error.message);
+    return res.status(500).json({ error: "Actuals creation failed." });
+  }
 });
 
 
@@ -279,7 +315,7 @@ app.post('/api/actuals', async (req, res) => {
 app.post('/api/actuals/import', async (req, res) => {
   const user = await requireUser(req, res);
   if (!user) return;
-  const { mode = 'merge', items } = req.body || {};
+  const { mode = 'merge', items, expected, preview = false } = req.body || {};
 
   if (!Array.isArray(items) || items.length === 0 || items.length > 10_000) {
     return res.status(400).json({ error: 'Der Import erlaubt 1 bis 10.000 Eintraege.' });
@@ -287,13 +323,19 @@ app.post('/api/actuals/import', async (req, res) => {
   if (!['merge', 'replace'].includes(mode)) {
     return res.status(400).json({ error: 'Mode muss merge oder replace sein.' });
   }
+  if (typeof preview !== "boolean") {
+    return res.status(400).json({ error: "Preview must be a boolean." });
+  }
 
   const normalized = [];
   for (const item of items) {
-    const data = item?.data || item;
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return res.status(400).json({ error: "Every imported entry must contain a date and an object." });
+    }
+    const data = Object.hasOwn(item, "data") ? item.data : item;
     const date = data?.date || item?.date;
     if (typeof date !== 'string' || !date || !data || typeof data !== 'object' || Array.isArray(data)) {
-      continue;
+      return res.status(400).json({ error: "Every imported entry must contain a date and an object." });
     }
     const { user_id, userId, ...actuals } = data;
     const json = JSON.stringify(actuals);
@@ -306,14 +348,21 @@ app.post('/api/actuals/import', async (req, res) => {
   if (normalized.length === 0) {
     return res.status(400).json({ error: 'Keine gueltigen Eintraege mit date gefunden.' });
   }
+  if (new Set(normalized.map((item) => item.date)).size !== normalized.length) {
+    return res.status(400).json({ error: "Import contains duplicate dates." });
+  }
 
   try {
     const database = db.filename === ":memory:" || !db.filename ? db : db.filename;
-    const counts = await importActuals(database, user.userId, mode, normalized);
+    const counts = await importActuals(database, user.userId, mode, normalized, expected, preview);
+    if (preview) return res.json(counts);
     res.json({ message: 'Import abgeschlossen', ...counts });
   } catch (error) {
+    error = asUpgradeError(error);
     console.error('Actuals-Import fehlgeschlagen:', error.message);
-    if (error.status === 409) return res.status(409).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    if ([409, 413, 428, 503].includes(error.status)) {
+      return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
     res.status(500).json({ error: 'Import fehlgeschlagen.' });
   }
 });
@@ -322,6 +371,9 @@ app.patch("/api/actuals/by-date/:date", async (req, res) => {
   const user = await requireUser(req, res);
   if (!user) return;
   if (!validDate(req.params.date)) return res.status(400).json({ error: "Invalid date" });
+  const match = req.get("If-Match");
+  if (match === undefined) return res.status(428).json({ error: "An actuals revision is required; reload the entry." });
+  if (!/^"(?:0|[a-f0-9]{64})"$/.test(match)) return res.status(400).json({ error: "Invalid actuals revision." });
   const body = req.body;
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).some((key) => !["changes", "append"].includes(key))) {
@@ -329,12 +381,32 @@ app.patch("/api/actuals/by-date/:date", async (req, res) => {
   }
   try {
     return res.json(await patchDay(db, user.userId, req.params.date, body.changes,
-      body.append === undefined ? false : body.append));
+      body.append === undefined ? false : body.append, match.slice(1, -1)));
   } catch (error) {
     error = asUpgradeError(error);
     if (error.status) return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     console.error("Actuals update failed:", error.message);
     return res.status(500).json({ error: "Actuals update failed." });
+  }
+});
+
+app.patch("/api/actuals/:id/sets", async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+  const match = req.get("If-Match");
+  if (match === undefined) return res.status(428).json({ error: "An actuals revision is required; reload the entry." });
+  if (!/^"[a-f0-9]{64}"$/.test(match)) return res.status(400).json({ error: "Invalid actuals revision." });
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) ||
+      Object.keys(req.body).some((key) => key !== "operations")) {
+    return res.status(400).json({ error: "Expected explicit set operations." });
+  }
+  try {
+    return res.json(await updateSets(db, user.userId, req.params.id, match.slice(1, -1), req.body.operations));
+  } catch (error) {
+    error = asUpgradeError(error);
+    if (error.status) return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    console.error("Set update failed:", error.message);
+    return res.status(500).json({ error: "Set update failed." });
   }
 });
 
@@ -348,48 +420,63 @@ app.put('/api/actuals/:id', async (req, res) => {
   if (!dailyActuals || !dailyActuals.date) {
     return res.status(400).json({ error: 'Ungueltige Daten.' });
   }
+  if (rejectVersionedActual(res, dailyActuals)) return;
 
   const match = req.get("If-Match");
-  if (match !== undefined && !/^"[a-f0-9]{64}"$/.test(match)) {
+  if (match === undefined) return res.status(428).json({ error: "An actuals revision is required; reload the entry." });
+  if (!/^"[a-f0-9]{64}"$/.test(match)) {
     return res.status(400).json({ error: "Invalid actuals revision." });
   }
-  db.get("SELECT id, date, data FROM actuals WHERE id = ? AND user_id = ?", [id, userId], (error, row) => {
-    if (error) return res.status(500).json({ error: error.message });
-    if (!row) return res.status(404).json({ error: 'Eintrag nicht gefunden.' });
-    if (match && match !== `"${actualVersion(row)}"`) {
-      return res.status(409).json({ error: "Der Eintrag wurde zwischenzeitlich geaendert." });
+  try {
+    const saved = await transaction(db, async (conn) => {
+    const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ? AND user_id = ?", [id, userId]);
+    if (!row) throw actualsFailure(404, 'Eintrag nicht gefunden.');
+    if (match !== `"${actualVersion(row)}"`) {
+      throw actualsFailure(409, "Der Eintrag wurde zwischenzeitlich geaendert.");
     }
     let previous;
     try { previous = JSON.parse(row.data); }
-    catch { previous = {}; }
-    let legacyValues;
-    try {
-      legacyValues = validateChanged(dailyActuals, { ...previous, date: row.date }, actualRules, true);
-    } catch (validationError) {
-      if (validationError.status === 400) return res.status(400).json({ error: validationError.message });
-      console.error("Actuals validation failed:", validationError.message);
-      return res.status(500).json({ error: "Actuals validation failed." });
+    catch { throw actualsFailure(409, "Stored training entry is invalid; it was not changed."); }
+    if (!previous || typeof previous !== "object" || Array.isArray(previous) ||
+        (previous.date !== undefined && previous.date !== row.date)) {
+      throw actualsFailure(409, "Stored training entry is invalid; it was not changed.");
+    }
+    if (isVersionedDocument(previous)) throw upgradeRequired();
+    for (const field of ["gym", "ride", "nutrition", "supps", "body"]) {
+      if (previous[field] != null && (typeof previous[field] !== "object" || Array.isArray(previous[field])) &&
+          dailyActuals[field] != null && typeof dailyActuals[field] === "object" && !Array.isArray(dailyActuals[field])) {
+        throw actualsFailure(409, `Stored ${field} data is incompatible; it was not changed.`);
+      }
+    }
+    if (previous.gym?.feels != null &&
+        (typeof previous.gym.feels !== "object" || Array.isArray(previous.gym.feels)) &&
+        dailyActuals.gym?.feels != null && typeof dailyActuals.gym.feels === "object" &&
+        !Array.isArray(dailyActuals.gym.feels)) {
+      throw actualsFailure(409, "Stored gym feelings are incompatible; they were not changed.");
+    }
+    validateChanged(dailyActuals, { ...previous, date: row.date }, actualRules, true);
+    assertRetainedFields(previous, dailyActuals);
+    if (!isDeepStrictEqual(previous.gym?.sets ?? [], dailyActuals.gym?.sets ?? [])) {
+      throw actualsFailure(409, "Gym sets require explicit revision-checked set operations.");
     }
     const data = JSON.stringify(dailyActuals);
     const sql = `UPDATE actuals SET data = ?, date = ? WHERE id = ? AND user_id = ?
       AND (? = date OR NOT EXISTS (SELECT 1 FROM actuals AS other WHERE other.user_id = ? AND other.date = ? AND other.id <> ?))
-      ${match || legacyValues ? "AND date = ? AND data = ?" : ""}`;
+      AND date = ? AND mutation_revision = ?`;
     const params = [data, dailyActuals.date, id, userId, dailyActuals.date, userId, dailyActuals.date, id,
-      ...(match || legacyValues ? [row.date, row.data] : [])];
-    db.run(sql, params, function (err) {
-      if (err) {
-        err = asUpgradeError(err);
-        if (err.status === 409) return res.status(409).json({ error: err.message, code: err.code });
-        return res.status(500).json({ error: err.message });
-      }
-      if (!this.changes) return res.status(409).json({ error: "Der Eintrag wurde geaendert oder ein Eintrag fuer diesen Tag existiert bereits." });
-      return res.json({
-        message: 'Erfolgreich aktualisiert!',
-        changes: this.changes,
-        revision: actualVersion({ id: row.id, date: dailyActuals.date, data }),
-      });
+      row.date, row.mutation_revision];
+    const result = await run(conn, sql, params);
+    if (!result.changes) throw actualsFailure(409, "Der Eintrag wurde geaendert oder ein Eintrag fuer diesen Tag existiert bereits.");
+    const [updated] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ?", [id]);
+    return updated;
     });
-  });
+    return res.json({ message: 'Erfolgreich aktualisiert!', changes: 1, revision: actualVersion(saved) });
+  } catch (error) {
+    error = asUpgradeError(error);
+    if (error.status) return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    console.error("Actuals update failed:", error.message);
+    return res.status(500).json({ error: "Actuals update failed." });
+  }
 });
 
 
@@ -401,22 +488,29 @@ app.delete('/api/actuals/:id', async (req, res) => {
   const { id } = req.params;
 
   const match = req.get("If-Match");
-  if (match !== undefined && !/^"[a-f0-9]{64}"$/.test(match)) {
+  if (match === undefined) return res.status(428).json({ error: "An actuals revision is required; reload the entry." });
+  if (!/^"[a-f0-9]{64}"$/.test(match)) {
     return res.status(400).json({ error: "Invalid actuals revision." });
   }
-  db.get("SELECT id, date, data FROM actuals WHERE id = ? AND user_id = ?", [id, userId], (error, row) => {
-    if (error) return res.status(500).json({ error: error.message });
-    if (!row) return res.status(404).json({ error: 'Eintrag nicht gefunden.' });
-    if (match && match !== `"${actualVersion(row)}"`) {
-      return res.status(409).json({ error: "Der Eintrag wurde zwischenzeitlich geaendert." });
+  try {
+    await transaction(db, async (conn) => {
+    const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ? AND user_id = ?", [id, userId]);
+    if (!row) throw actualsFailure(404, 'Eintrag nicht gefunden.');
+    if (isVersionedDocument(formatActual(row).data)) throw upgradeRequired();
+    if (match !== `"${actualVersion(row)}"`) {
+      throw actualsFailure(409, "Der Eintrag wurde zwischenzeitlich geaendert.");
     }
-    const sql = `DELETE FROM actuals WHERE id = ? AND user_id = ? ${match ? "AND date = ? AND data = ?" : ""}`;
-    db.run(sql, [id, userId, ...(match ? [row.date, row.data] : [])], function (err) {
-      if (err) return res.status(500).json({ error: err.message });
-      if (!this.changes) return res.status(match ? 409 : 404).json({ error: "Eintrag wurde geaendert oder nicht gefunden." });
-      return res.json({ message: 'Erfolgreich geloescht!', id: Number(id) });
+    const result = await run(conn, "DELETE FROM actuals WHERE id = ? AND user_id = ? AND date = ? AND mutation_revision = ?",
+      [id, userId, row.date, row.mutation_revision]);
+    if (!result.changes) throw actualsFailure(409, "Eintrag wurde geaendert oder nicht gefunden.");
     });
-  });
+    return res.json({ message: 'Erfolgreich geloescht!', id: Number(id) });
+  } catch (error) {
+    error = asUpgradeError(error);
+    if (error.status) return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    console.error("Actuals deletion failed:", error.message);
+    return res.status(500).json({ error: "Actuals deletion failed." });
+  }
 });
 
 

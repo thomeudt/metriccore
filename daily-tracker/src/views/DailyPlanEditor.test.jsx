@@ -24,7 +24,7 @@ beforeEach(() => {
     if (path.startsWith("/planner")) return { items: [] };
     throw new Error(`Unexpected request ${path}`);
   });
-  putJson = vi.fn(async (_path, plan) => ({ plan, revision: 6 }));
+  putJson = vi.fn(async (_path, body) => ({ plan: body.plan ?? body, revision: 6 }));
   postJson = vi.fn();
   deleteJson = vi.fn();
   onDirtyChange = vi.fn();
@@ -60,7 +60,7 @@ describe("daily plan editor", () => {
   });
 
   it("keeps the draft on conflict and deliberately overwrites against a fresh revision", async () => {
-    putJson.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }));
+    putJson.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409, code: "PLAN_REVISION_CONFLICT" }));
     show();
     fireEvent.change(await screen.findByLabelText("Notiz zum Tag"), { target: { value: "Entwurf" } });
     fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
@@ -71,6 +71,59 @@ describe("daily plan editor", () => {
     await waitFor(() => expect(putJson).toHaveBeenCalledTimes(2));
     expect(putJson.mock.calls[1][1].plan_notes).toBe("Entwurf");
     expect(putJson.mock.calls[1][2]).toEqual({ "If-Match": "9" });
+  });
+
+  it("does not offer overwrite when historical fields would be lost", async () => {
+    putJson
+      .mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409, code: "PLAN_REVISION_CONFLICT" }))
+      .mockRejectedValueOnce(Object.assign(new Error("blocked"), { status: 409, code: "PLAN_UNKNOWN_FIELDS" }));
+    show();
+    fireEvent.change(await screen.findByLabelText("Notiz zum Tag"), { target: { value: "Entwurf" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Bewusst überschreiben" }));
+    expect(await screen.findByText(/historische Zusatzdaten/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Notiz zum Tag")).toHaveValue("Entwurf");
+    expect(screen.queryByRole("button", { name: "Bewusst überschreiben" })).not.toBeInTheDocument();
+  });
+
+  it("saves target edits as revision-checked operations and preserves historical fields", async () => {
+    saved.gym.targets[0].vendor = { id: "keep" };
+    show();
+    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    await waitFor(() => expect(putJson).toHaveBeenCalledTimes(1));
+    const [, body, headers] = putJson.mock.calls[0];
+    expect(headers).toEqual({ "If-Match": "5" });
+    expect(body.targetOperations).toEqual([{ op: "update", index: 0, changes: { load: "50" } }]);
+    expect(body.plan.gym.targets[0]).toMatchObject({ load: "50", vendor: { id: "keep" } });
+  });
+
+  it("does not replay target operations on a newer revision", async () => {
+    putJson.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409, code: "PLAN_REVISION_CONFLICT" }));
+    show();
+    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    expect(await screen.findByText(/Übungsänderungen müssen nach dem Neuladen/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Bewusst überschreiben" })).not.toBeInTheDocument();
+  });
+
+  it("records explicit moves, copies and removals without copying unknown fields", async () => {
+    saved.gym.targets[0].vendor = { id: "keep" };
+    saved.gym.targets.push({ ...saved.gym.targets[0], exercise: "Kniebeuge", vendor: { id: "other" } });
+    show();
+    fireEvent.click(await screen.findByText("Rudern"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Runter" })[0]);
+    fireEvent.click(screen.getByText("Rudern"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Duplizieren" }).at(-1));
+    expect(screen.getByRole("status")).toHaveTextContent("Zusatzdaten wurden nicht");
+    fireEvent.click(screen.getAllByText("Rudern").at(-1));
+    fireEvent.click(screen.getAllByRole("button", { name: "Entfernen" }).at(-1));
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    await waitFor(() => expect(putJson).toHaveBeenCalledTimes(1));
+    const body = putJson.mock.calls[0][1];
+    expect(body.targetOperations.map(({ op }) => op)).toEqual(["move", "insert", "remove"]);
+    expect(body.targetOperations[1].target).not.toHaveProperty("vendor");
+    expect(body.plan.gym.targets.map((target) => target.vendor.id)).toEqual(["other", "keep"]);
   });
 
   it("does not submit twice while the first save is pending", async () => {

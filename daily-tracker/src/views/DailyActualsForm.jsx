@@ -58,15 +58,21 @@ function DailyActualsForm({
 
       {saveState === "error" ? (
         <p className="notice is-error" role="alert">
-          Nicht gespeichert. Deine Eingaben sind noch hier, lade die Seite nicht neu.{" "}
+          Speichern nicht vollständig abgeschlossen. Deine Eingaben sind noch hier, lade die Seite nicht neu.{" "}
           {saveError ? <>{saveError}{" "}</> : null}
           <button type="button" className="text-button" onClick={onSetSaved}>Erneut speichern</button>
         </p>
       ) : null}
       {saveState === "conflict" ? (
         <p className="notice is-error" role="alert">
-          Nicht gespeichert: Der Tag wurde zwischenzeitlich geändert oder bereits angelegt.
+          Der Tag wurde zwischenzeitlich geändert oder bereits angelegt. {saveError}
           Deine Eingaben sind noch hier. Sichere sie und öffne den Tag erneut, um die Änderungen zu vergleichen.
+        </p>
+      ) : null}
+      {saveState === "uncertain" ? (
+        <p className="notice is-error" role="alert">
+          {saveError} Automatisches Speichern ist gestoppt. Deine Eingaben sind noch hier.
+          Sichere sie und öffne den Tag erneut, um den Speicherstand zu prüfen.
         </p>
       ) : null}
 

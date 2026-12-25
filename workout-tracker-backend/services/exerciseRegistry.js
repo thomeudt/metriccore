@@ -1,6 +1,7 @@
 const { createHash, randomUUID } = require("node:crypto");
 const { catalog, normalizeName } = require("../catalog/validate");
-const { all, run, transaction } = require("./dailyPlanStore");
+const { all, run, transaction, ensureDailyPlanRevisions } = require("./dailyPlanStore");
+const { ensureActualRevisions } = require("./actualRevisions");
 const { getUserPlanVariantReadOnly } = require("../config/plans");
 const { assertLegacyReadable } = require("./legacyCompatibility");
 
@@ -33,6 +34,26 @@ function initialize(db) {
       source_version TEXT NOT NULL, location TEXT NOT NULL, reason TEXT NOT NULL, spans TEXT NOT NULL,
       PRIMARY KEY (user_id, source, record_id, source_version, location, reason)
     )`);
+    await run(conn, "CREATE TABLE IF NOT EXISTS exercise_source_revision_migrations (source TEXT PRIMARY KEY)");
+    const tables = new Set((await all(conn, "SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name));
+    if (tables.has("actuals")) await ensureActualRevisions(conn);
+    if (tables.has("daily_plans")) await ensureDailyPlanRevisions(conn);
+    for (const [source, query] of [
+      ["actuals", "SELECT user_id, CAST(id AS TEXT) AS record_id, date, data, mutation_revision AS revision FROM actuals"],
+      ["daily_plans", "SELECT user_id, date AS record_id, date, data, revision FROM daily_plans"],
+    ]) {
+      if (!tables.has(source) || (await all(conn, "SELECT 1 FROM exercise_source_revision_migrations WHERE source = ?", [source])).length) continue;
+      for (const row of await all(conn, query)) {
+        const oldVersion = digest(JSON.stringify([row.record_id, row.date, row.data]));
+        const newVersion = digest(JSON.stringify([row.record_id, row.date, row.data, row.revision]));
+        for (const table of ["exercise_occurrence_mappings", "exercise_coverage_reviews"]) {
+          await run(conn, `UPDATE ${table} SET source_version = ?
+            WHERE user_id = ? AND source = ? AND record_id = ? AND source_version = ?`,
+          [newVersion, row.user_id, source, row.record_id, oldVersion]);
+        }
+      }
+      await run(conn, "INSERT INTO exercise_source_revision_migrations (source) VALUES (?)", [source]);
+    }
   });
 }
 
@@ -254,15 +275,17 @@ async function inventory(conn, userId) {
   const records = [], blockers = [];
   const unavailable = [];
   for (const [source, query] of [
-    ["actuals", "SELECT CAST(id AS TEXT) AS record_id, date, data FROM actuals WHERE user_id = ? ORDER BY id"],
-    ["daily_plans", "SELECT date AS record_id, date, data FROM daily_plans WHERE user_id = ? ORDER BY date"],
+    ["actuals", "SELECT CAST(id AS TEXT) AS record_id, date, data, mutation_revision AS revision FROM actuals WHERE user_id = ? ORDER BY id"],
+    ["daily_plans", "SELECT date AS record_id, date, data, revision FROM daily_plans WHERE user_id = ? ORDER BY date"],
     ["masterplan_versions", "SELECT plan_id, version, NULL AS date, snapshot AS data FROM masterplan_versions WHERE user_id = ? ORDER BY plan_id, version"],
   ]) {
     if (!tables.has(source)) { unavailable.push(source); continue; }
     for (const row of await all(conn, query, [userId])) {
       const recordId = source === "masterplan_versions" ? JSON.stringify([row.plan_id, row.version]) : row.record_id;
+      const sourceVersion = source === "actuals" || source === "daily_plans"
+        ? [recordId, row.date, row.data, row.revision] : [recordId, row.date, row.data];
       records.push({ source, record_id: recordId, date: row.date, data: row.data,
-        source_version: digest(JSON.stringify([recordId, row.date, row.data])) });
+        source_version: digest(JSON.stringify(sourceVersion)) });
     }
   }
   try {
