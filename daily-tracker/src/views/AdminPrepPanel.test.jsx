@@ -29,6 +29,19 @@ function makeProps(overrides = {}) {
 }
 
 describe("AdminPrepPanel", () => {
+  it("only exposes experimental sessions when explicitly enabled", () => {
+    const onOpenSessionV2 = vi.fn();
+    const props = makeProps({ showSessionV2: false, onOpenSessionV2, onDownloadSessionData: vi.fn() });
+    const { rerender } = render(<AdminPrepPanel {...props} />);
+    expect(screen.queryByRole("button", { name: /experimentellen sitzungseditor öffnen/i })).not.toBeInTheDocument();
+    rerender(<AdminPrepPanel {...props} showSessionV2 />);
+    fireEvent.change(screen.getByLabelText("Datum für Sitzungstest"), { target: { value: "2026-03-10" } });
+    fireEvent.click(screen.getByRole("button", { name: /experimentellen sitzungseditor öffnen/i }));
+    expect(onOpenSessionV2).toHaveBeenCalledWith("2026-03-10");
+    fireEvent.click(screen.getByRole("button", { name: /sitzungsdaten exportieren/i }));
+    expect(props.onDownloadSessionData).toHaveBeenCalledTimes(1);
+  });
+
   it("ruft Download-Handler auf", () => {
     const props = makeProps();
     render(<AdminPrepPanel {...props} />);

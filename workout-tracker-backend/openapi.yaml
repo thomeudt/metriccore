@@ -12,6 +12,168 @@ security:
   - browserSession: []
 paths:
 
+  /api/v2/sessions/capabilities:
+    get:
+      operationId: getSessionV2Capabilities
+      summary: Experimental session capabilities (disabled by default)
+      description: Available only when METRICCORE_SESSION_V2_EXPERIMENTAL is true. For isolated synthetic testing only.
+      responses:
+        '200': { description: Supported versions and import idempotency }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Session storage is unavailable }
+
+  /api/v2/sessions/export:
+    get:
+      operationId: exportSessionDays
+      summary: Export user-scoped legacy and v2 session days
+      description: One SQLite read snapshot, not a restorable backup. Does not include uploads, exercise registry, provider references, or import idempotency.
+      responses:
+        '200': { description: 'SESSION_DATA_EXPORT v1 with exported_at, limitations, plans and actuals' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { description: More than 10000 records or 20 MiB of stored JSON }
+
+  /api/v2/sessions/timeline:
+    get:
+      operationId: getSessionTimeline
+      summary: Read a mixed legacy and v2 timeline
+      description: Pages are not a common snapshot across requests; records are not automatically converted.
+      parameters:
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [plan, actual] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200': { description: 'Kind, source-tagged items and pagination' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v2/sessions/{kind}/{date}:
+    parameters:
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [plans, actuals] } }
+      - { name: date, in: path, required: true, schema: { type: string, format: date } }
+    get:
+      operationId: getSessionDayV2
+      summary: Read a versioned plan or actual day
+      responses:
+        '200': { description: Object with day and numeric revision; absent days have null day and revision 0 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: A legacy day exists for the same kind and date }
+    put:
+      operationId: putSessionDayV2
+      summary: Save a versioned day with optimistic concurrency
+      description: Request must satisfy the corresponding DAY_PLAN v2 or DAILY_ACTUALS v2 contract in schemas/sessionV2.js. It never converts a legacy day.
+      parameters:
+        - $ref: '#/components/parameters/SessionV2IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, date, sessions]
+              properties:
+                version: { type: string, enum: ['DAY_PLAN v2', 'DAILY_ACTUALS v2'] }
+                date: { type: string, format: date }
+                sessions: { type: array, items: { type: object } }
+      responses:
+        '200': { description: Saved day and new numeric revision }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: 'Revision conflict, legacy collision, or protected reference' }
+        '413': { description: Day exceeds 256 KiB }
+
+  /api/v2/sessions/plans/{date}/sessions/{sessionId}/workout-link:
+    put:
+      operationId: setSessionWorkoutLinkV2
+      summary: Set or clear a local workout reference
+      description: The referenced workout and optional scheduled association must belong to the user. No external event is changed.
+      parameters:
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/SessionV2IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [link]
+              properties:
+                link: { type: [object, 'null'], description: Workout reference or null to unlink }
+      responses:
+        '200': { description: Saved day and revision }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Revision conflict }
+
+  /api/v2/sessions/plans/{date}/move-preview:
+    post:
+      operationId: previewSessionMoveV2
+      summary: Preview local links affected by a plan move or swap
+      description: Provider status is not checked and external events are not moved.
+      parameters:
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/SessionV2IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionV2Move' }
+      responses:
+        '200': { description: affectedLinks and warning }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: 'Revision, target or legacy conflict' }
+
+  /api/v2/sessions/plans/{date}/move:
+    post:
+      operationId: moveSessionDayV2
+      summary: Move or swap a plan using the reviewed preview
+      parameters:
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/SessionV2IfMatch'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SessionV2Move'
+                - type: object
+                  required: [affectedLinks]
+                  properties:
+                    affectedLinks: { type: array, items: { type: object }, description: Exact links returned by the reviewed preview }
+      responses:
+        '200': { description: 'Moved day, revision, optional swapped day and affectedLinks' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: 'Revision, target, legacy or reviewed-link conflict' }
+
+  /api/v2/sessions/actuals/import:
+    post:
+      operationId: importSessionActivityV2
+      summary: Idempotently import a provider activity as an actual session
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, session]
+              properties:
+                date: { type: string, format: date }
+                session: { type: object, description: Actual session with provider_activity identity }
+      responses:
+        '200': { description: 'Day, revision and imported flag' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: Provider identity already linked or conflicting retry }
+        '413': { description: Session exceeds 256 KiB }
+
   /api/exercises:
     get:
       operationId: listExercises
@@ -2176,6 +2338,12 @@ components:
       name: metriccore_session
       description: Opaque HttpOnly MetricCore browser session cookie.
   parameters:
+    SessionV2IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Unquoted decimal expected revision; 0 means no day exists.
+      schema: { type: integer, minimum: 0 }
     DailyPlanIfMatch:
       name: If-Match
       in: header
@@ -2243,6 +2411,13 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    SessionV2Move:
+      type: object
+      required: [destination, targetRevision, swap]
+      properties:
+        destination: { type: string, format: date }
+        targetRevision: { type: integer, minimum: 0 }
+        swap: { type: boolean }
     PersonalExerciseInput:
       type: object
       additionalProperties: false

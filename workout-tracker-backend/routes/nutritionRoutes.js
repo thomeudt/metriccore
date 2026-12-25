@@ -3,6 +3,8 @@ const express = require("express");
 const { estimateNutritionTotalsLLM } = require("../nutrition/nutritionEstimateLLM");
 const { allowAiRequest } = require("../services/aiRequestLimit");
 const { requireUser } = require("../config/auth");
+const { withLegacySnapshot } = require("../services/legacyCompatibility");
+const { all } = require("../services/dailyPlanStore");
 const DEFAULT_MACRO_TARGETS = {
     protein_g: 160,
     carbs_g: 250,
@@ -85,84 +87,82 @@ function createNutritionRouter(db) {
 
         const startDate = isoAddDaysUtc(date, -6);
 
-        db.serialize(() => {
-            db.all(
-                "SELECT id, date, data FROM actuals WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC",
-                [userId, startDate, date],
-                (err, rows) => {
-                    if (err) {
-                        console.error("DB-Fehler in /api/nutrition/summary:", err.message);
-                        return res.status(500).json({ error: err.message });
-                    }
+        try {
+            const rows = await withLegacySnapshot(db, userId, ["actual"], startDate, date,
+                (conn) => all(conn,
+                    "SELECT id, date, data FROM actuals WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC",
+                    [userId, startDate, date]));
 
-                    const targets = { ...DEFAULT_MACRO_TARGETS };
-                    const targetKcal = Math.round(
-                        targets.protein_g * 4 + targets.carbs_g * 4 + targets.fat_g * 9
-                    );
-
-                    // Map by date for easy lookup
-                    const byDate = new Map();
-                    for (const row of rows || []) {
-                        const data = safeParseActualsData(row);
-                        byDate.set(row.date, getNutritionTotals(data));
-                    }
-
-                    const today = byDate.get(date) || { P: 0, C: 0, F: 0, kcal: 0 };
-
-                    // Rolling window: average over *logged* days in the 7-day range (not forced zeros)
-                    const days = [];
-                    for (const row of rows || []) {
-                        const data = safeParseActualsData(row);
-                        const t = getNutritionTotals(data);
-                        const hasAny = (t.P + t.C + t.F) > 0;
-                        if (hasAny) days.push({ date: row.date, ...t });
-                    }
-
-                    const count = days.length;
-                    const denom = count > 0 ? count : 1;
-
-                    const sum = days.reduce(
-                        (acc, x) => {
-                            acc.P += x.P;
-                            acc.C += x.C;
-                            acc.F += x.F;
-                            acc.kcal += x.kcal;
-                            return acc;
-                        },
-                        { P: 0, C: 0, F: 0, kcal: 0 }
-                    );
-
-                    const week_avg = {
-                        P: Math.round(sum.P / denom),
-                        C: Math.round(sum.C / denom),
-                        F: Math.round(sum.F / denom),
-                        kcal: Math.round(sum.kcal / denom),
-                        days_count: count,
-                        range: { start: startDate, end: date }
-                    };
-
-                    const status_today = {
-                        protein: classifyMacro("protein", today.P, targets.protein_g),
-                        carbs: classifyMacro("carbs", today.C, targets.carbs_g),
-                        fat: classifyMacro("fat", today.F, targets.fat_g)
-                    };
-
-                    const status_week = {
-                        protein: classifyMacro("protein", week_avg.P, targets.protein_g),
-                        carbs: classifyMacro("carbs", week_avg.C, targets.carbs_g),
-                        fat: classifyMacro("fat", week_avg.F, targets.fat_g)
-                    };
-
-                    return res.json({
-                        date,
-                        targets: { ...targets, kcal: targetKcal },
-                        today,
-                        week_avg,
-                        status: { today: status_today, week_avg: status_week }
-                    });
-                }
+            const targets = { ...DEFAULT_MACRO_TARGETS };
+            const targetKcal = Math.round(
+                targets.protein_g * 4 + targets.carbs_g * 4 + targets.fat_g * 9
             );
-        });
+
+            // Map by date for easy lookup
+            const byDate = new Map();
+            for (const row of rows || []) {
+                const data = safeParseActualsData(row);
+                byDate.set(row.date, getNutritionTotals(data));
+            }
+
+            const today = byDate.get(date) || { P: 0, C: 0, F: 0, kcal: 0 };
+
+            // Rolling window: average over *logged* days in the 7-day range (not forced zeros)
+            const days = [];
+            for (const row of rows || []) {
+                const data = safeParseActualsData(row);
+                const t = getNutritionTotals(data);
+                const hasAny = (t.P + t.C + t.F) > 0;
+                if (hasAny) days.push({ date: row.date, ...t });
+            }
+
+            const count = days.length;
+            const denom = count > 0 ? count : 1;
+
+            const sum = days.reduce(
+                (acc, x) => {
+                    acc.P += x.P;
+                    acc.C += x.C;
+                    acc.F += x.F;
+                    acc.kcal += x.kcal;
+                    return acc;
+                },
+                { P: 0, C: 0, F: 0, kcal: 0 }
+            );
+
+            const week_avg = {
+                P: Math.round(sum.P / denom),
+                C: Math.round(sum.C / denom),
+                F: Math.round(sum.F / denom),
+                kcal: Math.round(sum.kcal / denom),
+                days_count: count,
+                range: { start: startDate, end: date }
+            };
+
+            const status_today = {
+                protein: classifyMacro("protein", today.P, targets.protein_g),
+                carbs: classifyMacro("carbs", today.C, targets.carbs_g),
+                fat: classifyMacro("fat", today.F, targets.fat_g)
+            };
+
+            const status_week = {
+                protein: classifyMacro("protein", week_avg.P, targets.protein_g),
+                carbs: classifyMacro("carbs", week_avg.C, targets.carbs_g),
+                fat: classifyMacro("fat", week_avg.F, targets.fat_g)
+            };
+
+            return res.json({
+                date,
+                targets: { ...targets, kcal: targetKcal },
+                today,
+                week_avg,
+                status: { today: status_today, week_avg: status_week }
+            });
+        } catch (error) {
+            if (error.status === 409) return res.status(409).json({ error: error.message, code: error.code });
+            console.error("DB-Fehler in /api/nutrition/summary:", error.message);
+            return res.status(500).json({ error: "Could not load nutrition summary." });
+        }
     });
 
     // ROUTE: Nutrition-Schätzung via LLM

@@ -1,9 +1,43 @@
 # Exercise registry and session model — Phase 0 proposal
 
-Status: **proposed for review**. This document does not approve an
-implementation, production migration, or deployment. MetricCore remains the
-system of record; Zwift-MCP orchestrates user-delegated access and exposes
-context to an external coach.
+Status: **Phase 2 prototype in progress**. This document does not approve a
+production migration or deployment. MetricCore remains the system of record;
+Zwift-MCP orchestrates user-delegated access and exposes context to an external
+coach.
+
+## Phase 2 prototype status
+
+The unreleased branch contains a preliminary session schema and SQLite store,
+including separate planned and actual sessions, explicit links, revision
+checks, provider-import idempotency, legacy read guards and database-level
+collision guards. A prototype router and MCP tools exist in their respective
+branches. A synthetic contract exercises the MCP client against the router
+mounted by the real server. A mixed-format timeline exposes legacy and v2
+records without converting them; pagination is not a snapshot across requests.
+The frontend has a basic multi-session editor, workout-link action and
+move-preview confirmation. On an explicit v2 compatibility conflict, home and
+history can use limited mixed-format views instead of silently omitting data.
+Those views do not provide the full legacy analytics or editing workflows.
+The editor includes registry selection, movement previews, explicit set entry,
+a manually started rest timer and selected day-level fields; it is not equivalent to the legacy
+logger and does not provide all legacy views. A session JSON export includes
+v1/v2 plans and actual days from a single read snapshot, but **is not a
+restorable backup**: uploads, exercise registry, provider references, import
+idempotency and other application data are missing. Workout-link actions and
+moves modify local references only, not external provider events.
+
+The API is disabled unless the server is started with
+`METRICCORE_SESSION_V2_EXPERIMENTAL=true`. The experimental editor and export
+entry under "Daten und Import" are separately hidden unless the frontend is
+built with `VITE_SESSION_V2_EXPERIMENTAL=true`. These switches are for isolated,
+synthetic fixtures only, not a production release mechanism. Disabling them
+does not undo v2 writes or restore legacy access to affected data.
+
+Other v1 consumers, workout synchronization, full backup/restore and rollback
+paths still need implementation or verification. The guards and passing
+synthetic tests do not establish release readiness. Do not enable v2 writes
+against real data, migrate real data or deploy this prototype until those
+paths are implemented and verified together.
 
 ## Verified starting point
 
@@ -267,7 +301,7 @@ the requested viewport/theme browser checks and review screenshots, plus
 before/after bundle sizes. Neither footage, the reference HTML nor review
 screenshots belong in the repository.
 
-## Proposed review sequence
+## Originally proposed review sequence
 
 | Phase | Scope and prerequisite | Reviewable delivery |
 | --- | --- | --- |
@@ -284,7 +318,7 @@ to start another phase, merge, push, deploy or migrate. Every phase has a
 dedicated branch, small commits, documentation and applicable lint, unit,
 integration, contract and production-build checks.
 
-## Decisions for review
+## Original decisions for review
 
 1. Is the optional Phase 3 pilot first desirable, or should Phase 1 precede it?
 2. Approve separate user-owned identities for ambiguous historical names, with
@@ -294,5 +328,4 @@ integration, contract and production-build checks.
 4. Approve versioned v2 APIs and new MCP capabilities while retaining v1
    contracts for v1 records?
 
-No phase beyond this design starts until the architecture and migration
-strategy are approved.
+Production migration and conversion of actual data require separate approval.

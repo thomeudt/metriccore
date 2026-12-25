@@ -35,10 +35,15 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
     const listen = jest.spyOn(express.application, "listen").mockImplementation(function () {
       app = this;
     });
+    const previousFlag = process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
     try {
+      if (process.env.EXPECT_SESSION_V2) process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = "true";
+      else delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
       require("../server");
     } finally {
       listen.mockRestore();
+      if (previousFlag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+      else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = previousFlag;
     }
     listener = originalListen.call(app, 0, "127.0.0.1");
     await new Promise((resolve, reject) => {
@@ -52,6 +57,7 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
         MCP_REPO: process.env.MCP_REPO,
         CONTRACT_URL: `http://127.0.0.1:${address.port}`,
         ...(process.env.EXPECT_COACHING_CONTEXT ? { EXPECT_COACHING_CONTEXT: "1" } : {}),
+        ...(process.env.EXPECT_SESSION_V2 ? { EXPECT_SESSION_V2: "1" } : {}),
       },
       timeout: 15000,
     });

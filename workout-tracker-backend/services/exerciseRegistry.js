@@ -2,6 +2,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { catalog, normalizeName } = require("../catalog/validate");
 const { all, run, transaction } = require("./dailyPlanStore");
 const { getUserPlanVariantReadOnly } = require("../config/plans");
+const { assertLegacyReadable } = require("./legacyCompatibility");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -248,6 +249,7 @@ function inspectRecord(record, occurrences, blockers, reviews) {
 }
 
 async function inventory(conn, userId) {
+  await assertLegacyReadable(conn, userId, ["plan", "actual"], null, null);
   const tables = new Set((await all(conn, "SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name));
   const records = [], blockers = [];
   const unavailable = [];

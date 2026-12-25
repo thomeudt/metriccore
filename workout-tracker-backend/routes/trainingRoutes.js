@@ -9,6 +9,8 @@ const {
   loadAllPlans,
 } = require("../config/plans");
 const { safeParseJson, buildPlanContextForUserAndDate, phaseProgress } = require("../services/trainingPlanContext");
+const { withLegacySnapshot } = require("../services/legacyCompatibility");
+const { all } = require("../services/dailyPlanStore");
 
 function isIsoDateString(s) {
   return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -32,17 +34,9 @@ function createTrainingRouter(db) {
       const userPlanVariant = await getUserPlanVariant(db, userId);
       const planContext = userPlanVariant
         ? buildPlanContextForUserAndDate(userPlanVariant, targetDate) : null;
-      const latestRow = await new Promise((resolve, reject) => {
-        db.get(
-          "SELECT id, date, data FROM actuals WHERE user_id = ? ORDER BY date DESC LIMIT 1",
-          [userId],
-          (err, row) => {
-            if (err) return reject(err);
-            if (!row) return resolve(null);
-            resolve({ id: row.id, date: row.date, data: safeParseJson(row.data) });
-          },
-        );
-      });
+      const [rawLatest] = await withLegacySnapshot(db, userId, ["actual"], null, null,
+        (conn) => all(conn, "SELECT id, date, data FROM actuals WHERE user_id = ? ORDER BY date DESC LIMIT 1", [userId]));
+      const latestRow = rawLatest ? { ...rawLatest, data: safeParseJson(rawLatest.data) } : null;
       const macro = planContext?.macro_phase || null;
       const snapshot = {
         latest_date: latestRow?.date || null,
@@ -85,6 +79,7 @@ function createTrainingRouter(db) {
         override: planContext?.active_override || null,
       });
     } catch (e) {
+      if (e.status === 409) return res.status(409).json({ error: e.message, code: e.code });
       console.error("Error in training dashboard:", e);
       return res.status(500).json({ error: "Internal error in dashboard." });
     }

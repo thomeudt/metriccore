@@ -9,6 +9,8 @@ import { todayIso } from "../helpers/todayIso.js";
 import CheckInView from "./CheckInView.jsx";
 import IntegrationsSettings from "./IntegrationsSettings.jsx";
 import DailyPlanEditor from "./DailyPlanEditor.jsx";
+import SessionV2Editor from "./SessionV2Editor.jsx";
+import SessionTimeline from "./SessionTimeline.jsx";
 
 
 export default function AppViewRouter(props) {
@@ -33,6 +35,7 @@ export default function AppViewRouter(props) {
     onImportSubmit,
     onDownloadJson,
     onDownloadLatestJson,
+    onDownloadSessionData,
 
     // Form
     dailyActuals,
@@ -87,8 +90,16 @@ export default function AppViewRouter(props) {
     onDailyPlanDirtyChange,
     onDailyPlanBusyChange,
     onDailyPlanChanged,
+    onOpenSessionV2,
+    onOpenHistory,
 
   } = props;
+
+  if (view === "sessions-v2") {
+    return <SessionV2Editor date={editorDate} getJson={getJson} putJson={putJson} postJson={postJson}
+      onDirtyChange={onDailyPlanDirtyChange} onBusyChange={onDailyPlanBusyChange}
+      onClose={() => onCloseDailyPlan(false)} />;
+  }
 
   if (view === "plan-editor") {
     return <DailyPlanEditor
@@ -117,6 +128,9 @@ export default function AppViewRouter(props) {
         onImportSubmit={onImportSubmit}
         onDownloadJson={onDownloadJson}
         onDownloadLatestJson={onDownloadLatestJson}
+        onDownloadSessionData={onDownloadSessionData}
+        showSessionV2={import.meta.env.VITE_SESSION_V2_EXPERIMENTAL === "true"}
+        onOpenSessionV2={onOpenSessionV2}
       />
     );
   }
@@ -175,6 +189,10 @@ export default function AppViewRouter(props) {
   }
 
   if (view === "progress") {
+    if (historyError?.code === "SESSION_V2_UPGRADE_REQUIRED") {
+      return <SessionTimeline getJson={getJson} onOpenV2={onOpenSessionV2}
+        onEditLegacy={onEditEntry} onDeleteLegacy={onDeleteEntry} />;
+    }
     return (
       <HistoryView
         historyItems={historyItems}
@@ -216,6 +234,8 @@ export default function AppViewRouter(props) {
         onStartEntry={onStartEntry}
         onOpenPlan={onOpenPlan}
         onOpenDailyPlan={onOpenDailyPlan}
+        onOpenV2={onOpenSessionV2}
+        onOpenHistory={onOpenHistory}
       />
     );
   }

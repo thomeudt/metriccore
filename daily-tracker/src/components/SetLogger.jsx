@@ -5,6 +5,7 @@ import Stepper from "./Stepper.jsx";
 import { fmtShortDate, toNumber } from "../helpers/format.js";
 import { describeSets, isSetDone, lastSetsFor, sameExercise } from "../helpers/sessions.js";
 import { findExercise } from "../movement/exerciseIndex.js";
+import { movementFor } from "../movement/movementFor.js";
 import { closeHistoryOverlay, openHistoryOverlay } from "../hooks/useViewHistory.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
 import ExercisePicker from "./ExercisePicker.jsx";
@@ -17,17 +18,6 @@ const RIR_OPTIONS = [0, 1, 2, 3, 4];
 function firstNumber(text) {
   const m = String(text ?? "").replace(",", ".").match(/\d+(\.\d+)?/);
   return m ? Number(m[0]) : null;
-}
-
-function movementFor(set, catalog, development) {
-  if (set.personal_exercise_id && !set.exercise_id) return null;
-  if (set.variant_id) {
-    const definition = catalog?.exercises.find((item) => item.id === set.exercise_id);
-    const variant = definition?.variants?.find((item) => item.id === set.variant_id);
-    return variant?.visualization_id ? findExercise({ id: variant.visualization_id }, development) : null;
-  }
-  const definition = catalog?.exercises.find((item) => item.id === set.exercise_id);
-  return findExercise({ id: definition?.visualization_id ?? set.exercise_id, name: set.exercise }, development);
 }
 
 function activeMovement(set, index, startImmediately, catalog) {

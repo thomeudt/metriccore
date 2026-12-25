@@ -4,6 +4,7 @@ const { requireUser } = require("../config/auth");
 const { dayPlanJsonSchema } = require("../schemas/dayPlanSchema");
 const { validDate } = require("../services/isoDate");
 const store = require("../services/dailyPlanStore");
+const { withLegacySnapshot } = require("../services/legacyCompatibility");
 
 const validPlan = new Ajv({ ownProperties: true }).compile(
   dayPlanJsonSchema.schema,
@@ -29,9 +30,9 @@ function expectedRevision(req) {
   return Number(header);
 }
 
-module.exports = function createDailyPlanRouter(db) {
+module.exports = function createDailyPlanRouter(db, databaseReady = Promise.resolve(true)) {
   const router = express.Router();
-  const ready = store.initialize(db).then(() => true, (error) => {
+  const ready = databaseReady.then((available) => available ? store.initialize(db).then(() => true) : false).catch((error) => {
     console.error("[DAILY PLANS] Migration failed:", error.message);
     return false;
   });
@@ -69,11 +70,9 @@ module.exports = function createDailyPlanRouter(db) {
   });
 
   router.get("/:date", async (req, res) => {
-    const [row] = await store.all(
-      db,
-      "SELECT data, revision FROM daily_plans WHERE user_id = ? AND date = ?",
-      [res.locals.userId, req.params.date],
-    );
+    const [row] = await withLegacySnapshot(db, res.locals.userId, ["plan"], req.params.date, req.params.date,
+      (conn) => store.all(conn, "SELECT data, revision FROM daily_plans WHERE user_id = ? AND date = ?",
+        [res.locals.userId, req.params.date]));
     res.json({ plan: row ? JSON.parse(row.data) : null, revision: row?.revision ?? 0 });
   });
 
@@ -108,11 +107,9 @@ module.exports = function createDailyPlanRouter(db) {
         .status(400)
         .json({ error: "Expected an inclusive date range of 1–366 days" });
     }
-    const rows = await store.all(
-      db,
-      "SELECT date, data, revision FROM daily_plans WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date",
-      [res.locals.userId, from, to],
-    );
+    const rows = await withLegacySnapshot(db, res.locals.userId, ["plan"], from, to,
+      (conn) => store.all(conn, "SELECT date, data, revision FROM daily_plans WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date",
+        [res.locals.userId, from, to]));
     res.json({
       items: rows.map((row) => JSON.parse(row.data)),
       revisions: Object.fromEntries(rows.map((row) => [row.date, row.revision])),
@@ -121,7 +118,7 @@ module.exports = function createDailyPlanRouter(db) {
 
   router.use((error, _req, res, _next) => {
     if (error.status === 400 || error.status === 404 || error.status === 409) {
-      return res.status(error.status).json({ error: error.message });
+      return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
     }
     console.error("[DAILY PLANS] Request failed:", error.message);
     res.status(500).json({ error: "Daily plan request failed" });

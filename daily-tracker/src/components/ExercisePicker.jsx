@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { MUSCLE_LABELS } from "../movement/muscleLabels.js";
 
 const equipmentLabels = {
@@ -11,7 +11,8 @@ function matches(entry, query) {
   return !search || entry.names.some((name) => name.toLocaleLowerCase("de").includes(search));
 }
 
-export default function ExercisePicker({ history, getJson, postJson, putJson, onAdd, onCatalog }) {
+export default function ExercisePicker({ history, getJson, postJson, putJson, onAdd, onCatalog, onDraftChange, onBusyChange }) {
+  const instance = useId();
   const [query, setQuery] = useState("");
   const [registry, setRegistry] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -71,23 +72,26 @@ export default function ExercisePicker({ history, getJson, postJson, putJson, on
     setSettings(entry.personal?.equipment_settings ?? "");
     setNotes(entry.personal?.notes ?? "");
     setError("");
+    onDraftChange?.(true);
   }
 
   function add(event) {
     event.preventDefault();
     const name = query.trim();
     if (!name) return;
-    onAdd({ exercise: name, ...(selected?.refs ?? {}) });
+    if (onAdd({ exercise: name, ...(selected?.refs ?? {}) }) === false) return;
     setQuery("");
     setSelected(null);
     setPersonalName("");
     setSettings("");
     setNotes("");
+    onDraftChange?.(false);
   }
 
   async function savePersonal() {
     if (!personalName.trim() || !postJson || !putJson) return;
     setSaving(true);
+    onBusyChange?.(true);
     setError("");
     try {
       const payload = {
@@ -105,19 +109,21 @@ export default function ExercisePicker({ history, getJson, postJson, putJson, on
       setError(`Übung nicht gespeichert: ${failure.message}`);
     } finally {
       setSaving(false);
+      onBusyChange?.(false);
     }
   }
 
   return (
     <div className="add-exercise">
-      <label htmlFor="new-exercise">Weitere Übung</label>
+      <label htmlFor={`${instance}-new-exercise`}>Weitere Übung</label>
       <div>
-        <input id="new-exercise" type="text" list="known-exercises" value={query}
-          onChange={(event) => { setQuery(event.target.value); setPersonalName(event.target.value); setSelected(null); setSettings(""); setNotes(""); }}
+        <input id={`${instance}-new-exercise`} type="text" list={`${instance}-known-exercises`} value={query}
+          onChange={(event) => { setQuery(event.target.value); setPersonalName(event.target.value); setSelected(null); setSettings(""); setNotes("");
+            onDraftChange?.(!!event.target.value); }}
           onKeyDown={(event) => { if (event.key === "Enter") add(event); }} />
         <button type="button" className="secondary" onClick={add} disabled={!query.trim()}>Hinzufügen</button>
       </div>
-      <datalist id="known-exercises">{recent.map((name) => <option key={name} value={name} />)}</datalist>
+      <datalist id={`${instance}-known-exercises`}>{recent.map((name) => <option key={name} value={name} />)}</datalist>
       {error && <p className="notice is-error" role="alert">{error}</p>}
       {registry && query.trim() && !selected && choices.length > 0 && (
         <ul className="exercise-results" aria-label="Übungen">
@@ -136,12 +142,18 @@ export default function ExercisePicker({ history, getJson, postJson, putJson, on
       </details>}
       {registry && query.trim() && <details className="more">
         <summary>{selected?.personal ? "Persönliche Einstellungen" : "Als persönliche Übung speichern"}</summary>
-        <label htmlFor="personal-exercise-name">Persönlicher Name</label>
-        <input id="personal-exercise-name" value={personalName} onChange={(event) => setPersonalName(event.target.value)} />
-        <label htmlFor="exercise-equipment">Geräteeinstellungen</label>
-        <input id="exercise-equipment" value={settings} onChange={(event) => setSettings(event.target.value)} />
-        <label htmlFor="exercise-notes">Notizen</label>
-        <textarea id="exercise-notes" value={notes} onChange={(event) => setNotes(event.target.value)} rows="2" />
+        <label htmlFor={`${instance}-personal-exercise-name`}>Persönlicher Name</label>
+        <input id={`${instance}-personal-exercise-name`} value={personalName} onChange={(event) => {
+          setPersonalName(event.target.value); onDraftChange?.(true);
+        }} />
+        <label htmlFor={`${instance}-exercise-equipment`}>Geräteeinstellungen</label>
+        <input id={`${instance}-exercise-equipment`} value={settings} onChange={(event) => {
+          setSettings(event.target.value); onDraftChange?.(true);
+        }} />
+        <label htmlFor={`${instance}-exercise-notes`}>Notizen</label>
+        <textarea id={`${instance}-exercise-notes`} value={notes} onChange={(event) => {
+          setNotes(event.target.value); onDraftChange?.(true);
+        }} rows="2" />
         <button type="button" className="secondary" disabled={saving || !personalName.trim()} onClick={savePersonal}>Speichern</button>
       </details>}
     </div>

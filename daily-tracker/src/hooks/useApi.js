@@ -3,10 +3,11 @@ import { useCallback } from "react";
 import { API_URL } from "../apiConfig";
 
 export class ApiError extends Error {
-    constructor(status, message) {
+    constructor(status, message, code) {
         super(message || `HTTP ${status}`);
         this.name = "ApiError";
         this.status = status;
+        if (typeof code === "string") this.code = code;
     }
 }
 
@@ -14,15 +15,17 @@ async function readJson(res) {
     if (!res.ok) {
         const contentType = res.headers?.get("content-type") || "";
         let message = "";
+        let code;
         if (contentType.includes("application/json")) {
             try {
                 const body = await res.json();
                 if (typeof body?.error === "string") message = body.error;
+                if (typeof body?.code === "string") code = body.code;
             } catch (error) {
                 if (!(error instanceof SyntaxError)) throw error;
             }
         }
-        throw new ApiError(res.status, message);
+        throw new ApiError(res.status, message, code);
     }
     return res.json();
 }

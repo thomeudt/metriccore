@@ -1,5 +1,7 @@
 const express = require("express");
 const { requireUser } = require("../config/auth");
+const { withLegacySnapshot } = require("../services/legacyCompatibility");
+const { all } = require("../services/dailyPlanStore");
 
 function createStatsRouter(db) {
     const router = express.Router();
@@ -43,38 +45,35 @@ function createStatsRouter(db) {
 
         const params = isAll ? [userId, end] : [userId, start, end];
 
-        db.serialize(() => {
-            db.all(sql, params, (err, rows) => {
-                if (err) {
-                    console.error("DB-Fehler in /api/weight/series:", err.message);
-                    return res.status(500).json({ error: err.message });
-                }
-
-                const points = (rows || [])
-                    .map((row) => {
-                        let data;
-                        try {
-                            data = JSON.parse(row.data);
-                        } catch (e) {
-                            data = {};
-                        }
-                        const w = Number(data?.morning_weight_kg);
-                        if (!Number.isFinite(w) || w <= 0) return null;
-                        return { date: row.date, weight_kg: w };
-                    })
-                    .filter(Boolean);
-
-                const effectiveStart = isAll
-                    ? (points[0]?.date || (rows && rows[0] && rows[0].date) || null)
-                    : start;
-
-                return res.json({
-                    range: { start: effectiveStart, end, days: isAll ? "all" : days },
-                    count: points.length,
-                    points
-                });
+        try {
+            const rows = await withLegacySnapshot(db, userId, ["actual"], start, end,
+                (conn) => all(conn, sql, params));
+            const points = (rows || [])
+                .map((row) => {
+                    let data;
+                    try {
+                        data = JSON.parse(row.data);
+                    } catch (e) {
+                        data = {};
+                    }
+                    const w = Number(data?.morning_weight_kg);
+                    if (!Number.isFinite(w) || w <= 0) return null;
+                    return { date: row.date, weight_kg: w };
+                })
+                .filter(Boolean);
+            const effectiveStart = isAll
+                ? (points[0]?.date || (rows && rows[0] && rows[0].date) || null)
+                : start;
+            return res.json({
+                range: { start: effectiveStart, end, days: isAll ? "all" : days },
+                count: points.length,
+                points
             });
-        });
+        } catch (error) {
+            if (error.status === 409) return res.status(409).json({ error: error.message, code: error.code });
+            console.error("DB-Fehler in /api/weight/series:", error.message);
+            return res.status(500).json({ error: "Could not load weight series." });
+        }
     });
 
     return router;

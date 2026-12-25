@@ -4,6 +4,7 @@ const path = require("node:path");
 const sqlite3 = require("sqlite3");
 const { promisify } = require("node:util");
 const { saveFtp } = require("../services/plannerStore");
+const sessions = require("../services/sessionV2Store");
 
 function snapshot(db, destination) {
   return new Promise((resolve, reject) => {
@@ -15,6 +16,7 @@ function snapshot(db, destination) {
           else if (!completed) reject(new Error("SQLite backup did not complete"));
           else resolve();
         });
+
       });
     });
   });
@@ -60,5 +62,50 @@ test("restores a WAL snapshot and matching uploads into isolated paths", async (
     if (restoredDb) await promisify(restoredDb.close.bind(restoredDb))();
     await promisify(db.close.bind(db))();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("restores v2 identities, idempotency and legacy write guards from a WAL backup", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "metriccore-v2-restore-"));
+  const source = path.join(dir, "source.db");
+  const backup = path.join(dir, "backup.db");
+  const restored = path.join(dir, "restored.db");
+  const db = new sqlite3.Database(source);
+  let restoredDb;
+  const day = "2090-01-02";
+  const plan = { version: "DAY_PLAN v2", date: day, status: "planned",
+    sessions: [{ session_id: "plan", sport: "strength", exercises: [] }] };
+  const activity = { session_id: "actual", sport: "strength", planned_session_id: "plan", sets: [],
+    provider_activity: { provider: "intervals", account_id: "account", external_id: "event" } };
+  try {
+    const run = promisify(db.run.bind(db));
+    await run("PRAGMA journal_mode = WAL");
+    await run("PRAGMA wal_autocheckpoint = 0");
+    await run("CREATE TABLE daily_plans (user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
+    await run("CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT, data TEXT)");
+    await sessions.initialize(db);
+    await sessions.save(db, "user", "plan", plan, 0);
+    const imported = await sessions.importActivity(db, "user", day, activity);
+    await snapshot(db, backup);
+    await sessions.save(db, "user", "actual", { ...imported.day, notes: "after backup" }, imported.revision);
+    fs.copyFileSync(backup, restored);
+
+    restoredDb = new sqlite3.Database(restored);
+    const restoredRun = promisify(restoredDb.run.bind(restoredDb));
+    const restoredAll = promisify(restoredDb.all.bind(restoredDb));
+    expect(await restoredAll("PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }]);
+    expect((await sessions.get(restoredDb, "user", "actual", day)).day).toEqual(imported.day);
+    expect((await sessions.importActivity(restoredDb, "user", day, activity)).imported).toBe(false);
+    await expect(restoredRun("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["user", day, "{}"]))
+      .rejects.toThrow("SESSION_V2_UPGRADE_REQUIRED");
+    await expect(sessions.save(restoredDb, "user", "plan", { ...plan, sessions: [] }, 1))
+      .rejects.toMatchObject({ status: 409 });
+  } finally {
+    if (restoredDb) await promisify(restoredDb.close.bind(restoredDb))();
+    await promisify(db.close.bind(db))();
+    for (const file of [source, `${source}-wal`, `${source}-shm`, backup, restored, `${restored}-wal`, `${restored}-shm`]) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    fs.rmdirSync(dir);
   }
 });

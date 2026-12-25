@@ -81,6 +81,22 @@ test("atomically replaces a single user's plan without an actuals table", async 
   await get(range, "two").expect(200, { items: [], revisions: {} });
 });
 
+test("legacy plan reads and writes fail closed only for overlapping v2 days", async () => {
+  const { run } = require("../services/dailyPlanStore");
+  const v2 = require("../services/sessionV2Store");
+  await run(db, "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT, data TEXT)");
+  await v2.initialize(db);
+  await v2.save(db, "one", "plan", {
+    version: "DAY_PLAN v2", date: plan.date, status: "planned", sessions: [],
+  }, 0);
+  await get("/" + plan.date).expect(409);
+  await get("?from=2026-12-19&to=2026-12-21").expect(409);
+  await get("?from=2026-12-19&to=2026-12-19").expect(200);
+  await get("/" + plan.date, "two").expect(200, { plan: null, revision: 0 });
+  await put(plan).expect(409);
+  await api.delete(path + "/" + plan.date).set("x-test-user", "one").expect(409);
+});
+
 test("rejects malformed, mismatched and out-of-range data", async () => {
   await put({ ...plan, user_id: "two" }).expect(400);
   await put({ ...plan, date: "2026-02-30" }).expect(400);
