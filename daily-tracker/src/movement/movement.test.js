@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { exercises } from "./exercises.js";
-import { findExercise, normalizeExerciseName } from "./exerciseIndex.js";
+import { exerciseIndex, findExercise, normalizeExerciseName } from "./exerciseIndex.js";
 import { exerciseGeometry } from "./geometry.js";
 import { createTempoClock, parseTempo, positionAt, tempoAt, tempoEventsBetween } from "./tempo.js";
 
@@ -46,10 +46,14 @@ describe("exercise matching", () => {
     expect(normalizeExerciseName("Übung Ö Ä ß")).toBe(normalizeExerciseName("Uebung Oe Ae ss"));
   });
   it("does not expose draft exercises in production", () => {
-    for (const exercise of exercises) {
-      expect(exercise.review.status).toBe("draft");
-      expect(findExercise({ id: exercise.id }, false)).toBeNull();
-      expect(findExercise({ name: exercise.name }, false)).toBeNull();
+    const draft = { id: "test-draft", name: "Testentwurf", aliases: [], review: { status: "draft" } };
+    exerciseIndex.push(draft);
+    try {
+      expect(findExercise({ id: draft.id }, true)).toBe(draft);
+      expect(findExercise({ id: draft.id }, false)).toBeNull();
+      expect(findExercise({ name: draft.name }, false)).toBeNull();
+    } finally {
+      exerciseIndex.pop();
     }
   });
 });

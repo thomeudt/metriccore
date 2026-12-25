@@ -119,8 +119,8 @@ not deploy or access production data as part of this work.
   compatibility, rollback and proposed sequence.
 - Phase 3 is frontend-only and independent of data migration. The pilot's three
   movements were extended to every catalog exercise and variant (see the
-  [coverage table](movement-coverage.md)); all are drafts and must not appear
-  in production before review. Optional
+  [coverage table](movement-coverage.md)); the current movements are approved
+  by the user. Optional
   active-set guidance shares the preview tempo engine, is not a measurement
   and never records repetitions automatically. Unapproved movements use
   tempo-only guidance. See the [movement guide](movement-visualization.md).
@@ -138,5 +138,5 @@ not deploy or access production data as part of this work.
   visualization while continuing to accept custom names. Catalog maintenance
   remains repository-level work; no catalog or animation editor is planned.
 - Phases 1 and 3 are being prepared together for one MetricCore PR. Phase 2
-  and phase 4 remain separate future work. No production migration, deployment
-  or movement approval is authorized by this implementation.
+  and phase 4 remain separate future work. No production migration or deployment
+  is authorized by this implementation.

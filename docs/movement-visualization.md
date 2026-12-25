@@ -2,10 +2,10 @@
 
 The SetLogger can show a still image and a movement view for every exercise and
 variant in the [shared catalog](../workout-tracker-backend/catalog/README.md).
-All are **drafts**, visible only in Vite development mode; production builds
-show only definitions explicitly marked `approved`. Their geometry, equipment
-and cues are estimates, not verified exercise instruction. The athlete must
-compare each against footage of their own equipment before approval.
+The current movements are marked `approved` following the user's approval.
+Production builds show only approved definitions; new drafts remain visible
+only in Vite development mode. Geometry and equipment are schematic and may
+differ from an athlete's own equipment.
 [`movement-coverage.md`](movement-coverage.md) lists the movement used by each
 catalog entry and the points to settle before approval.
 
@@ -35,9 +35,8 @@ For all movements:
 
 - Edit the accessible `description`, `targetMuscles` and exactly three `cues`
   in the definition. Do not infer instructions from exercise names.
-- After technical and biomechanical review against the athlete's own footage,
-  change the corresponding index entry's `review.status` to `approved` in a
-  separately reviewed change. Do not approve on the basis of these estimates alone.
+- For future movements, change the index entry's `review.status` to `approved`
+  only after separate technical and biomechanical review.
 - For a new exercise, add a unique index entry and a matching full definition,
   initially `draft`; supply supported geometry and focused tests. Reuse the
   equipment shapes and avoid adding an exercise merely as an ambiguous alias.
