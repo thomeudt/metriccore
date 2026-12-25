@@ -2,13 +2,13 @@
 import React from "react";
 import SetLogger from "../components/SetLogger.jsx";
 
-function GymSection({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart }) {
+function GymSection({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart, getJson, postJson, putJson }) {
   if (!gym) return null;
 
   return (
     <section className="form-section">
       <h2>Gym</h2>
-      <SetLogger gym={gym} date={date} history={history} onNestedChange={onNestedChange} onActualsChange={onActualsChange} onSetSaved={onSetSaved} onClose={onClose} restSince={restSince} onRestStart={onRestStart} />
+      <SetLogger gym={gym} date={date} history={history} onNestedChange={onNestedChange} onActualsChange={onActualsChange} onSetSaved={onSetSaved} onClose={onClose} restSince={restSince} onRestStart={onRestStart} getJson={getJson} postJson={postJson} putJson={putJson} />
 
       <h3>Einheit</h3>
       <div className="form-grid">

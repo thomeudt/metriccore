@@ -80,6 +80,20 @@ they are never inferred from blank legacy placeholders.
 - New references retain `exercise_id` or `personal_exercise_id` **and** the
   display name as recorded at the time. Reclassification or renaming never
   rewrites the historical text or silently changes comparable histories.
+- Phase 1 also needs a curated, versioned starter catalog of approximately
+  40–60 common, functionally distinct exercises, with German and English
+  names or aliases, primary and secondary muscles, equipment and concise
+  descriptions. Cover major movement patterns and free weights, machines,
+  cables and bodyweight; the limit does not apply to historical exercises.
+- Maintain shared definitions as self-contained, declarative repository data
+  with a documented validated schema. CI must validate identifiers, aliases
+  and references. Preserve stable IDs; updates must be idempotent and never
+  overwrite personal settings, identities, variations or historical records.
+  Descriptions, equipment variants and reviewed movement references may be
+  optional. Historical mappings must not be automatic unless unambiguous.
+- The future frontend supports exercise selection, search, details, optional
+  visualizations and custom names. It does not include catalog, movement or
+  administration editors; library maintenance is a repository-level task.
 
 ### Planned day and sessions
 
@@ -259,7 +273,7 @@ screenshots belong in the repository.
 | --- | --- | --- |
 | 0 | This design and roadmap; approval required before implementation. | One MetricCore documentation PR. |
 | 3 | Optional early frontend-only movement pilot, independent of data migration; no approved production animations. | One MetricCore PR. |
-| 1 | User-scoped registry, synthetic inventory/coverage report and low-friction UI; no production migration. | MetricCore PR; a separate MCP PR only if MCP contracts actually change. |
+| 1 | Validated shared starter catalog, user-scoped registry, synthetic inventory/coverage report and selection UI; no production migration. | MetricCore PR; a separate MCP PR only if MCP contracts actually change. |
 | 2 | Versioned plans and actual sessions after Phase 1 identities; compatibility gates, rehearsal and synchronized workout lifecycle. | One linked PR per affected repository. |
 | 4 | Deterministic analytics after reliable session, set-type and reviewed muscle attribution data exist. | One linked PR per affected repository. |
 

@@ -1,0 +1,12 @@
+[
+  "back-squat", "front-squat", "goblet-squat", "leg-press", "leg-extension",
+  "lying-leg-curl", "seated-leg-curl", "romanian-deadlift", "deadlift", "hip-thrust",
+  "bulgarian-split-squat", "walking-lunge", "step-up", "standing-calf-raise", "seated-calf-raise", "leg-press-calf-raise",
+  "hip-abduction", "hip-adduction", "bench-press", "incline-dumbbell-press", "incline-machine-chest-press", "chest-press-machine",
+  "push-up", "cable-chest-fly", "overhead-press", "lateral-raise", "reverse-fly", "face-pull",
+  "lat-pulldown", "straight-arm-pulldown", "pull-up", "chin-up", "cable-row", "chest-supported-row", "barbell-row",
+  "back-extension", "biceps-curl", "incline-dumbbell-curl", "hammer-curl", "cable-curl", "triceps-pushdown",
+  "overhead-triceps-extension", "dip", "plank", "side-plank", "dead-bug", "cable-crunch",
+  "hanging-knee-raise", "pallof-press", "farmer-carry", "glute-bridge", "nordic-hamstring-curl",
+  "cable-woodchop", "shoulder-press-machine"
+]

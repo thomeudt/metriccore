@@ -153,6 +153,9 @@ export default function AppViewRouter(props) {
         saveState={saveState}
         saveError={saveError}
         onSetSaved={onSetSaved}
+        getJson={getJson}
+        postJson={postJson}
+        putJson={putJson}
       />
     );
   }

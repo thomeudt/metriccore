@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "exercises"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "exercises": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/exercise" }
+    }
+  },
+  "definitions": {
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 80 },
+    "text": { "type": "string", "minLength": 1, "maxLength": 240, "pattern": "\\S" },
+    "muscles": {
+      "type": "array", "uniqueItems": true,
+      "items": { "enum": ["quadriceps", "hamstrings", "glutes", "calves", "adductors", "chest", "lats", "upper_back", "lower_back", "shoulders", "biceps", "triceps", "forearms", "core", "hip_flexors"] }
+    },
+    "exercise": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "aliases", "pattern", "primary_muscles", "secondary_muscles", "equipment"],
+      "properties": {
+        "id": { "$ref": "#/definitions/id" },
+        "name": {
+          "type": "object", "additionalProperties": false, "required": ["de", "en"],
+          "properties": { "de": { "$ref": "#/definitions/text" }, "en": { "$ref": "#/definitions/text" } }
+        },
+        "aliases": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/text" } },
+        "pattern": { "enum": ["squat", "hinge", "lunge", "knee_extension", "knee_flexion", "hip_extension", "calf_raise", "hip_abduction", "hip_adduction", "horizontal_push", "vertical_push", "horizontal_pull", "vertical_pull", "shoulder_raise", "elbow_flexion", "elbow_extension", "core_stability", "core_flexion", "core_rotation", "carry"] },
+        "primary_muscles": { "allOf": [{ "$ref": "#/definitions/muscles" }, { "type": "array", "minItems": 1 }] },
+        "secondary_muscles": { "$ref": "#/definitions/muscles" },
+        "muscle_focus": {
+          "type": "array", "uniqueItems": true,
+          "items": { "enum": ["gastrocnemius", "soleus", "lateral_deltoid", "posterior_deltoid"] }
+        },
+        "equipment": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "enum": ["barbell", "dumbbell", "kettlebell", "machine", "cable", "bodyweight", "band"] }
+        },
+        "description": { "$ref": "#/definitions/text" },
+        "visualization_id": { "$ref": "#/definitions/id" },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "name", "aliases", "mechanical_difference", "load_convention", "repetition_convention"],
+            "properties": {
+              "id": { "$ref": "#/definitions/id" },
+              "name": {
+                "type": "object", "additionalProperties": false, "required": ["de", "en"],
+                "properties": { "de": { "$ref": "#/definitions/text" }, "en": { "$ref": "#/definitions/text" } }
+              },
+              "aliases": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/text" } },
+              "mechanical_difference": { "$ref": "#/definitions/text" },
+              "load_convention": { "$ref": "#/definitions/text" },
+              "repetition_convention": { "$ref": "#/definitions/text" },
+              "visualization_id": { "$ref": "#/definitions/id" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

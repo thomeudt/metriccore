@@ -16,9 +16,11 @@ export function useViewHistory(view, onBack) {
 
   useEffect(() => {
     const handler = (e) => {
+      if (e.state?.view === viewRef.current) return;
       if (onBackRef.current(e.state?.view ?? "home") === false) {
         window.history.pushState({ view: viewRef.current, depth: (e.state?.depth ?? 0) + 1 }, "");
       }
+
     };
     window.addEventListener("popstate", handler);
     return () => window.removeEventListener("popstate", handler);
@@ -29,4 +31,13 @@ export function useViewHistory(view, onBack) {
     if (window.history.state?.depth > 0) window.history.back();
     else onBackRef.current("home");
   }, []);
+}
+
+export function openHistoryOverlay(name, overlayData) {
+  const state = window.history.state ?? {};
+  window.history.pushState({ ...state, overlay: name, overlayData, depth: (state.depth ?? 0) + 1 }, "");
+}
+
+export function closeHistoryOverlay(name) {
+  if (window.history.state?.overlay === name) window.history.back();
 }

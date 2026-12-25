@@ -24,6 +24,8 @@
   --line: #cdd1d8;
   --recess: #e4e6ea;
   --gym: #1d3fbb;
+  --figure: #89909b;
+  --figure-far: #b7bdc6;
   --ride: #ce2c1b;
   --on-accent: #ffffff;
   font-family: "Neue Haas Unica", "Neue Haas Unica Pro", "Inter Tight", "Helvetica Neue", Arial, sans-serif;
@@ -44,6 +46,8 @@
     --line: #3a3e47;
     --recess: #17191d;
     --gym: #6e8cff;
+    --figure: #a7adb7;
+    --figure-far: #737b87;
     --ride: #ff5a47;
     --on-accent: #0e0f12;
   }

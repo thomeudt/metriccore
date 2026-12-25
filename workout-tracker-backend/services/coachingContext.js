@@ -52,7 +52,17 @@ function latest(rows, date, select) {
 function workingSet(item) {
   const set = object(item), reps = number(set.reps), load = number(set.load);
   if (reps === null || reps <= 0 || load === null || load < 0) return null;
-  return { exercise: text(set.exercise), reps, load_kg: load, rir: number(set.RIR) ?? text(set.RIR) };
+  const personalId = text(set.personal_exercise_id), exerciseId = text(set.exercise_id), variantId = text(set.variant_id);
+  return { exercise: text(set.exercise), reps, load_kg: load, rir: number(set.RIR) ?? text(set.RIR),
+    ...(personalId ? { personal_exercise_id: personalId } : {}),
+    ...(exerciseId ? { exercise_id: exerciseId } : {}),
+    ...(variantId ? { variant_id: variantId } : {}) };
+}
+
+function exerciseKey(set) {
+  if (set.personal_exercise_id) return JSON.stringify(["personal", set.personal_exercise_id, set.exercise_id ?? null, set.variant_id ?? null]);
+  if (set.exercise_id) return JSON.stringify(["definition", set.exercise_id, set.variant_id ?? null]);
+  return set.exercise ? JSON.stringify(["legacy", set.exercise]) : null;
 }
 
 function hasRideObservation(row) {
@@ -77,17 +87,25 @@ function strength(rows, date, from, excludedDates) {
     }];
   });
   const weekly = new Map();
+  const weeklyIdentities = new Map();
   for (const session of sessions) {
     const start = weekStart(session.date);
     const item = weekly.get(start) || { week_start: start, recorded_sessions: 0, completed_sets: 0, working_sets: null, incomplete_sessions: 0, exercises: Object.create(null) };
+    const identities = weeklyIdentities.get(start) || new Map();
     item.recorded_sessions++;
     if (session.completed_sets === null || session.incomplete_sets > 0 || session.sets_truncated ||
         session.sets.some((set) => !set.exercise)) item.incomplete_sessions++;
     item.completed_sets += session.completed_sets ?? 0;
     for (const set of session.sets) {
-      if (set.exercise) item.exercises[set.exercise] = (item.exercises[set.exercise] || 0) + 1;
+      if (set.exercise) {
+        item.exercises[set.exercise] = (item.exercises[set.exercise] || 0) + 1;
+        const keys = identities.get(set.exercise) || new Set();
+        keys.add(exerciseKey(set));
+        identities.set(set.exercise, keys);
+      }
     }
     weekly.set(start, item);
+    weeklyIdentities.set(start, identities);
   }
   return {
     latest_session_date: sessions[0]?.date ?? null,
@@ -97,11 +115,13 @@ function strength(rows, date, from, excludedDates) {
         ? sessions.slice(index + 1).find((candidate) => candidate.session_type === session.session_type)
         : null;
       const progression = previous && !session.sets_truncated && !previous.sets_truncated
-        ? [...new Set(session.sets.map((set) => set.exercise).filter(Boolean))]
-        .flatMap((exercise) => {
-          const current = session.sets.filter((set) => set.exercise === exercise).at(-1);
-          const prior = previous.sets.filter((set) => set.exercise === exercise).at(-1);
-          return prior ? [{ exercise, latest: { reps: current.reps, load_kg: current.load_kg },
+        ? [...new Set(session.sets.filter((set) => !set.exercise_id || set.personal_exercise_id).map(exerciseKey).filter(Boolean))]
+        .flatMap((key) => {
+          const current = session.sets.filter((set) => exerciseKey(set) === key).at(-1);
+          const prior = previous.sets.filter((set) => exerciseKey(set) === key).at(-1);
+          return prior ? [{ exercise: current.exercise,
+            ...(current.personal_exercise_id ? { personal_exercise_id: current.personal_exercise_id } : {}),
+            latest: { reps: current.reps, load_kg: current.load_kg },
             previous: { reps: prior.reps, load_kg: prior.load_kg },
             reps_delta: current.reps - prior.reps, load_delta_kg: current.load_kg - prior.load_kg }] : [];
         }) : [];
@@ -113,10 +133,12 @@ function strength(rows, date, from, excludedDates) {
     weekly: [...weekly.values()].map((item) => {
       const end = addDays(item.week_start, 6);
       const excluded = new Set(excludedDates.filter((day) => day >= item.week_start && day <= end)).size;
+      const ambiguous = [...weeklyIdentities.get(item.week_start)].filter(([, keys]) => keys.size > 1).map(([name]) => name);
+      for (const name of ambiguous) delete item.exercises[name];
       return {
         ...item, coverage_from: item.week_start < from ? from : item.week_start,
         coverage_to: end > date ? date : end, excluded_ambiguous_dates: excluded,
-        exercise_counts_complete: item.incomplete_sessions === 0 && excluded === 0,
+        exercise_counts_complete: item.incomplete_sessions === 0 && excluded === 0 && ambiguous.length === 0,
       };
     }),
   };

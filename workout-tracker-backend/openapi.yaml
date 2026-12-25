@@ -12,6 +12,187 @@ security:
   - browserSession: []
 paths:
 
+  /api/exercises:
+    get:
+      operationId: listExercises
+      summary: Get the shared exercise catalog and the authenticated user's personal exercises
+      responses:
+        '200':
+          description: Versioned shared definitions and user-owned exercises
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [catalog, personal]
+                properties:
+                  catalog:
+                    description: Validated repository-managed shared catalog; no import changes personal data.
+                    $ref: './catalog/exercises.schema.json'
+                  personal:
+                    type: array
+                    items: { $ref: '#/components/schemas/PersonalExercise' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServerError' }
+
+  /api/exercises/personal:
+    post:
+      operationId: createPersonalExercise
+      summary: Create a user-owned exercise or equipment-specific identity
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/PersonalExerciseInput'
+                - { required: [name] }
+      responses:
+        '201':
+          description: Created personal exercise
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exercise]
+                properties:
+                  exercise: { $ref: '#/components/schemas/PersonalExercise' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/exercises/personal/{id}:
+    put:
+      operationId: updatePersonalExercise
+      summary: Update user-owned settings with optimistic concurrency
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/PersonalExerciseInput'
+                - { required: [revision] }
+      responses:
+        '200':
+          description: Updated personal exercise
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exercise]
+                properties:
+                  exercise: { $ref: '#/components/schemas/PersonalExercise' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The exercise changed; reload before saving. }
+
+  /api/exercises/coverage:
+    get:
+      operationId: getExerciseCoverage
+      summary: Inventory historical exercise occurrences without changing source documents
+      description: Returns only the authenticated user's records. Missing sources, malformed records and unreviewed prose block complete coverage. Source versions invalidate stale mappings.
+      responses:
+        '200':
+          description: User-scoped inventory and coverage report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExerciseCoverage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServerError' }
+
+  /api/exercises/coverage/reconcile:
+    post:
+      operationId: reconcileExerciseCoverage
+      summary: Explicitly create separate personal identities for unmapped occurrences
+      description: Creates no shared classifications and never modifies source documents. Repeating against unchanged sources preserves mappings. Requires separate approval before use with real historical data.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fingerprint]
+              properties:
+                fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: Updated coverage report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExerciseCoverage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: Source records or reviews changed; reload the report. }
+
+  /api/exercises/coverage/mapping:
+    put:
+      operationId: assignExerciseOccurrence
+      summary: Explicitly associate a source occurrence with a user-owned identity
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ExerciseOccurrenceReference'
+                - type: object
+                  required: [personal_id]
+                  properties:
+                    personal_id: { type: string }
+      responses:
+        '200':
+          description: Updated coverage report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExerciseCoverage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Source records or reviews changed; reload the report. }
+
+  /api/exercises/coverage/review:
+    put:
+      operationId: reviewExerciseSourceText
+      summary: Record an explicit review of ambiguous or unstructured source text
+      description: Spans are ordered, non-overlapping UTF-16 offsets into the original text. Empty spans certify no exercise in prose; ambiguous exercise text requires at least one span. Reviews are invalidated when source content changes.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ExerciseOccurrenceReference'
+                - type: object
+                  required: [reason, spans]
+                  properties:
+                    reason: { type: string }
+                    spans:
+                      type: array
+                      maxItems: 2000
+                      items:
+                        type: array
+                        minItems: 2
+                        maxItems: 2
+                        items: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Updated coverage report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExerciseCoverage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Source records or reviews changed; reload the report. }
+
   /.well-known/oauth-protected-resource:
     get:
       operationId: getProtectedResourceMetadata
@@ -2062,6 +2243,116 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    PersonalExerciseInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        exercise_id: { type: [string, 'null'], description: Stable shared definition ID. }
+        variant_id: { type: [string, 'null'], description: Stable variant ID belonging to the definition. }
+        equipment_settings: { type: [string, 'null'], maxLength: 500 }
+        notes: { type: [string, 'null'], maxLength: 4000 }
+        revision: { type: integer, minimum: 1, description: Required when updating; must equal the current revision. }
+    PersonalExercise:
+      type: object
+      required: [id, name, exercise_id, variant_id, equipment_settings, notes, revision, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: [string, 'null'], description: Null for historical occurrences with no name. }
+        exercise_id: { type: [string, 'null'] }
+        variant_id: { type: [string, 'null'] }
+        equipment_settings: { type: string }
+        notes: { type: string }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string }
+        updated_at: { type: string }
+    ExerciseOccurrenceReference:
+      type: object
+      required: [fingerprint, source, record_id, source_version, location]
+      properties:
+        fingerprint: { type: string, pattern: '^[a-f0-9]{64}$', description: Fingerprint from the current coverage report. }
+        source: { type: string }
+        record_id: { type: string }
+        source_version: { type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 fingerprint of the source ID, date and content. }
+        location: { type: string, description: JSON-pointer-like location supplied by the report. }
+    ExerciseCoverage:
+      type: object
+      required: [fingerprint, sources, occurrences, blockers, duplicate_dates, possible_duplicates, coverage]
+      properties:
+        fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+        sources:
+          type: object
+          additionalProperties:
+            type: object
+            required: [available, records]
+            properties:
+              available: { type: boolean }
+              records: { type: integer, minimum: 0 }
+        occurrences:
+          type: array
+          items:
+            type: object
+            required: [source, record_id, source_version, date, location, original_name, raw_value, candidates, personal_id, recorded_personal_id, classification]
+            properties:
+              source: { type: string }
+              record_id: { type: string }
+              source_version: { type: string }
+              date: { type: [string, 'null'] }
+              location: { type: string }
+              original_name: { type: [string, 'null'] }
+              raw_value: {}
+              candidates:
+                type: array
+                items: { $ref: '#/components/schemas/ExerciseClassification' }
+              personal_id: { type: [string, 'null'] }
+              recorded_personal_id: { type: [string, 'null'], description: Personal identity already present in the source, if any. }
+              classification:
+                anyOf:
+                  - { $ref: '#/components/schemas/ExerciseClassification' }
+                  - { type: 'null' }
+        blockers:
+          type: array
+          items:
+            type: object
+            required: [source, record_id, location, reason]
+            properties:
+              source: { type: string }
+              record_id: { type: [string, 'null'] }
+              source_version: { type: string }
+              location: { type: string }
+              reason: { type: string }
+              reviewable: { type: boolean }
+              raw_value: { description: Original text or invalid source value, when available. }
+        duplicate_dates:
+          type: array
+          items:
+            type: object
+            required: [date, ids]
+            properties:
+              date: { type: string }
+              ids: { type: array, items: { type: string } }
+        possible_duplicates:
+          type: array
+          items:
+            type: object
+            required: [name, count, personal_ids]
+            properties:
+              name: { type: string }
+              count: { type: integer }
+              personal_ids: { type: array, items: { type: string } }
+        coverage:
+          type: object
+          required: [mapped, total, complete]
+          properties:
+            mapped: { type: integer, minimum: 0 }
+            total: { type: integer, minimum: 0 }
+            complete: { type: boolean, description: All inventoried occurrences are mapped and no known sources or review blockers are missing; not a claim that all occurrences are classified. }
+    ExerciseClassification:
+      type: object
+      required: [exercise_id, variant_id]
+      properties:
+        exercise_id: { type: string }
+        variant_id: { type: [string, 'null'] }
     IntervalsProfile:
       type: object
       required: [id, ftp, weight]

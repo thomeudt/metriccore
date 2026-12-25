@@ -42,6 +42,19 @@ export function isSetDone(set) {
   return Number(set?.reps) > 0 && set.load !== "" && set.load != null;
 }
 
+export function sameExercise(first, second) {
+  if (first?.personal_exercise_id || second?.personal_exercise_id) {
+    return !!first?.personal_exercise_id && first.personal_exercise_id === second?.personal_exercise_id &&
+      (first.exercise_id ?? null) === (second?.exercise_id ?? null) &&
+      (first.variant_id ?? null) === (second?.variant_id ?? null);
+  }
+  if (first?.exercise_id || second?.exercise_id) {
+    return !!first?.exercise_id && first.exercise_id === second?.exercise_id &&
+      (first.variant_id ?? null) === (second?.variant_id ?? null);
+  }
+  return first?.exercise === second?.exercise;
+}
+
 function setLoad(set) {
   const load = toNumber(set.load);
   return load ? ` × ${fmtNum(load)} kg` : "";
@@ -52,7 +65,7 @@ export function groupSets(sets) {
   const groups = [];
   for (const set of sets || []) {
     const last = groups[groups.length - 1];
-    if (last && last.exercise === set.exercise) last.sets.push(set);
+    if (last && last.exercise === set.exercise && sameExercise(last.sets[0], set)) last.sets.push(set);
     else groups.push({ exercise: set.exercise, sets: [set] });
   }
   return groups.map((g) => ({ ...g, text: describeSets(g.sets) }));
@@ -68,12 +81,13 @@ export function describeSets(sets) {
 }
 
 // Letzte protokollierte Saetze derselben Uebung vor einem Datum
-export function lastSetsFor(history, exercise, beforeIso) {
+export function lastSetsFor(history, exercise, beforeIso, identity = { exercise }) {
+  if (identity.exercise_id && !identity.personal_exercise_id) return null;
   let best = null;
   for (const entry of history || []) {
     const date = entryDate(entry);
     if (!date || (beforeIso && date >= beforeIso) || (best && date <= best.date)) continue;
-    const sets = loggedSets(entryData(entry).gym).filter((s) => s.exercise === exercise);
+    const sets = loggedSets(entryData(entry).gym).filter((s) => sameExercise(s, identity));
     if (sets.length) best = { date, sets };
   }
   return best;
