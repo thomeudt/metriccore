@@ -1,0 +1,52 @@
+const sqlite3 = require("sqlite3");
+const { promisify } = require("node:util");
+
+async function importActuals(database, userId, mode, items) {
+  const ownsConnection = typeof database === "string";
+  const db = ownsConnection
+    ? await new Promise((resolve, reject) => {
+      const connection = new sqlite3.Database(database, sqlite3.OPEN_READWRITE, (error) => {
+        if (error) reject(error);
+        else resolve(connection);
+      });
+    })
+    : database;
+  const run = promisify(db.run.bind(db));
+  const get = promisify(db.get.bind(db));
+  const close = promisify(db.close.bind(db));
+  db.configure("busyTimeout", 5000);
+  let transactionOpen = false;
+
+  try {
+    await run("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    if (mode === "replace") {
+      await run("DELETE FROM actuals WHERE user_id = ?", [userId]);
+    }
+
+    const counts = { inserted: 0, updated: 0 };
+    for (const { date, data } of items) {
+      const row = await get(
+        "SELECT id FROM actuals WHERE date = ? AND user_id = ? ORDER BY id LIMIT 1",
+        [date, userId],
+      );
+      if (row) {
+        await run("UPDATE actuals SET data = ? WHERE id = ? AND user_id = ?", [data, row.id, userId]);
+        counts.updated++;
+      } else {
+        await run("INSERT INTO actuals (date, data, user_id) VALUES (?, ?, ?)", [date, data, userId]);
+        counts.inserted++;
+      }
+    }
+    await run("COMMIT");
+    transactionOpen = false;
+    return counts;
+  } catch (error) {
+    if (transactionOpen) await run("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    if (ownsConnection) await close();
+  }
+}
+
+module.exports = { importActuals };

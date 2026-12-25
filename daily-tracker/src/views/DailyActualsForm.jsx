@@ -1,0 +1,102 @@
+// src/DailyActualsForm.jsx
+import React, { useState } from "react";
+import GeneralDataSection from "./GeneralDataSection.jsx";
+import BodyMeasurementsSection from "./BodyMeasurementsSection.jsx";
+import GymSection from "./GymSection.jsx";
+import RideSection from "./RideSection.jsx";
+import SuppsSection from "./SuppsSection.jsx";
+import NutritionSection from "./NutritionSection.jsx";
+import { fmtDayMonth, fmtWeekday, fmtWeekdayShort } from "../helpers/format.js";
+
+const SAVE_TEXT = { saving: "Speichert …", saved: "Gespeichert" };
+
+const TABS = [
+  { key: "morning", label: "Morgen" },
+  { key: "gym", label: "Gym" },
+  { key: "ride", label: "Rad" },
+  { key: "food", label: "Essen" },
+];
+
+function DailyActualsForm({
+  dailyActuals,
+  onNestedChange,
+  onActualsChange,
+  onClose,
+  onEstimateMacros,
+  isEstimatingMacros,
+  nutritionEstimateAvailable,
+  onOpenCheckin,
+  focus,
+  onFocusChange,
+  history,
+  saveState,
+  onSetSaved,
+}) {
+  const [localTab, setLocalTab] = useState("morning");
+  const [restSince, setRestSince] = useState(null);
+  if (!dailyActuals) return null;
+
+  const tab = focus ?? localTab;
+  const pickTab = onFocusChange ?? setLocalTab;
+  const isoDate = dailyActuals.date || "";
+
+  return (
+    <div className={`page form-page is-${tab}`}>
+      <header className="form-head">
+        <button type="button" className="icon-button" aria-label="Schließen" onClick={onClose}>
+          <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3 3l16 16M19 3L3 19" /></svg>
+        </button>
+        <h1>
+          {isoDate ? <><span className="wide-only">{fmtWeekday(isoDate)}, </span><span className="narrow-only">{fmtWeekdayShort(isoDate)}, </span>{fmtDayMonth(isoDate)}</> : "Tag erfassen"}
+        </h1>
+        <span className="save-state" role="status">{SAVE_TEXT[saveState]}</span>
+      </header>
+
+      {saveState === "error" ? (
+        <p className="notice is-error" role="alert">
+          Nicht gespeichert. Deine Eingaben sind noch hier, lade die Seite nicht neu.{" "}
+          <button type="button" className="text-button" onClick={onSetSaved}>Erneut speichern</button>
+        </p>
+      ) : null}
+
+      <div className="segmented form-tabs" role="group" aria-label="Bereich">
+        {TABS.map((t) => (
+          <button key={t.key} type="button" aria-pressed={t.key === tab} onClick={() => pickTab(t.key)}>{t.label}</button>
+        ))}
+      </div>
+
+      {tab === "morning" ? (
+        <>
+          <GeneralDataSection dailyActuals={dailyActuals} onNestedChange={onNestedChange} />
+          <BodyMeasurementsSection body={dailyActuals.body} onNestedChange={onNestedChange} />
+          {onOpenCheckin ? (
+            <button type="button" className="secondary wide" onClick={() => onOpenCheckin(isoDate)} disabled={!isoDate}>
+              Check-in mit Maßen und Fotos öffnen
+            </button>
+          ) : null}
+        </>
+      ) : null}
+
+      {tab === "gym" ? (
+        <GymSection gym={dailyActuals.gym} date={isoDate} history={history} onNestedChange={onNestedChange} onActualsChange={onActualsChange} onSetSaved={onSetSaved} onClose={onClose} restSince={restSince} onRestStart={() => setRestSince(Date.now())} />
+      ) : null}
+
+      {tab === "ride" ? <RideSection ride={dailyActuals.ride} onNestedChange={onNestedChange} /> : null}
+
+      {tab === "food" ? (
+        <>
+          <NutritionSection
+            nutrition={dailyActuals.nutrition}
+            onNestedChange={onNestedChange}
+            onEstimateMacros={onEstimateMacros}
+            isEstimatingMacros={isEstimatingMacros}
+            nutritionEstimateAvailable={nutritionEstimateAvailable}
+          />
+          <SuppsSection supps={dailyActuals.supps} onNestedChange={onNestedChange} />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export default DailyActualsForm;

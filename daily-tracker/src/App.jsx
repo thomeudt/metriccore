@@ -1,0 +1,800 @@
+// src/App.jsx
+
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+} from "react";
+import "./App.css";
+import { blankActuals, initializeActualsFromPlan, mergePlanIntoEntry, sanitizeJsonQuotes, withDraftSections } from "./utils";
+import { useAuth } from "./hooks/useAuth.jsx";
+import { useApi } from "./hooks/useApi.js";
+import { useViewHistory } from "./hooks/useViewHistory.js";
+import { useDraft } from "./hooks/useDraft.js";
+import { useActualsHistory } from "./hooks/useActualsHistory.js";
+import GoogleLoginButton from "./components/GoogleLoginButton.jsx";
+import AppHeader from "./components/AppHeader.jsx";
+import AppViewRouter from "./views/AppViewRouter.jsx";
+import { todayIso } from "./helpers/todayIso.js";
+
+function App() {
+  const [view, setView] = useState("home"); // "home" | "plan" | "form" | "progress" | "admin" | "checkin"
+  const [planJson, setPlanJson] = useState("");
+  const [error, setError] = useState("");
+  const [importMode, setImportMode] = useState("merge"); // "merge" | "replace"
+  const [importPreviewCount, setImportPreviewCount] = useState(0);
+  const [importItems, setImportItems] = useState([]);
+  const [sessionExpiringSoon, setSessionExpiringSoon] = useState(false);
+  const refreshTimerRef = useRef(null);
+  const [isSavedPlanLoading, setIsSavedPlanLoading] = useState(false);
+  const [dayPlanTarget, setDayPlanTarget] = useState("today"); // "today" | "tomorrow"
+  const [isEstimatingMacros, setIsEstimatingMacros] = useState(false);
+  const [nutritionEstimateAvailable, setNutritionEstimateAvailable] = useState(false);
+  const [checkinDate, setCheckinDate] = useState(todayIso());
+  const [formFocus, setFormFocus] = useState("morning"); // "morning" | "gym" | "ride" | "food"
+  const [homeKey, setHomeKey] = useState(0);
+  const [editorDate, setEditorDate] = useState(null);
+  const [lastDailyPlanDate, setLastDailyPlanDate] = useState(null);
+  const [homeDate, setHomeDate] = useState(null);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [editorBusy, setEditorBusy] = useState(false);
+  const editorDirtyRef = useRef(false);
+  const editorBusyRef = useRef(false);
+
+
+
+  const {
+    googleToken,
+    googleUser,
+    clientId,
+    authHeaders,
+    authLoading,
+    oidcEnabled,
+    googleEnabled,
+    handleGoogleLogin,
+    handleGoogleLink,
+    handleOidcLogin,
+    handleLogout,
+  } = useAuth();
+
+  const { withApi, getJson, postJson, putJson, deleteJson } = useApi(authHeaders);
+  useEffect(() => {
+    if (!googleUser) {
+      setNutritionEstimateAvailable(false);
+      return;
+    }
+    let active = true;
+    getJson("/nutrition/estimate/config")
+      .then((config) => { if (active) setNutritionEstimateAvailable(config.available === true); })
+      .catch((error) => {
+        if (active) setNutritionEstimateAvailable(false);
+        console.warn("Could not check nutrition estimation availability:", error);
+      });
+    return () => { active = false; };
+  }, [getJson, googleUser]);
+  const draft = useDraft({ postJson, putJson });
+  const { data: dailyActuals, setData: setDailyActuals, id: editingId } = draft;
+
+  const {
+    items: historyItems,
+    isLoading: historyLoading,
+    hasMore: historyHasMore,
+    error: historyError,
+    loadInitial,
+    loadMore,
+    removeItem: removeHistoryItem,
+  } = useActualsHistory({ getJson, pageSize: 20 });
+
+  const setDailyPlanDirty = useCallback((value) => {
+    editorDirtyRef.current = value;
+    setEditorDirty(value);
+  }, []);
+  const setDailyPlanBusy = useCallback((value) => {
+    editorBusyRef.current = value;
+    setEditorBusy(value);
+  }, []);
+
+  const confirmPlanExit = () => {
+    if (view !== "plan-editor") return true;
+    if (editorBusyRef.current) {
+      window.alert("Bitte warte, bis die Aktion abgeschlossen ist.");
+      return false;
+    }
+    return !editorDirtyRef.current || window.confirm("Der Tagesplan enthält ungespeicherte Änderungen. Verwerfen?");
+  };
+
+  useEffect(() => {
+    if (!editorDirty && !editorBusy) return;
+    const handler = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [editorDirty, editorBusy]);
+
+  const goBack = useViewHistory(view, (previous) => {
+    if (!confirmPlanExit()) return false;
+    // Ein geschlossener Entwurf laesst sich nicht wieder aufrufen
+    const target = (previous === "form" && !dailyActuals) || previous === "plan-editor" ? "home" : previous;
+    if (target === "progress") loadInitial();
+    setError("");
+    setView(target);
+  });
+
+  const progressSectionRef = useRef(null);
+
+  useEffect(() => {
+    loadInitial();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const triggerReauth = useCallback(() => {
+    setSessionExpiringSoon(true);
+
+    try {
+      if (window.google?.accounts?.id) {
+        window.google.accounts.id.prompt();
+      } else {
+        console.warn("google.accounts.id nicht verfuegbar fuer Reauth.");
+      }
+    } catch (e) {
+      console.warn("Konnte Reauth-Prompt nicht starten:", e);
+    }
+  }, []);
+
+  // Token- und Allowlist-Check
+  useEffect(() => {
+    if (!googleToken || !googleUser) return;
+
+    // 1) Lokales Exp-Check
+    if (googleUser.exp && googleUser.exp * 1000 < Date.now()) {
+      console.log("Google Token abgelaufen, Session wird zurueckgesetzt.");
+      handleLogout();
+      return;
+    }
+
+    // 2) Backend-Check: ist dieser Token + Email noch erlaubt?
+    (async () => {
+      try {
+        const res = await fetch(withApi("/me"), {
+          headers: authHeaders(),
+          credentials: "include",
+        });
+        if (!res.ok) {
+          console.log(
+            "Backend-Session/Allowlist pruefung fehlgeschlagen:",
+            res.status
+          );
+          // z.B. 401 (ungueltiges Token) oder 403 (nicht mehr erlaubt)
+          handleLogout();
+        }
+      } catch (e) {
+        console.warn("Konnte /me nicht pruefen:", e);
+        // Entscheidung: hier nicht sofort ausloggen (Offline-Betrieb moeglich)
+      }
+    })();
+  }, [googleToken, googleUser, withApi, authHeaders, handleLogout]);
+
+  // Reauth-Timer
+  useEffect(() => {
+    if (refreshTimerRef.current) {
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+
+    if (!googleToken || !googleUser?.exp) {
+      setSessionExpiringSoon(false);
+      return;
+    }
+
+    const expiresAt = googleUser.exp * 1000; // Sekunden -> ms
+    const now = Date.now();
+
+    const REFRESH_BEFORE_MS = 5 * 60 * 1000;
+    const fireAt = expiresAt - REFRESH_BEFORE_MS;
+
+    if (fireAt <= now) {
+      triggerReauth();
+      return;
+    }
+
+    const delay = fireAt - now;
+    refreshTimerRef.current = setTimeout(() => {
+      triggerReauth();
+    }, delay);
+
+    return () => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, [googleToken, googleUser?.exp, triggerReauth]);
+
+
+
+
+  // Datum fuer DayPlan bestimmen (heute oder morgen)
+  function computeDayPlanDate(targetMode = dayPlanTarget) {
+    const baseIso = dailyActuals?.date || todayIso();
+
+    if (targetMode === "today") {
+      return baseIso;
+    }
+
+    const [year, month, day] = baseIso.split("-").map(Number);
+    const baseUtc = new Date(Date.UTC(year, month - 1, day));
+
+    if (targetMode === "tomorrow") {
+      baseUtc.setUTCDate(baseUtc.getUTCDate() + 1);
+    }
+
+    const y = baseUtc.getUTCFullYear();
+    const m = String(baseUtc.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(baseUtc.getUTCDate()).padStart(2, "0");
+
+    return `${y}-${m}-${d}`;
+  }
+
+  // Offene Eingaben sichern. Klappt das nicht, entscheidet die Rueckfrage.
+  async function finishDraft() {
+    await draft.settle();
+    if (!draft.isDirty()) return true;
+    try {
+      await draft.save();
+      return true;
+    } catch {
+      return window.confirm(`Die Eingaben für ${dailyActuals.date} konnten nicht gespeichert werden. Verwerfen?`);
+    }
+  }
+
+  function openDraft(data, id = null, focus = "morning") {
+    draft.open(data, id);
+    setFormFocus(focus);
+    navigate("form");
+  }
+
+  function navigate(nextView) {
+    setError("");
+    setView(nextView);
+    window.scrollTo({ top: 0 });
+  }
+
+  // Einen Tag oeffnen: vorhandener Eintrag und Plan werden zusammengefuehrt, sonst leer beginnen.
+  // givenPlan ersetzt den gespeicherten Tagesplan (Import von Hand).
+  async function openDay(date, focus, givenPlan = null) {
+    try {
+      const [plan, actuals] = await Promise.all([
+        givenPlan ?? getJson(`/daily-plans/${encodeURIComponent(date)}`).then((res) => res.plan),
+        getJson("/actuals?limit=100&offset=0"),
+      ]);
+      const items = actuals?.items;
+      if (!Array.isArray(items)) throw new Error("Backend hat kein items-Array geliefert.");
+      const dateOf = (item) => item.date ?? item.data?.date;
+      const entry = items.find((item) => dateOf(item) === date);
+
+      // Aelter als die geladenen Tage: ein vorhandener Eintrag wuerde sonst doppelt angelegt
+      if (!entry && actuals.pagination?.hasMore && items.every((item) => dateOf(item) > date)) {
+        alert("Dieser Tag liegt weit zurück. Öffne ihn über den Verlauf.");
+        return;
+      }
+
+      if (plan?.version === "DAY_PLAN v1" && plan.date === date) {
+        startFromPlan(plan, entry, focus);
+      } else if (entry) {
+        openDraft(withDraftSections(entry.data), entry.id, focus);
+      } else {
+        openDraft(blankActuals(date), null, focus);
+      }
+    } catch (e) {
+      console.error("Tag konnte nicht geoeffnet werden:", e);
+      alert("Der Tag konnte nicht geladen werden. Prüfe die Verbindung und versuche es noch einmal.");
+    }
+  }
+
+  const handleStartEntry = async (dateIso, focus = "morning") => {
+    const date = dateIso || todayIso();
+    if (await finishDraft()) await openDay(date, focus);
+  };
+
+  const handleNavigate = (nextView) => {
+    if (!confirmPlanExit()) return;
+    if (nextView === "form") {
+      // Offene Eingaben fortsetzen, sonst den heutigen Tag frisch laden
+      if (draft.isDirty()) navigate("form");
+      else handleStartEntry(todayIso(), dailyActuals?.date === todayIso() ? formFocus : "morning");
+    } else if (nextView === "progress") {
+      handleShowProgress();
+    } else {
+      // Erneut auf "Heute" tippen fuehrt zum heutigen Tag zurueck
+      if (nextView === "home") {
+        setHomeDate(null);
+        setHomeKey((k) => k + 1);
+      }
+      navigate(nextView);
+    }
+  };
+
+  const refreshProgress = async () => {
+    await loadInitial();
+    setView("progress");
+
+    requestAnimationFrame(() => {
+      if (progressSectionRef.current) {
+        progressSectionRef.current.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+  };
+
+  const handleShowProgress = async () => {
+    try {
+      await refreshProgress();
+      setView("progress");
+    } catch (error) {
+      console.error("Fehler beim Laden der Fortschrittsdaten:", error);
+      alert("Laden der Daten fehlgeschlagen. Laeuft das Backend?");
+    }
+  };
+
+  // Helper: Datei einlesen (Backup)
+  function handleBackupFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const json = JSON.parse(reader.result);
+        const arr = Array.isArray(json) ? json : json?.items || [];
+        const normalized = (arr || [])
+          .map((it) =>
+            it?.data?.date ? it : it?.date ? { data: it } : null
+          )
+          .filter(Boolean);
+        setImportItems(normalized);
+        setImportPreviewCount(normalized.length);
+      } catch (err) {
+        alert("Ungultiges JSON.");
+        setImportItems([]);
+        setImportPreviewCount(0);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // Makro-Schaetzung via LLM
+  const handleEstimateMacros = async () => {
+    if (!dailyActuals) return;
+    setIsEstimatingMacros(true);
+    setError("");
+
+    try {
+      // Variante 1: nur schaetzen (kein DB write)
+      const out = await postJson("/nutrition/estimate", { nutrition: dailyActuals.nutrition });
+      const est = out?.estimate;
+      if (!est) throw new Error("Keine estimate Daten erhalten.");
+
+      setDailyActuals((prev) => ({
+        ...prev,
+        nutrition: {
+          ...(prev.nutrition || {}),
+          totals_P_g: est.totals_P_g,
+          totals_C_g: est.totals_C_g,
+          totals_F_g: est.totals_F_g,
+          totals_kcal: est.totals_kcal,
+          estimate_source: est.estimate_source,
+          estimate_at: est.estimate_at,
+          estimate_confidence_0_1: est.estimate_confidence_0_1,
+          estimate_notes: est.estimate_notes
+        }
+      }));
+    } catch (e) {
+      console.error(e);
+      setError("Makro-Schaetzung fehlgeschlagen.");
+    } finally {
+      setIsEstimatingMacros(false);
+    }
+  };
+
+  // Import-Request
+  async function handleImportSubmit() {
+    if (importItems.length === 0) {
+      alert("Bitte zuerst ein gueltiges Backup JSON waehlen.");
+      return;
+    }
+    if (
+      importMode === "replace" &&
+      !window.confirm(
+        "Achtung: Replace loescht alle vorhandenen Eintraege! Fortfahren?"
+      )
+    ) {
+      return;
+    }
+    try {
+      const out = await postJson("/actuals/import", {
+        mode: importMode,
+        items: importItems,
+      });
+      alert(`${out.message}\nNeu: ${out.inserted} • Ersetzt: ${out.updated}`);
+
+      await refreshProgress();
+      setImportItems([]);
+      setImportPreviewCount(0);
+      setView("progress");
+    } catch (e) {
+      console.error(e);
+      alert("Import fehlgeschlagen. Siehe Konsole.");
+    }
+  }
+
+  const handleDeleteEntry = async (entry) => {
+    const ok = window.confirm(
+      `Trainingstag vom ${entry.data.date} wirklich löschen?`
+    );
+    if (!ok) return;
+
+    try {
+      const out = await deleteJson(`/actuals/${entry.id}`);
+      alert(out.message);
+
+      if (editingId === entry.id) {
+        draft.close();
+        setPlanJson("");
+      }
+
+      removeHistoryItem(entry.id);
+
+      setView("progress");
+    } catch (e) {
+      console.error(e);
+      alert("Loeschen fehlgeschlagen. Bitte Konsole pruefen.");
+    }
+  };
+
+  const handleStartFromSavedPlan = async (plan, entry) => {
+    if (await finishDraft()) startFromPlan(plan, entry);
+  };
+
+  const startFromPlan = (plan, entry, focus) => {
+    const day = initializeActualsFromPlan(plan);
+    delete day.sleep_h;
+    delete day.morning_weight_kg;
+    day.gym.done = false;
+    day.gym.sets = day.gym.sets.map((set) => ({ ...set, reps: "", load: "", RIR: "" }));
+    day.ride = { ...day.ride, done: false, type: plan.ride?.type || "", duration_min: 0, RPE: 0 };
+
+    const previous = entry?.data;
+    if (previous) {
+      openDraft(mergePlanIntoEntry(day, previous), entry.id, focus);
+    } else {
+      openDraft(day, null, focus ?? (plan.gym?.planned ? "gym" : plan.ride?.planned ? "ride" : "morning"));
+    }
+  };
+
+  const handleLoadPlan = async () => {
+    try {
+      setError("");
+      const raw = sanitizeJsonQuotes(planJson);
+      const plan = JSON.parse(raw);
+
+      if (plan.version !== "DAY_PLAN v1") {
+        throw new Error("Invalid or unsupported DAY_PLAN version.");
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(plan.date ?? "")) throw new Error("Im Plan fehlt ein gültiges Datum.");
+      if (await finishDraft()) await openDay(plan.date, plan.gym?.planned || !plan.ride?.planned ? "gym" : "ride", plan);
+    } catch (e) {
+      setError(
+        "Fehler beim Parsen des JSON. Bitte ueberpruefe das Format. Details: " +
+        e.message
+      );
+    }
+  };
+
+  async function handleFetchSavedDayPlan() {
+    if (isSavedPlanLoading) return;
+
+    setIsSavedPlanLoading(true);
+    setError("");
+    try {
+      const targetDate = computeDayPlanDate(dayPlanTarget);
+      const { plan } = await getJson(`/daily-plans/${encodeURIComponent(targetDate)}`);
+      if (plan === null) {
+        setError(`Für ${targetDate} gibt es keinen gespeicherten Tagesplan.`);
+        return;
+      }
+      if (plan?.version !== "DAY_PLAN v1" || plan.date !== targetDate) {
+        setError("MetricCore hat einen ungültigen Tagesplan zurückgegeben.");
+        return;
+      }
+      setPlanJson(JSON.stringify(plan, null, 2));
+    } catch {
+      setError("Der gespeicherte Tagesplan konnte nicht geladen werden.");
+    } finally {
+      setIsSavedPlanLoading(false);
+    }
+  }
+
+  const handleActualsChange = (section, field, value, index = null) => {
+    setDailyActuals((prevActuals) => {
+      const newActuals = { ...prevActuals };
+      if (index !== null) {
+        newActuals[section][field][index] = {
+          ...newActuals[section][field][index],
+          ...value,
+        };
+      } else if (typeof newActuals[section][field] === "object") {
+        newActuals[section][field] = {
+          ...newActuals[section][field],
+          ...value,
+        };
+      } else {
+        newActuals[section][field] = value;
+      }
+      return newActuals;
+    });
+  };
+
+  const handleNestedChange = (path, value) => {
+    setDailyActuals((prev) => {
+      const newState = JSON.parse(JSON.stringify(prev)); // Deep copy
+      let current = newState;
+      for (let i = 0; i < path.length - 1; i++) {
+        current[path[i]] ??= {};
+        current = current[path[i]];
+      }
+      current[path[path.length - 1]] = value;
+      return newState;
+    });
+  };
+
+  const downloadJson = (filename, data) => {
+    const jsonString = JSON.stringify(data, null, 2);
+    const blob = new Blob([jsonString], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadJson = async () => {
+    try {
+      const items = [];
+      const ids = new Set();
+      let total;
+      let offset = 0;
+      while (offset !== null) {
+        const page = await getJson(`/actuals?limit=100&offset=${offset}`);
+        const pagination = page?.pagination;
+        if (!Array.isArray(page?.items) || !Number.isSafeInteger(pagination?.total)) {
+          throw new Error("Unvollständige Antwort für den Export.");
+        }
+        total ??= pagination.total;
+        const end = offset + page.items.length;
+        const hasMore = end < total;
+        if (
+          pagination.total !== total || pagination.offset !== offset || end > total ||
+          pagination.hasMore !== hasMore ||
+          pagination.nextOffset !== (hasMore ? end : null) ||
+          (hasMore && page.items.length === 0)
+        ) {
+          throw new Error("Die Exportseiten stimmen nicht überein.");
+        }
+        for (const item of page.items) {
+          if (ids.has(item.id)) throw new Error("Ein Eintrag wurde mehrfach geliefert.");
+          ids.add(item.id);
+          items.push(item);
+        }
+        offset = pagination.nextOffset;
+      }
+
+      if (items.length === 0) {
+        alert("Keine Daten zum Herunterladen vorhanden.");
+        return;
+      }
+
+      const currentDate = new Date().toISOString().split("T")[0];
+      downloadJson(`workout_backup_${currentDate}.json`, {
+        items,
+        pagination: {
+          limit: items.length,
+          offset: 0,
+          total: items.length,
+          hasMore: false,
+          nextOffset: null,
+        },
+      });
+    } catch (error) {
+      console.error("Fehler beim Herunterladen der Daten:", error);
+      alert("Das Backup konnte nicht vollständig geladen werden. Bitte versuche es erneut.");
+    }
+  };
+
+  const handleDownloadLatestJson = async () => {
+    try {
+
+      const allData = await getJson("/actuals");
+      const data = allData.items;
+
+      if (!Array.isArray(data) || data.length === 0) {
+        alert("Keine Daten zum Herunterladen vorhanden.");
+        return;
+      }
+
+      const latest = data.reduce((acc, curr) => {
+        if (!acc) return curr;
+
+        const accDate = acc?.data?.date || acc?.date;
+        const currDate = curr?.data?.date || curr?.date;
+
+        if (!currDate) return acc;
+        if (!accDate) return curr;
+
+        return currDate > accDate ? curr : acc;
+      }, null);
+
+      if (!latest) {
+        alert("Konnte keinen gueltigen Eintrag mit Datum finden.");
+        return;
+      }
+
+      const latestDate = latest?.data?.date || latest?.date || "unknown";
+      downloadJson(`workout_latest_${latestDate}.json`, latest);
+    } catch (error) {
+      console.error("Fehler beim Herunterladen des neuesten Eintrags:", error);
+      alert(
+        "Download fehlgeschlagen. Bitte stelle sicher, dass das Backend laeuft."
+      );
+    }
+  };
+
+  const handleEditEntry = async (entryToEdit) => {
+    if (!(await finishDraft())) return;
+    openDraft(withDraftSections(entryToEdit.data), entryToEdit.id);
+  };
+
+  const handleCloseForm = async () => {
+    if (!(await finishDraft())) return;
+    draft.close();
+    setPlanJson("");
+    goBack();
+  };
+
+  const handleOpenCheckin = useCallback((iso) => {
+    setCheckinDate(iso || todayIso());
+    setView("checkin");
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  if (authLoading) {
+    return <div className="login"><main><h1>MetricCore</h1><p>Checking your session…</p></main></div>;
+  }
+
+  if (!googleUser || (!googleToken && googleUser.authMethod !== "oidc_browser")) {
+    return (
+      <div className="login">
+        <main>
+          <svg className="login-mark" viewBox="0 0 230 190" aria-hidden="true">
+            <rect className="shape-gym is-done" x="10" y="50" width="124" height="124" />
+            <circle className="shape-ride is-done" cx="146" cy="78" r="70" />
+          </svg>
+          <h1>MetricCore</h1>
+          <p>Sign in to view your training data.</p>
+          {oidcEnabled ? <button className="primary wide" type="button" onClick={handleOidcLogin}>Sign in</button> : null}
+          {googleEnabled ? <GoogleLoginButton clientId={clientId} onLogin={handleGoogleLogin} /> : null}
+          {!oidcEnabled && !googleEnabled ? <p className="notice is-error">No login provider is configured.</p> : null}
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`App is-${view}`}>
+      <AppHeader view={view} user={googleUser} onNavigate={handleNavigate}
+        onLogout={() => { if (confirmPlanExit()) handleLogout(); }} />
+
+      {sessionExpiringSoon && (
+        <p className="notice" role="status">
+          Deine Anmeldung läuft bald ab. Melde dich neu an, bevor du speicherst.
+        </p>
+      )}
+
+      <main>
+        <AppViewRouter
+          view={view}
+
+          // Admin
+          planJson={planJson}
+          error={error}
+          onPlanJsonChange={setPlanJson}
+          onLoadPlan={handleLoadPlan}
+          onFetchSavedDayPlan={handleFetchSavedDayPlan}
+          isSavedPlanLoading={isSavedPlanLoading}
+          dayPlanTarget={dayPlanTarget}
+          dayPlanDate={computeDayPlanDate(dayPlanTarget)}
+          onDayPlanTargetChange={setDayPlanTarget}
+          importPreviewCount={importPreviewCount}
+          importMode={importMode}
+          onImportModeChange={setImportMode}
+          onBackupFileChange={handleBackupFileChange}
+          onImportSubmit={handleImportSubmit}
+          onDownloadJson={handleDownloadJson}
+          onDownloadLatestJson={handleDownloadLatestJson}
+
+          // Form
+          dailyActuals={dailyActuals}
+          onNestedChange={handleNestedChange}
+          onActualsChange={handleActualsChange}
+          onCloseForm={handleCloseForm}
+          onEstimateMacros={handleEstimateMacros}
+          nutritionEstimateAvailable={nutritionEstimateAvailable}
+          isEstimatingMacros={isEstimatingMacros}
+          formFocus={formFocus}
+          onFormFocusChange={setFormFocus}
+          onStartEntry={handleStartEntry}
+          saveState={draft.saveState}
+          onSetSaved={draft.requestSave}
+
+
+          // Progress
+          historyItems={historyItems}
+          historyLoading={historyLoading}
+          historyError={historyError}
+          historyHasMore={historyHasMore}
+          onLoadMore={loadMore}
+          onEditEntry={handleEditEntry}
+          onStartFromSavedPlan={handleStartFromSavedPlan}
+          onDeleteEntry={handleDeleteEntry}
+
+          // Training
+          withApi={withApi}
+          authHeaders={authHeaders}
+
+          // Home
+          getJson={getJson}
+          postJson={postJson}
+          putJson={putJson}
+          deleteJson={deleteJson}
+          user={googleUser}
+          googleEnabled={googleEnabled}
+          googleClientId={clientId}
+          onLinkGoogle={handleGoogleLink}
+
+          // Check-in navigation
+          checkinDate={checkinDate}
+          onOpenCheckin={handleOpenCheckin}
+          onCloseCheckin={goBack}
+          onOpenPlan={() => navigate("plan")}
+          homeKey={homeKey}
+          editorDate={editorDate}
+          lastDailyPlanDate={lastDailyPlanDate}
+          homeDate={homeDate}
+          onOpenDailyPlan={(date) => { setEditorDate(date); setHomeDate(date); navigate("plan-editor"); }}
+          onCloseDailyPlan={(completed) => { if (completed) setDailyPlanDirty(false); goBack(); }}
+          onDailyPlanDirtyChange={setDailyPlanDirty}
+          onDailyPlanBusyChange={setDailyPlanBusy}
+          onDailyPlanChanged={(date) => {
+            setLastDailyPlanDate(date);
+            setHomeDate(date);
+            setHomeKey((key) => key + 1);
+          }}
+
+        />
+      </main>
+
+    </div>
+  );
+}
+
+
+export default App;

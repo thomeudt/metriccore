@@ -1,0 +1,83 @@
+const express = require("express");
+const { requireUser } = require("../config/auth");
+
+function createStatsRouter(db) {
+    const router = express.Router();
+
+    // Gewichtsdaten-Serie abrufen
+    router.get("/api/weight/series", async (req, res) => {
+        const user = await requireUser(req, res);
+        if (!user) return;
+        const { userId } = user;
+
+        const end = String(req.query.end || "").trim();
+        const daysRaw = String(req.query.days || "30").trim().toLowerCase();
+
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+            return res.status(400).json({ error: "end must be YYYY-MM-DD" });
+        }
+
+        function isoAddDaysUtc(isoDate, deltaDays) {
+            const [y, m, d] = String(isoDate).split("-").map(Number);
+            const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+            dt.setUTCDate(dt.getUTCDate() + deltaDays);
+            const yy = dt.getUTCFullYear();
+            const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+            const dd = String(dt.getUTCDate()).padStart(2, "0");
+            return `${yy}-${mm}-${dd}`;
+        }
+
+        const isAll = daysRaw === "all" || daysRaw === "0";
+
+        let days = 30;
+        if (!isAll) {
+            const parsed = parseInt(daysRaw, 10);
+            days = Math.min(Math.max(Number.isFinite(parsed) ? parsed : 30, 7), 180);
+        }
+
+        const start = isAll ? null : isoAddDaysUtc(end, -(days - 1));
+
+        const sql = isAll
+            ? "SELECT date, data FROM actuals WHERE user_id = ? AND date <= ? ORDER BY date ASC"
+            : "SELECT date, data FROM actuals WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date ASC";
+
+        const params = isAll ? [userId, end] : [userId, start, end];
+
+        db.serialize(() => {
+            db.all(sql, params, (err, rows) => {
+                if (err) {
+                    console.error("DB-Fehler in /api/weight/series:", err.message);
+                    return res.status(500).json({ error: err.message });
+                }
+
+                const points = (rows || [])
+                    .map((row) => {
+                        let data;
+                        try {
+                            data = JSON.parse(row.data);
+                        } catch (e) {
+                            data = {};
+                        }
+                        const w = Number(data?.morning_weight_kg);
+                        if (!Number.isFinite(w) || w <= 0) return null;
+                        return { date: row.date, weight_kg: w };
+                    })
+                    .filter(Boolean);
+
+                const effectiveStart = isAll
+                    ? (points[0]?.date || (rows && rows[0] && rows[0].date) || null)
+                    : start;
+
+                return res.json({
+                    range: { start: effectiveStart, end, days: isAll ? "all" : days },
+                    count: points.length,
+                    points
+                });
+            });
+        });
+    });
+
+    return router;
+}
+
+module.exports = createStatsRouter;

@@ -1,0 +1,49 @@
+# ## Dependencies
+# Ignoriert den Ordner, in dem alle heruntergeladenen Pakete liegen
+node_modules/
+
+# ## Build output
+# Ignoriert die Ordner mit den finalen, gebauten Dateien
+build/
+dist/
+.vite/
+
+# ## Databases
+# Ignoriert die lokale SQLite-Datenbankdatei und ihre temporären Dateien
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db.backup
+
+# Private check-in photos
+/workout-tracker-backend/uploads/
+
+# Private training plans
+/workout-tracker-backend/plans/*.local.*
+
+# ## Environment Variables
+# Ignoriert sensible Konfigurationsdateien (z.B. API-Keys, Datenbank-Passwörter)
+# Es ist gute Praxis, eine .env.example-Datei mit Platzhaltern zu versionieren
+.env
+.env.*
+!.env.example
+
+# ## Logs
+# Ignoriert Log-Dateien, die während der Entwicklung entstehen
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ## OS & IDE specific
+# Ignoriert System- und Editor-spezifische Konfigurationsdateien
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,68 @@
+@font-face {
+  font-family: "Inter Tight";
+  src: url("./assets/fonts/inter-tight-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter Tight";
+  src: url("./assets/fonts/inter-tight-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF;
+}
+
+/* Blau steht nur fuer Gym, Rot nur fuer Rad und Fehler */
+:root {
+  color-scheme: light dark;
+  --ground: #f1f2f4;
+  --surface: #ffffff;
+  --ink: #0c0d10;
+  --on-ink: #ffffff;
+  --muted: #4a4f5a;
+  --line: #cdd1d8;
+  --recess: #e4e6ea;
+  --gym: #1d3fbb;
+  --ride: #ce2c1b;
+  --on-accent: #ffffff;
+  font-family: "Neue Haas Unica", "Neue Haas Unica Pro", "Inter Tight", "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #0e0f12;
+    --surface: #1c1e23;
+    --ink: #f4f5f7;
+    --on-ink: #0e0f12;
+    --muted: #a9aeb9;
+    --line: #3a3e47;
+    --recess: #17191d;
+    --gym: #6e8cff;
+    --ride: #ff5a47;
+    --on-accent: #0e0f12;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--ground);
+  color: var(--ink);
+}
+
+h1, h2, h3, h4, p, dl, dd, ul, ol { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+button, input, select, textarea { font: inherit; color: inherit; border-radius: 0; }
+button, summary { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button:active:not(:disabled) { opacity: 0.65; }
+button:disabled { cursor: not-allowed; opacity: 0.45; }
+
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }

@@ -1,0 +1,139 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import DailyPlanEditor from "./DailyPlanEditor.jsx";
+import { newDayPlan } from "../helpers/dayPlanEditor.js";
+
+const date = "2026-03-02";
+const dashboard = {
+  training_day: { template: { session: "Upper A", notes: "Vorlage" } },
+  nutrition: { targets: { protein_g: [150, 170] } },
+};
+let saved, revision, getJson, putJson, postJson, deleteJson, onDirtyChange, onBusyChange, onClose, onChanged;
+
+beforeEach(() => {
+  saved = newDayPlan(date, dashboard);
+  saved.gym.targets = [{ exercise: "Rudern", sets: "3x8", load: "40", RIR: "2", tempo: "3010" }];
+  saved.nutrition.pre_gym = { desc: "Individuell", examples: ["Mahlzeit"] };
+  saved.supps.creatine_5g = true;
+  revision = 5;
+  getJson = vi.fn(async (path) => {
+    if (path.startsWith("/daily-plans/")) return { plan: structuredClone(saved), revision };
+    if (path.startsWith("/training/dashboard")) return dashboard;
+    if (path.startsWith("/actuals")) return { items: [], pagination: { hasMore: false } };
+    if (path.startsWith("/planner")) return { items: [] };
+    throw new Error(`Unexpected request ${path}`);
+  });
+  putJson = vi.fn(async (_path, plan) => ({ plan, revision: 6 }));
+  postJson = vi.fn();
+  deleteJson = vi.fn();
+  onDirtyChange = vi.fn();
+  onBusyChange = vi.fn();
+  onClose = vi.fn();
+  onChanged = vi.fn();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+
+function show() {
+  render(<DailyPlanEditor {...{
+    date, getJson, putJson, postJson, deleteJson, onDirtyChange, onBusyChange, onClose, onChanged,
+  }} />);
+}
+
+describe("daily plan editor", () => {
+  it("preserves nutrition, supplements and disabled gym content when saving", async () => {
+    show();
+    const gym = await screen.findByLabelText("Gym planen");
+    fireEvent.click(gym);
+    fireEvent.click(gym);
+    fireEvent.change(screen.getByLabelText("Notiz zum Tag"), { target: { value: "Neue Notiz" } });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    await waitFor(() => expect(putJson).toHaveBeenCalledTimes(1));
+    const [path, plan, headers] = putJson.mock.calls[0];
+    expect(path).toBe(`/daily-plans/${date}`);
+    expect(headers).toEqual({ "If-Match": "5" });
+    expect(plan).toMatchObject({
+      status: "updated", plan_notes: "Neue Notiz", gym: { targets: saved.gym.targets },
+      nutrition: saved.nutrition, supps: saved.supps,
+    });
+  });
+
+  it("keeps the draft on conflict and deliberately overwrites against a fresh revision", async () => {
+    putJson.mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }));
+    show();
+    fireEvent.change(await screen.findByLabelText("Notiz zum Tag"), { target: { value: "Entwurf" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Eingaben sind erhalten");
+    expect(screen.getByLabelText("Notiz zum Tag")).toHaveValue("Entwurf");
+    revision = 9;
+    fireEvent.click(screen.getByRole("button", { name: "Bewusst überschreiben" }));
+    await waitFor(() => expect(putJson).toHaveBeenCalledTimes(2));
+    expect(putJson.mock.calls[1][1].plan_notes).toBe("Entwurf");
+    expect(putJson.mock.calls[1][2]).toEqual({ "If-Match": "9" });
+  });
+
+  it("does not submit twice while the first save is pending", async () => {
+    let finish;
+    putJson.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    show();
+    const button = await screen.findByRole("button", { name: "Plan speichern" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(putJson).toHaveBeenCalledTimes(1);
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+    finish({ plan: saved, revision: 6 });
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it("warns about the weekly template when deleting", async () => {
+    deleteJson.mockResolvedValue({ ok: true });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Plan löschen" }));
+    await waitFor(() => expect(deleteJson).toHaveBeenCalledWith(`/daily-plans/${date}`, { "If-Match": "5" }));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Wochenvorlage"));
+    expect(onClose).toHaveBeenCalledWith(true);
+  });
+
+  it("creates a plan from the template with revision zero and planned status", async () => {
+    saved = null;
+    revision = 0;
+    show();
+    expect(await screen.findByDisplayValue("Upper A")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    await waitFor(() => expect(putJson).toHaveBeenCalledTimes(1));
+    expect(putJson.mock.calls[0][1]).toMatchObject({
+      status: "planned", plan_notes: "Vorlage",
+      gym: { planned: true, session_type: "Upper A" },
+      nutrition: { day_targets: { protein_g: 150 } },
+    });
+    expect(putJson.mock.calls[0][2]).toEqual({ "If-Match": "0" });
+  });
+
+  it("keeps the input after a network error", async () => {
+    putJson.mockRejectedValueOnce(new Error("offline"));
+    show();
+    fireEvent.change(await screen.findByLabelText("Notiz zum Tag"), { target: { value: "Mein Entwurf" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(screen.getByLabelText("Notiz zum Tag")).toHaveValue("Mein Entwurf");
+  });
+
+  it("warns when swapping days with a scheduled workout", async () => {
+    const destination = "2026-03-03";
+    const defaultGet = getJson.getMockImplementation();
+    getJson.mockImplementation(async (path) => {
+      if (path === `/daily-plans/${destination}`) return { plan: { ...saved, date: destination }, revision: 12 };
+      if (path.startsWith("/planner/")) return { items: [{ date }] };
+      return defaultGet(path);
+    });
+    postJson.mockResolvedValue({});
+    show();
+    fireEvent.change(await screen.findByLabelText("Zieldatum"), { target: { value: destination } });
+    fireEvent.click(screen.getByRole("button", { name: "Verschieben oder tauschen" }));
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith(
+      `/daily-plans/${date}/move`, { destination, targetRevision: 12, swap: true }, { "If-Match": "5" },
+    ));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Workouts werden nicht mitverschoben"));
+  });
+});

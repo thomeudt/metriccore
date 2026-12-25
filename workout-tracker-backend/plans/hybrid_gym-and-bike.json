@@ -1,0 +1,131 @@
+{
+  "id": "hybrid_gym-and-bike",
+  "label": "Vorlage: Rennrad und Gym",
+  "description": "Neutrale Startvorlage mit zwei Gym- und zwei Radeinheiten pro Woche. Ziele, Phasen und Termine ergänzt du selbst.",
+  "data": {
+    "strategy": "Neutrale Startvorlage für Rennrad und Krafttraining. Sie enthält bewusst keine persönlichen Ziele, Körperdaten, Termine oder Phasen. Vor der Trainingsplanung sind mit der Athletin oder dem Athleten zu klären: Ziele, Trainingserfahrung, verfügbare Tage, Einschränkungen und Ernährungsweise. Danach Phasen mit Start- und Enddatum in training.macrocycle anlegen und die Wochenvorlage anpassen.",
+    "meta": {
+      "template": true,
+      "last_updated": "2026-12-25"
+    },
+    "goals": {
+      "performance": {
+        "gym": {
+          "priority_muscle_groups": ["quads", "waden", "lats", "schultern", "arme"]
+        }
+      }
+    },
+    "training": {
+      "macrocycle": [],
+      "weekly_template_default": {
+        "monday": {
+          "type": "Gym",
+          "session": "Gym Oberkörper",
+          "notes": "Drücken, Ziehen, Schultern und Arme. Mit 2 bis 3 Wiederholungen in Reserve."
+        },
+        "tuesday": {
+          "type": "Ride",
+          "session": "Rad Grundlage Z2",
+          "notes": "45 bis 75 Minuten gleichmäßig. Unterhalten sollte noch möglich sein."
+        },
+        "wednesday": {
+          "type": "Rest",
+          "session": "Ruhetag",
+          "notes": "Erholung, gern mit einem Spaziergang."
+        },
+        "thursday": {
+          "type": "Gym",
+          "session": "Gym Unterkörper",
+          "notes": "Kniebeuge- und Hüftbewegung, Beinbeuger, Waden und Rumpf. Mit 2 bis 3 Wiederholungen in Reserve."
+        },
+        "friday": {
+          "type": "Rest",
+          "session": "Ruhetag",
+          "notes": "Erholung vor der längeren Fahrt."
+        },
+        "saturday": {
+          "type": "Ride",
+          "session": "Rad lang Z2",
+          "notes": "75 bis 120 Minuten. Dauer schrittweise steigern."
+        },
+        "sunday": {
+          "type": "Rest",
+          "session": "Ruhetag",
+          "notes": "Erholung und Rückblick auf die Woche."
+        }
+      },
+      "gym_session_templates": {
+        "Gym Oberkörper": {
+          "main_movements": [
+            "Brustpresse",
+            "Rudern",
+            "Latzug"
+          ],
+          "accessory": [
+            "Seitheben",
+            "Bizepscurl",
+            "Trizepsdrücken"
+          ],
+          "set_topology": "2 bis 3 Arbeitssätze pro Übung mit 8 bis 12 Wiederholungen und 2 bis 3 Wiederholungen in Reserve."
+        },
+        "Gym Unterkörper": {
+          "main_movements": [
+            "Beinpresse oder Kniebeuge",
+            "Rumänisches Kreuzheben"
+          ],
+          "accessory": [
+            "Beinbeuger",
+            "Wadenheben",
+            "Rumpfstabilisation"
+          ],
+          "set_topology": "2 bis 3 Arbeitssätze pro Übung mit 8 bis 12 Wiederholungen und 2 bis 3 Wiederholungen in Reserve."
+        }
+      },
+      "ride_session_templates": {
+        "Rad Grundlage Z2": {
+          "duration_min": [
+            45,
+            75
+          ],
+          "intensity": "Z2, etwa 56 bis 75 % der FTP",
+          "targets": {
+            "rpe": [
+              3,
+              4
+            ]
+          }
+        },
+        "Rad lang Z2": {
+          "duration_min": [
+            75,
+            120
+          ],
+          "intensity": "Z2, etwa 56 bis 75 % der FTP",
+          "targets": {
+            "rpe": [
+              3,
+              5
+            ]
+          }
+        }
+      },
+      "progression_rules": {
+        "gym": "Erreichst du in allen Arbeitssätzen das obere Ende des Wiederholungsbereichs mit sauberer Technik, nimm beim nächsten Mal die kleinste mögliche Gewichtssteigerung.",
+        "ride": "Erst die Dauer steigern, dann die Intensität.",
+        "fatigue": "Bei deutlicher Müdigkeit Umfang oder Intensität senken. Bei Schmerzen die Übung abbrechen und fachlich abklären lassen."
+      },
+      "deload_rules": {
+        "frequency": "Etwa alle 4 bis 8 Wochen oder bei anhaltender Müdigkeit.",
+        "implementation": "Eine Woche lang weniger Sätze im Gym und nur lockere Fahrten."
+      }
+    },
+    "logging": {
+      "system": "MetricCore",
+      "day_plan_schema": "DAY_PLAN v1",
+      "daily_actuals_schema": "DAILY_ACTUALS v1",
+      "rules": {
+        "single_source_of_truth": "Masterplan für Phasen und Regeln, DAY_PLAN für den geplanten Tag, DAILY_ACTUALS für das tatsächlich absolvierte Training."
+      }
+    }
+  }
+}

@@ -1,0 +1,235 @@
+import React, { StrictMode } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import App from "./App.jsx";
+import { todayIso } from "./helpers/todayIso.js";
+import { newDayPlan } from "./helpers/dayPlanEditor.js";
+
+const today = todayIso();
+const plan = {
+  version: "DAY_PLAN v1", date: today, ride: { planned: false },
+  gym: { planned: true, session_type: "Lower B", targets: [{ exercise: "Beinpresse", sets: "3x12", load: "148.5kg", RIR: "2", tempo: "" }] },
+};
+let stored, writes, failWrites, releasePost;
+
+beforeEach(() => {
+  stored = []; writes = []; failWrites = false; releasePost = null;
+  localStorage.setItem("repify_google_token", "t");
+  localStorage.setItem("repify_google_user", JSON.stringify({ name: "Test", exp: Date.now() / 1000 + 7200 }));
+  window.scrollTo = vi.fn();
+  window.alert = vi.fn();
+  window.confirm = vi.fn(() => true);
+  vi.stubGlobal("fetch", vi.fn(async (url, { method = "GET", body } = {}) => {
+    const path = String(url).replace(/.*\/api/, "");
+    const json = (data, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => data });
+    if (method !== "GET") {
+      const data = JSON.parse(body);
+      writes.push([method, path, data]);
+      if (failWrites) return json({}, false);
+      if (method === "POST") {
+        await new Promise((resolve) => { releasePost = resolve; });
+        stored.push({ id: 7, date: data.date, data });
+        return json({ id: 7 });
+      }
+      stored = [{ id: 7, date: data.date, data }];
+      return json({ message: "ok" });
+    }
+    if (path.startsWith("/actuals")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const limit = Math.min(Number(params.get("limit")) || 30, 100);
+      const offset = Number(params.get("offset")) || 0;
+      const items = stored.slice(offset, offset + limit);
+      const end = offset + items.length;
+      const hasMore = end < stored.length;
+      return json({
+        items: structuredClone(items),
+        pagination: { limit, offset, total: stored.length, hasMore, nextOffset: hasMore ? end : null },
+      });
+    }
+    if (path.startsWith("/daily-plans")) return json({ plan });
+    if (path.startsWith("/weight")) return json({ points: [] });
+    return json({});
+  }));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+const tap = (name) => fireEvent.click(screen.getByRole("button", { name }));
+it("zeigt vier Hauptnavigationseinträge ohne Coach", () => {
+  render(<App />);
+  const nav = screen.getByRole("navigation", { name: "Hauptnavigation" });
+  expect(nav.querySelectorAll("button")).toHaveLength(4);
+  expect(screen.queryByRole("button", { name: "Coach" })).not.toBeInTheDocument();
+});
+
+it("warnt beim Verlassen eines geänderten Tagesplans einschließlich Browser-Zurück", async () => {
+  const fetchDefault = fetch.getMockImplementation();
+  const fullPlan = newDayPlan(today, { training_day: { template: { session: "Upper A" } } });
+  fetch.mockImplementation((url, options) => {
+    const path = String(url).replace(/.*\/api/, "");
+    if (path.startsWith("/daily-plans?")) return Promise.resolve({
+      ok: true, json: async () => ({ items: [fullPlan], revisions: { [today]: 3 } }),
+    });
+    if (path === `/daily-plans/${today}`) return Promise.resolve({
+      ok: true, json: async () => ({ plan: fullPlan, revision: 3 }),
+    });
+    if (path.startsWith("/training/dashboard")) return Promise.resolve({
+      ok: true, json: async () => ({ training_day: { template: { session: "Upper A" } } }),
+    });
+    return fetchDefault(url, options);
+  });
+  window.history.replaceState(null, "");
+  window.confirm.mockReturnValue(false);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Plan bearbeiten" }));
+  fireEvent.change(await screen.findByLabelText("Notiz zum Tag"), { target: { value: "Offen" } });
+  fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
+  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
+  expect(screen.getByLabelText("Notiz zum Tag")).toHaveValue("Offen");
+  fireEvent.popState(window, { state: { view: "home", depth: 0 } });
+  expect(screen.getByLabelText("Notiz zum Tag")).toHaveValue("Offen");
+  expect(window.history.state.view).toBe("plan-editor");
+  window.confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
+  expect(await screen.findByRole("heading", { name: "Plan" })).toBeInTheDocument();
+});
+
+async function openGym() {
+  render(<StrictMode><App /></StrictMode>);
+  tap("Erfassen");
+  fireEvent.click(await screen.findByRole("button", { name: "Gym" }));
+}
+
+it("speichert schnelle Saetze nacheinander in genau einen Eintrag", async () => {
+  await openGym();
+  tap("Satz fertig");
+  tap("Satz fertig");
+  await waitFor(() => expect(releasePost).toBeTruthy());
+  expect(writes.map(([m]) => m)).toEqual(["POST"]);
+  await act(async () => releasePost());
+  await screen.findByText("Gespeichert");
+  await waitFor(() => expect(writes.at(-1)[2].gym.sets.filter((s) => s.reps === 12)).toHaveLength(2));
+  expect(writes.filter(([m]) => m === "POST")).toHaveLength(1);
+  expect(stored).toHaveLength(1);
+  expect(stored[0].data.gym.done).toBe(true);
+
+  // Wieder oeffnen setzt beim naechsten offenen Satz fort
+  tap("Verlauf");
+  tap("Erfassen");
+  expect(await screen.findByText("2 von 3 Sätzen")).toBeInTheDocument();
+});
+
+it("zeigt einen Fehler, behaelt den Satz und speichert auf Wunsch erneut", async () => {
+  failWrites = true;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await openGym();
+  tap("Satz fertig");
+  expect(await screen.findByText(/Nicht gespeichert/)).toBeInTheDocument();
+  expect(screen.getByText("1 von 3 Sätzen")).toBeInTheDocument();
+  failWrites = false;
+  tap("Erneut speichern");
+  await waitFor(() => expect(releasePost).toBeTruthy());
+  await act(async () => releasePost());
+  expect(await screen.findByText("Gespeichert")).toBeInTheDocument();
+  expect(stored).toHaveLength(1);
+});
+
+it("bietet geplante Uebungen auch an, wenn morgens schon ohne Plan gespeichert wurde", async () => {
+  stored = [{ id: 7, date: today, data: { date: today, sleep_h: 8, gym: { done: false, session_type: "", sets: [] } } }];
+  await openGym();
+  expect(screen.getByRole("heading", { name: "Beinpresse" })).toBeInTheDocument();
+  tap("Satz fertig");
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0][0]).toBe("PUT");
+  expect(writes[0][2]).toMatchObject({ sleep_h: 8, gym: { session_type: "Lower B" } });
+});
+
+function openBackupExport() {
+  const createObjectURL = vi.fn(() => "blob:backup");
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+    createObjectURL,
+    revokeObjectURL: vi.fn(),
+  }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<App />);
+  tap("Konto und Daten");
+  tap("Daten und Import");
+  tap("Alle Einträge herunterladen");
+  return createObjectURL;
+}
+
+it("exportiert alle 205 Einträge über drei API-Seiten in ein Backup", async () => {
+  stored = Array.from({ length: 205 }, (_, i) => ({ id: i + 1, date: today, data: { date: today } }));
+  const createObjectURL = openBackupExport();
+
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+  const offsets = fetch.mock.calls
+    .map(([url]) => String(url).match(/\/actuals\?limit=100&offset=(\d+)$/)?.[1])
+    .filter((offset) => offset !== undefined);
+  expect(offsets).toEqual(["0", "100", "200"]);
+
+  const backup = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(JSON.parse(reader.result));
+    reader.onerror = reject;
+    reader.readAsText(createObjectURL.mock.calls[0][0]);
+  });
+  expect(backup.items).toEqual(stored);
+  expect(backup.pagination).toMatchObject({ total: 205, hasMore: false, nextOffset: null });
+});
+
+it("erstellt bei einem Fehler auf einer Folgeseite kein Teilbackup", async () => {
+  stored = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, date: today, data: { date: today } }));
+  const fetchPage = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => {
+    if (String(url).endsWith("/actuals?limit=100&offset=100")) {
+      return Promise.resolve({ ok: false, status: 500 });
+    }
+    return fetchPage(url, options);
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const createObjectURL = openBackupExport();
+
+  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
+    "Das Backup konnte nicht vollständig geladen werden. Bitte versuche es erneut.",
+  ));
+  expect(createObjectURL).not.toHaveBeenCalled();
+});
+
+it("speichert Eingaben von selbst und bleibt mit der Zurueck-Geste in der App", async () => {
+  window.history.replaceState(null, "");
+  stored = [{ id: 7, date: today, data: { date: today, sleep_h: 8 } }];
+  render(<StrictMode><App /></StrictMode>);
+  tap("Verlauf");
+  await screen.findByRole("heading", { name: "Verlauf" });
+  tap("Erfassen");
+  fireEvent.click(await screen.findByRole("button", { name: "müde" }));
+  expect(writes).toHaveLength(0);
+  await screen.findByText("Gespeichert", {}, { timeout: 3000 });
+  expect(writes).toHaveLength(1);
+  expect(stored[0].data).toMatchObject({ sleep_h: 8, morning_check: { energy: "müde" } });
+
+  act(() => window.history.back());
+  expect(await screen.findByRole("heading", { name: "Verlauf" })).toBeInTheDocument();
+});
+
+it("sichert offene Eingaben beim Schliessen und legt fuer unberuehrte Tage nichts an", async () => {
+  window.history.replaceState(null, "");
+  render(<App />);
+  const isHome = () => expect(screen.getByRole("button", { name: "Heute" })).toHaveAttribute("aria-current", "page");
+  tap("Erfassen");
+  fireEvent.click(await screen.findByRole("button", { name: "Schließen" }));
+  await waitFor(isHome);
+  expect(writes).toHaveLength(0);
+
+  tap("Erfassen");
+  fireEvent.click(await screen.findByRole("button", { name: "fit" }));
+  tap("Schließen");
+  await waitFor(() => expect(releasePost).toBeTruthy());
+  await act(async () => releasePost());
+  await waitFor(isHome);
+  expect(writes.map(([m]) => m)).toEqual(["POST"]);
+});

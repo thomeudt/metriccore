@@ -1,0 +1,89 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DailyPlan",
+  "description": "Ein detaillierter Trainings- und Ernährungsplan für einen einzelnen Tag.",
+  "type": "object",
+  "required": [
+    "version",
+    "date",
+    "status"
+  ],
+  "properties": {
+    "version": {
+      "description": "Die Version des Planschemas.",
+      "type": "string",
+      "const": "DAY_PLAN v1"
+    },
+    "date": {
+      "description": "Das Datum des Plans im Format YYYY-MM-DD.",
+      "type": "string",
+      "format": "date"
+    },
+    "status": {
+      "description": "Der Status des Plans.",
+      "type": "string",
+      "enum": ["proposed"]
+    },
+    "gym": {
+      "description": "Details zum geplanten Krafttraining.",
+      "type": "object",
+      "properties": {
+        "planned": { "type": "boolean" },
+        "start_time": { "type": "string", "format": "time" },
+        "session_type": { "type": "string" },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["exercise", "sets", "load"],
+            "properties": {
+              "exercise": { "type": "string" },
+              "sets": { "type": "string", "description": "z.B. '3x8-10'" },
+              "load": { "type": "string", "description": "z.B. '70kg' oder 'bodyweight'" },
+              "tempo": { "type": "string", "description": "z.B. '2-1-1'" },
+              "RIR": { "type": "string", "description": "z.B. '2-3'" },
+              "notes": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "ride": {
+      "description": "Details zur geplanten Radausfahrt.",
+      "type": "object",
+      "properties": {
+        "planned": { "type": "boolean" },
+        "window": { "type": "string", "description": "Zeitfenster, z.B. '18:30–20:00'" },
+        "type": { "type": "string", "description": "z.B. 'Z2', 'VO2'" },
+        "targets": {
+          "type": "object",
+          "properties": {
+            "duration_min": { "type": "integer" },
+            "NP_W": { "type": "string", "description": "Watt-Bereich, z.B. '160-170'" },
+            "cadence_rpm": { "type": "string", "description": "Umdrehungen pro Minute, z.B. '85-95'" },
+            "HR_drift_max_pct": { "type": "number" },
+            "RPE": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "nutrition": {
+      "description": "Ernährungsplanung rund um die Trainingseinheiten.",
+      "type": "object",
+      "properties": {
+        "pre_gym": { "type": "object" },
+        "pre_ride": { "type": "object" },
+        "on_ride": { "type": "object" }
+      }
+    },
+    "supps": {
+      "description": "Geplante Supplemente.",
+      "type": "object",
+      "additionalProperties": true
+    },
+    "plan_notes": {
+      "description": "Allgemeine Anmerkungen oder besondere Bedingungen für den Tag.",
+      "type": "string"
+    }
+  }
+}
