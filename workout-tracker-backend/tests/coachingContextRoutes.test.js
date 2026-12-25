@@ -172,6 +172,24 @@ test("omits progression when either comparable session has truncated sets", asyn
   expect(response.body.strength.recent_sessions[0]).toMatchObject({ completed_sets: 51, sets_truncated: true });
 });
 
+test("keeps personal exercise histories separate and does not compare shared definitions alone", async () => {
+  const sets = (a, b) => [
+    { exercise: "Row", exercise_id: "cable-row", personal_exercise_id: "machine-a", reps: a, load: 50 },
+    { exercise: "Row", exercise_id: "cable-row", personal_exercise_id: "machine-b", reps: b, load: 100 },
+    { exercise: "Press", exercise_id: "leg-press", reps: 8, load: 120 },
+  ];
+  await actual("a", "2026-03-15", { gym: { done: true, session_type: "Gym", sets: sets(9, 10) } });
+  await actual("a", "2026-03-14", { gym: { done: true, session_type: "Gym", sets: sets(8, 8) } });
+  const response = await get().expect(200);
+  expect(response.body.strength.recent_sessions[0].progression).toEqual([
+    expect.objectContaining({ exercise: "Row", personal_exercise_id: "machine-a", reps_delta: 1 }),
+    expect.objectContaining({ exercise: "Row", personal_exercise_id: "machine-b", reps_delta: 2 }),
+  ]);
+  expect(response.body.strength.weekly[0]).toMatchObject({
+    exercises: { Press: 2 }, exercise_counts_complete: false,
+  });
+});
+
 test("includes edited template goals, milestone targets and bounded strategy text", async () => {
   await run("CREATE TABLE user_settings(user_id TEXT PRIMARY KEY, plan_id TEXT)");
   await run("CREATE TABLE masterplan_versions(user_id TEXT, plan_id TEXT, version INTEGER, created_at TEXT, snapshot TEXT)");

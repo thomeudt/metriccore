@@ -9,7 +9,7 @@ const history = [{ id: 1, date: "2026-12-18", data: { date: "2026-12-18", gym: {
 let current;
 const record = (gym) => { current = gym; };
 
-function Harness({ sets, onState, onBack, restSince, onRestStart }) {
+function Harness({ sets, onState, onBack, restSince, onRestStart, getJson, postJson, putJson }) {
   const [gym, setGym] = useState({ done: false, sets });
   useEffect(() => onState(gym), [gym, onState]);
   useViewHistory("form", onBack ?? (() => {}));
@@ -22,6 +22,9 @@ function Harness({ sets, onState, onBack, restSince, onRestStart }) {
       onActualsChange={(_, __, patch, i) => setGym((g) => ({ ...g, sets: g.sets.map((s, k) => (k === i ? { ...s, ...patch } : s)) }))}
       restSince={restSince}
       onRestStart={onRestStart}
+      getJson={getJson}
+      postJson={postJson}
+      putJson={putJson}
     /></div>
   );
 }
@@ -44,6 +47,30 @@ it("schlaegt Planwerte vor, uebernimmt den vorherigen Satz und nimmt Saetze zuru
 
   fireEvent.click(screen.getByRole("button", { name: "Letzten Satz zurücknehmen" }));
   expect(current.sets[1]).toMatchObject({ reps: "", load: "" });
+});
+
+it("keeps distinct personal exercises separate and preserves identity when adding a set", () => {
+  const first = { ...open("Presse"), personal_exercise_id: "machine-a", exercise_id: "leg-press" };
+  const second = { ...open("Presse"), personal_exercise_id: "machine-b", exercise_id: "leg-press" };
+  const { container } = render(<Harness onState={record} sets={[first, second]} />);
+  expect(container.querySelectorAll(".logger-list li")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Satz für Presse hinzufügen" }));
+  expect(current.sets[1]).toMatchObject({ exercise: "Presse", personal_exercise_id: "machine-a", exercise_id: "leg-press" });
+  expect(current.sets[2].personal_exercise_id).toBe("machine-b");
+});
+
+it("uses the variant movement instead of the generic definition", async () => {
+  const set = { ...open("Latzug neutral"), exercise_id: "lat-pulldown", variant_id: "neutral-grip" };
+  const getJson = vi.fn().mockResolvedValue({ personal: [], catalog: { exercises: [{
+    id: "lat-pulldown", name: { de: "Latzug", en: "Lat Pulldown" }, aliases: [],
+    variants: [{ id: "neutral-grip", name: { de: "Latzug neutral", en: "Neutral Pulldown" },
+      aliases: [], visualization_id: "lat-pulldown-neutral-grip" }],
+  }] } });
+  render(<Harness onState={record} sets={[set]} getJson={getJson} />);
+  const trigger = await screen.findByRole("button", { name: /Bewegung für Latzug neutral/ });
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByRole("heading", { name: "Latzug neutral" })).toBeInTheDocument();
 });
 
 it("closes the movement view on browser back without losing a draft or changing the app view", async () => {

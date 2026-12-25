@@ -112,6 +112,19 @@ describe("API security regression tests", () => {
     expect(toOnly.body.items[0].id).toBe(first);
   });
 
+  test("round-trips a user-owned exercise identity in recorded actuals", async () => {
+    const user = "exercise-owner";
+    const exercise = (await request(app).post("/api/exercises/personal")
+      .set("X-Test-User", user).send({ name: "Meine Beinpresse", exercise_id: "leg-press" }).expect(201)).body.exercise;
+    const set = { exercise: exercise.name, personal_exercise_id: exercise.id,
+      exercise_id: exercise.exercise_id, reps: 8, load: 100 };
+    const created = (await request(app).post("/api/actuals").set("X-Test-User", user)
+      .send({ date: "2026-03-09", gym: { sets: [set] } }).expect(201)).body;
+    const saved = await request(app).get(`/api/actuals/${created.id}`).set("X-Test-User", user).expect(200);
+    expect(saved.body.item.data.gym.sets[0]).toMatchObject(set);
+    await request(app).get(`/api/actuals/${created.id}`).set("X-Test-User", "other-owner").expect(404);
+  });
+
   test("prevents duplicate creates and stale replacements without affecting another user", async () => {
     const date = "2026-03-10";
     const create = (user) => request(app).post("/api/actuals")

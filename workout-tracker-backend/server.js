@@ -35,6 +35,7 @@ const createStatsRouter  = require("./routes/statsRoutes");
 const createMeasurementsRouter = require("./routes/measurementsRoutes.js");
 const createPhotosRouter = require("./routes/photosRoutes.js");
 const createCheckinRouter = require("./routes/checkinRoutes.js");
+const createExerciseRegistryRouter = require("./routes/exerciseRegistryRoutes");
 const createRateLimiter = require("./services/rateLimiter");
 
 
@@ -116,6 +117,7 @@ function mountRouter(maybeFactoryOrRouter, mountPath) {
 app.use("/api/coach/masterplan", createMasterplanRouter(db));
 app.use("/api/training/masterplan", createMasterplanRouter(db));
 app.use("/api/daily-plans", createDailyPlanRouter(db));
+app.use("/api/exercises", createExerciseRegistryRouter(db, databaseReady));
 mountRouter(createTrainingRouter(db));
 mountRouter(createCoachingContextRouter(db));
 mountRouter(createNutritionRouter(db));

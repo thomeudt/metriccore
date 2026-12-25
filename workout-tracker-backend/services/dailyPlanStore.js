@@ -138,4 +138,4 @@ async function move(db, userId, date, destination, expected, targetExpected, swa
   });
 }
 
-module.exports = { all, initialize, save, remove, move };
+module.exports = { all, run, transaction, initialize, save, remove, move };

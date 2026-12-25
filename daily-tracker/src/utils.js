@@ -76,6 +76,8 @@ export const initializeActualsFromPlan = (plan) => {
           actuals.gym.sets.push({
             // Originale Plan-Daten
             exercise: target.exercise,
+            ...Object.fromEntries(["exercise_id", "variant_id", "personal_exercise_id"]
+              .filter((key) => target[key] != null).map((key) => [key, target[key]])),
             planned_reps: repsString, // Speichert den vollen String, z.B. "8-10"
             planned_load: target.load || "N/A",
 

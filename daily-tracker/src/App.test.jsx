@@ -58,6 +58,7 @@ beforeEach(() => {
     }
     if (path.startsWith("/daily-plans")) return json({ plan });
     if (path.startsWith("/weight")) return json({ points: [] });
+    if (path === "/exercises") return json({ catalog: { exercises: [] }, personal: [] });
     return json({});
   }));
 });
@@ -115,6 +116,7 @@ async function openGym() {
 
 it("speichert schnelle Saetze nacheinander in genau einen Eintrag", async () => {
   await openGym();
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(url, window.location.origin).pathname === "/api/exercises")).toBe(true));
   tap("Satz fertig");
   tap("Satz fertig");
   await waitFor(() => expect(releasePost).toBeTruthy());

@@ -32,6 +32,9 @@ function DailyActualsForm({
   saveState,
   saveError,
   onSetSaved,
+  getJson,
+  postJson,
+  putJson,
 }) {
   const [localTab, setLocalTab] = useState("morning");
   const [restSince, setRestSince] = useState(null);
@@ -86,7 +89,7 @@ function DailyActualsForm({
       ) : null}
 
       {tab === "gym" ? (
-        <GymSection gym={dailyActuals.gym} date={isoDate} history={history} onNestedChange={onNestedChange} onActualsChange={onActualsChange} onSetSaved={onSetSaved} onClose={onClose} restSince={restSince} onRestStart={() => setRestSince(Date.now())} />
+        <GymSection gym={dailyActuals.gym} date={isoDate} history={history} onNestedChange={onNestedChange} onActualsChange={onActualsChange} onSetSaved={onSetSaved} onClose={onClose} restSince={restSince} onRestStart={() => setRestSince(Date.now())} getJson={getJson} postJson={postJson} putJson={putJson} />
       ) : null}
 
       {tab === "ride" ? <RideSection ride={dailyActuals.ride} onNestedChange={onNestedChange} /> : null}
