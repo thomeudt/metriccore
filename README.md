@@ -1,5 +1,7 @@
 # MetricCore
 
+[![CI](https://github.com/thomeudt/metriccore/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/thomeudt/metriccore/actions/workflows/ci.yml?query=branch%3Amain)
+
 MetricCore is licensed under the [MIT License](LICENSE). See
 [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), and the
 [Code of Conduct](CODE_OF_CONDUCT.md). The bundled Inter Tight fonts retain
