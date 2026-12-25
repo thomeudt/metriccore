@@ -49,6 +49,35 @@ describe("API security regression tests", () => {
     await promisify(db.close.bind(db))();
   });
 
+  test("rejects new legacy actuals on or after the configured cutover", async () => {
+    const oldFlag = process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+    const oldCutover = process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = "true";
+    process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "2026-07-01";
+    try {
+      await request(app).get("/api/session-policy").set("X-Test-User", "cutover-owner")
+        .expect(200, { cutover_date: "2026-07-01", default_format: "v1" });
+      await request(app).post("/api/actuals").set("X-Test-User", "cutover-owner")
+        .send({ date: "2026-07-01" }).expect(409)
+        .expect(({ body }) => expect(body.code).toBe("SESSION_V2_REQUIRED"));
+      await request(app).patch("/api/actuals/by-date/2026-07-02").set("X-Test-User", "cutover-owner")
+        .set("If-Match", '"0"').send({ changes: {} }).expect(409)
+        .expect(({ body }) => expect(body.code).toBe("SESSION_V2_REQUIRED"));
+      await request(app).post("/api/actuals/import").set("X-Test-User", "cutover-owner")
+        .send({ mode: "merge", items: [{ date: "2026-07-03" }], preview: true }).expect(409)
+        .expect(({ body }) => expect(body.code).toBe("SESSION_V2_REQUIRED"));
+      await request(app).post("/api/actuals/import").set("X-Test-User", "cutover-owner")
+        .send({ mode: "merge", items: [{ date: "not-a-date" }], preview: true }).expect(400);
+      await request(app).post("/api/actuals").set("X-Test-User", "cutover-owner")
+        .send({ date: "2026-06-30" }).expect(201);
+    } finally {
+      if (oldFlag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+      else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = oldFlag;
+      if (oldCutover === undefined) delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+      else process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = oldCutover;
+    }
+  });
+
   test("imports a backup from a former account into the signed-in account", async () => {
     const body = {
       mode: "merge",
@@ -141,8 +170,8 @@ describe("API security regression tests", () => {
     await request(app).get("/api/uploads/photos/owner/2025-01-01/front.png").expect(404);
   });
 
-  test("does not expose the experimental session API by default", async () => {
-    await request(app).get("/api/v2/sessions/capabilities").set("X-Test-User", "owner").expect(404);
+  test("requires authentication for session capabilities", async () => {
+    await request(app).get("/api/v2/sessions/capabilities").expect(401);
   });
 
   test("filters actuals before pagination and isolates single-entry reads", async () => {
@@ -608,6 +637,8 @@ test("concurrent appends with the same revision conflict across SQLite connectio
   second.configure("busyTimeout", 5000);
   try {
     await promisify(first.run.bind(first))("CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT, date TEXT, data TEXT)");
+    await promisify(first.exec.bind(first))(`CREATE TABLE session_installation_policy (id INTEGER PRIMARY KEY, default_format TEXT);
+      INSERT INTO session_installation_policy VALUES (1, 'v1');`);
     await initializeActualRevisions(first);
     const updates = Array.from({ length: 10 }, (_, index) =>
       patchDay(index % 2 ? first : second, "synthetic", "2026-07-10",

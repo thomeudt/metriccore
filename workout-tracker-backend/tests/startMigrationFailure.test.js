@@ -20,7 +20,7 @@ test("server rejects requests when the chat migration cannot run", async () => {
     require("../server");
     await request(app).get("/api/me").expect(503, { error: "Database migration failed" });
     expect(log).toHaveBeenCalledWith(
-      "[DB] Coach chat migration failed:",
+      "[DB] Initialization failed:",
       expect.stringContaining("other_data references"),
     );
   } finally {

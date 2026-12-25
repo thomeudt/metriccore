@@ -3,6 +3,7 @@ const { planRules, validateChanged } = require("./domainValidation");
 const { assertNoMisfiled } = require("./sessionVersionGuard");
 const { assertPlanUnknownFields, applyTargetOperations } = require("./planUnknownFields");
 const { dayPlanJsonSchema } = require("../schemas/dayPlanSchema");
+const { assertNewDayFormat } = require("./sessionCutover");
 
 const queues = new WeakMap();
 
@@ -133,6 +134,7 @@ async function save(db, userId, plan, expected, targetOperations) {
     await assertLegacyWritable(conn, userId, [plan.date]);
     const row = await rowFor(conn, userId, plan.date);
     checkRevision(row, expected);
+    if (!row) await assertNewDayFormat(conn, plan.date, "legacy");
     let previous;
     if (row) {
       try { previous = JSON.parse(row.data); }

@@ -10,6 +10,7 @@ const { assertRetainedFields } = require("./retainedFields");
 const { ensureActualRevisions } = require("./actualRevisions");
 const { randomUUID } = require("node:crypto");
 const { assertNoExternalWrite } = require("./sessionExternalGuard");
+const { assertNewDayFormat } = require("./sessionCutover");
 
 const definitions = new Map(catalog.exercises.map((exercise) => [exercise.id, exercise]));
 const v2ActualRules = Object.fromEntries(Object.entries(actualRules).flatMap(([path, max]) =>
@@ -790,6 +791,7 @@ async function importActivity(db, userId, date, session) {
     [userId, provider, accountId, externalId]);
     if (reference) throw failure(409, "Provider activity is already linked to a session.");
     const current = await get(conn, userId, "actual", date);
+    if (!current.day) await assertNewDayFormat(conn, date, "v2");
     const day = current.day
       ? { ...current.day, sessions: [...current.day.sessions, session] }
       : candidate;

@@ -3,6 +3,7 @@ const { actualRules, validateChanged } = require("./domainValidation");
 const { assertLegacyDocument } = require("./sessionVersionGuard");
 const { transaction } = require("./dailyPlanStore");
 const { assertPatchArraysPreserved } = require("./retainedFields");
+const { assertNewDayFormat } = require("./sessionCutover");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const forbidden = new Set(["__proto__", "prototype", "constructor"]);
@@ -79,6 +80,7 @@ async function patchDay(db, userId, date, changes, append, expected) {
     if ((row ? version(row) : "0") !== expected) {
       throw failure(409, "Training entry changed; reload it before updating.");
     }
+    if (!row) await assertNewDayFormat(conn, date, "legacy");
     let old = { date };
     if (row) {
       try { old = JSON.parse(row.data); }

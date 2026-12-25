@@ -10,8 +10,10 @@ jest.mock("../config/auth", () => ({
 }));
 const createRouter = require("../routes/coachingContextRoutes");
 
-let db, app, run, all;
+let db, app, run, all, previousCutover, previousV2Flag;
 beforeEach(async () => {
+  previousCutover = process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+  previousV2Flag = process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
   db = new sqlite3.Database(":memory:");
   run = promisify(db.run.bind(db));
   all = promisify(db.all.bind(db));
@@ -19,13 +21,21 @@ beforeEach(async () => {
   app = express();
   app.use(createRouter(db, () => new Date("2026-03-15T12:00:00Z")));
 });
-afterEach(async () => promisify(db.close.bind(db))());
+afterEach(async () => {
+  if (previousCutover === undefined) delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+  else process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = previousCutover;
+  if (previousV2Flag === undefined) delete process.env.METRICCORE_SESSION_V2_EXPERIMENTAL;
+  else process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = previousV2Flag;
+  await promisify(db.close.bind(db))();
+});
 const get = (user = "a") => request(app).get("/api/training/coaching-context")
   .query({ date: "2026-03-15", history_days: "28", planning_days: "7" }).set("X-Test-User", user);
 const actual = (user, date, data) => run("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)",
   [user, date, JSON.stringify({ date, ...data })]);
 
 test("combines v2 sessions with legacy data using only explicit session links", async () => {
+  process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "2026-03-14";
+  process.env.METRICCORE_SESSION_V2_EXPERIMENTAL = "true";
   await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)");
   const plan = { version: "DAY_PLAN v2", date: "2026-03-15", status: "planned", sessions: [
     { session_id: "one", sport: "cycling", objective: "Endurance", exercises: [
@@ -43,7 +53,8 @@ test("combines v2 sessions with legacy data using only explicit session links", 
     ] };
   await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "plan", plan.date, JSON.stringify(plan), 3]);
   await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "actual", actualDay.date, JSON.stringify(actualDay), 4]);
-  await actual("a", "2026-03-13", { sleep_h: 6 });
+  await actual("a", "2026-03-13", { sleep_h: 6,
+    gym: { done: true, session_type: "Upper", sets: [{ exercise: "Squat", reps: 6, load: 60 }] } });
   const response = await get().expect(200);
   expect(response.body.readiness).toMatchObject({
     sleep_h: { value: 8, date: actualDay.date }, weight_kg: { value: 75, source: "session_v2" },
@@ -57,7 +68,8 @@ test("combines v2 sessions with legacy data using only explicit session links", 
     { session_id: "two", linked_actuals: [{ date: actualDay.date, session_id: "a1" }] },
   ]);
   expect(response.body.planning.actual_sessions_v2).toHaveLength(2);
-  expect(response.body.strength.recent_sessions).toEqual([]);
+  expect(response.body.strength.legacy_aggregates_only).toBe(true);
+  expect(response.body.strength.recent_sessions).toEqual([expect.objectContaining({ date: "2026-03-13" })]);
   expect(response.body.strength.v2_sessions.map((session) => session.session_id)).toEqual(["a2"]);
   expect(response.body.cycling.manual_observations).toEqual([]);
   expect(response.body.cycling.v2_sessions.map((session) => session.session_id)).toEqual(["a1"]);
@@ -66,7 +78,7 @@ test("combines v2 sessions with legacy data using only explicit session links", 
     expect.objectContaining({ session_id: "a1", field: "NP_W" }),
     expect.objectContaining({ session_id: "a1", field: "conflicting_drift_values" }),
   ]));
-  expect(response.body.planning.mixed_training_summary.week).toMatchObject({ rides: 1, strength_sessions: 1 });
+  expect(response.body.planning.mixed_training_summary.week).toMatchObject({ rides: 1, strength_sessions: 2 });
   expect(response.body.planning.mixed_training_summary).toMatchObject({
     week: { incomplete: false }, month: { incomplete: true, coverage_from: "2026-02-16" },
   });

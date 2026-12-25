@@ -96,6 +96,10 @@ if (process.env.EXPECT_SESSION_V2) {
   ] };
   assert.equal((await first.sessionCapabilities()).import_idempotency, true);
   assert.equal((await first.sessionCapabilities()).write_access, "experimental");
+  assert.equal((await first.sessionCapabilities()).cutover_date, "2090-01-01");
+  assert.equal((await first.sessionCapabilities()).default_format, "v1");
+  await assert.rejects(write(first, "contract-user-a", "2090-01-05", { sleep_h: 8 }, "0"), /v2|stichtag|cutover/i);
+  await assert.rejects(first.saveSessionDay("plans", { ...v2Plan, date: "2089-12-31" }, 0), /v1|stichtag|cutover/i);
   await assert.rejects(client("contract-user-a").saveSessionDay("plans", v2Plan, 0), /not approved/i);
   assert.equal((await first.sessionDay("plans", day)).revision, 0);
   const v2Saved = await first.saveSessionDay("plans", v2Plan, 0);
@@ -108,6 +112,12 @@ if (process.env.EXPECT_SESSION_V2) {
   assert.equal((await first.importSession(day, session)).imported, true);
   assert.equal((await first.importSession(day, session)).imported, false);
   assert.equal((await first.sessionDay("actuals", day)).day.sessions[0].planned_session_id, "one");
+  const strengthDay = "2090-01-04";
+  const strength = { version: "DAILY_ACTUALS v2", date: strengthDay, sessions: [
+    { session_id: "strength", sport: "strength", sets: [{ set_id: "set-1", recorded_name: "Presse", reps: 8 }] },
+  ] };
+  await first.saveSessionDay("actuals", strength, 0);
+  assert.equal((await first.sessionDay("actuals", strengthDay)).day.sessions[0].sets[0].reps, 8);
   const timeline = await first.sessionTimeline("actual", date, day, 100, 0);
   assert(timeline.items.some((item) => item.source === "legacy" && item.date === date));
   assert(timeline.items.some((item) => item.source === "v2" && item.data.sessions[0].session_id === "actual"));

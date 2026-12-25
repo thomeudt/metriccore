@@ -57,6 +57,26 @@ it("shows mixed weeks, loads all pages and opens the correct editor", async () =
     "/v2/sessions/timeline?kind=plan&from=2026-03-02&to=2026-03-08&limit=100&offset=1");
 });
 
+it("shows a v1 plan and a v2 actual on the same day", async () => {
+  const oldPlan = { ...legacyPlan, date, data: { gym: { planned: true, session_type: "Upper",
+    targets: [{ exercise: "Presse", sets: "3x8", load: "40 kg" }] } } };
+  const getJson = vi.fn(async (path) => {
+    const kind = new URLSearchParams(path.split("?")[1]).get("kind");
+    return page(kind, kind === "plan" ? [oldPlan] : [actual], 0, 1, null);
+  });
+  const onOpenDailyPlan = vi.fn();
+  const onStartEntry = vi.fn();
+  render(<SessionWeek getJson={getJson} date={date} onOpenDailyPlan={onOpenDailyPlan}
+    onStartEntry={onStartEntry} onOpenHistory={vi.fn()} />);
+  const day = (await screen.findByRole("heading", { name: `${date} · Heute` })).closest("section");
+  expect(within(day).getByText("Presse · 3x8 · 40 kg")).toBeInTheDocument();
+  expect(within(day).getByText("Erfasst")).toBeInTheDocument();
+  fireEvent.click(within(day).getByRole("button", { name: `Tagesplan für ${date} öffnen` }));
+  fireEvent.click(within(day).getByRole("button", { name: `Training für ${date} erfassen` }));
+  expect(onOpenDailyPlan).toHaveBeenCalledWith(date);
+  expect(onStartEntry).toHaveBeenCalledWith(date);
+});
+
 it("does not display empty days when the week cannot be loaded", async () => {
   const getJson = vi.fn().mockRejectedValue(new Error("offline"));
   render(<SessionWeek getJson={getJson} date={date} onOpenV2={vi.fn()} onOpenHistory={vi.fn()} />);

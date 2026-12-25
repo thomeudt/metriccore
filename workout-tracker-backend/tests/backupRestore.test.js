@@ -94,6 +94,8 @@ test("restores v2 identities, idempotency and legacy write guards from a WAL bac
     const restoredRun = promisify(restoredDb.run.bind(restoredDb));
     const restoredAll = promisify(restoredDb.all.bind(restoredDb));
     expect(await restoredAll("PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }]);
+    expect(await restoredAll("SELECT default_format FROM session_installation_policy WHERE id = 1"))
+      .toEqual([{ default_format: "v2" }]);
     expect((await sessions.get(restoredDb, "user", "actual", day)).day).toEqual(imported.day);
     expect((await sessions.importActivity(restoredDb, "user", day, activity)).imported).toBe(false);
     await expect(restoredRun("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["user", day, "{}"]))

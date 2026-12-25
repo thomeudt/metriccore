@@ -17,10 +17,19 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
 | Dashboard, history and statistics | Supported with explicit ambiguity limits | [Week](../daily-tracker/src/views/SessionWeek.jsx) and [timeline](../daily-tracker/src/views/SessionTimeline.jsx) display both formats and separate sessions. Mixed weight, nutrition and 7/30-day training summaries use user-scoped snapshots and reject ambiguous same-day actuals. Legacy zero placeholders are unknown in mixed nutrition and ride metrics; explicit v2 zero remains a value. The existing muscle-group approximation uses legacy names and, for v2, explicit catalog IDs and coarse current catalog muscle groups; unrecognized identities are reported and some fine-grained groups remain unavailable. Timeline pagination is not a cross-request snapshot. |
 | Coaching context | Supported with explicit ambiguity limits | [Coaching context](../workout-tracker-backend/services/coachingContext.js) reads both formats, excludes ambiguous actual dates, and reports multiple v2 sessions, explicit plan/actual and provider identities, known observations and mixed training summaries. Legacy strength progression remains separate from v2; historical actuals remain excluded. MCP composition and cross-repository behavior have isolated synthetic coverage. |
 | MCP and approval app | Supported in worktrees; review pending | Versioned read, save, import, link, move and workout lifecycle tools exist. The v2 plan approval card displays the complete old and proposed plans and saves only after confirmation. The backend advertises experimental writes per operation; MCP blocks those by default and fails closed when a capability or version is absent. Its explicit test-only opt-in is not production approval. |
-| Import, export, backup and restore | Partial | Session export includes v1/v2 day data but explicitly is **not a restorable backup**. Legacy imports use a revision-checked preview and cannot replace v2 actuals. [Backup/restore guidance](identity-and-integrations-rollout.md) and isolated tests exist, but a full v2 restore rehearsal and migration tool are still required. |
+| Import, export, backup and restore | Partial | Session export includes v1/v2 day data but explicitly is **not a restorable backup**. Legacy imports use a revision-checked preview and cannot replace v2 actuals. The operator confirms nightly VM backups and successful restoration; create an additional manual backup immediately before v2 activation. |
 
 ## Integrity and compatibility limits
 
+- `METRICCORE_SESSION_V2_CUTOVER_DATE` is an inclusive training-day date.
+  At initial startup an installation with v1 days defaults to v1 when no date
+  is configured; an installation without v1 days defaults to v2. This
+  installation default is persisted. An invalid date fails closed. The
+  authenticated session policy and v2 capabilities report the same values.
+  Existing v1 and v2 days retain their format and remain editable when the
+  date changes or is removed. Explicit local plan moves preserve their format.
+- Do not activate the cutover until MCP plan, set-recording and workout
+  workflows and cross-version strength progression have been verified.
 - V1 and v2 remain separate; reads do not convert either format. V1 operations
   fail closed for conflicting v2 data. Known v2 version markers in legacy
   tables also cause explicit conflicts rather than a legacy interpretation.
@@ -55,7 +64,7 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
   a complete old-binary compatibility layer. Older applications may serve
   incomplete reads. The isolated rollback-gate rehearsal and required
   maintenance-mode procedure are documented in
-  [session-model-proposal.md](session-model-proposal.md#compatibility-migration-and-rollback).
+  [session-model-proposal.md](session-model-proposal.md#compatibility-cutover-and-rollback).
 - A locally linked Intervals event is protected from legacy Planner and
   direct provider write paths: conflicting changes now return HTTP 409. Legacy
   deletes perform a provider read before deletion. External writes are guarded
@@ -85,6 +94,7 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
   detect activity in other processes. The v2 editor shows this warning and
   reports the outcome as unknown. Do not retry blindly. MCP lifecycle tools
   in the worktree follow the same limits.
-- Full restore with uploads, keys, identities, provider associations and
-  idempotency records, plus a migration dry run and isolated restore rehearsal,
-  remain release blockers. No production data was accessed for this assessment.
+- The operator confirms that deployment restoration is covered by nightly VM
+  backups and has worked. Create an additional manual backup immediately before
+  v2 activation. Restoring that backup after activation loses all subsequent
+  entries. No production data was accessed for this assessment.
