@@ -91,12 +91,12 @@ describe("per-user encrypted Intervals.icu integration", () => {
       .expect(200).expect(({ body }) => expect(body.connected).toBe(false));
   });
 
-  test("uses each user's saved workout type for event creation and redacts provider secrets", async () => {
+  test.each(["WORKOUT", "NOTE"])("creates an Intervals event with the %s category and ZWO file", async (workoutType) => {
     await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
       .send({
         athleteId: "athlete-1",
         apiKey: "secret-api-key",
-        workoutType: "RACE",
+        workoutType,
       }).expect(200);
     fetchImpl.mockResolvedValue({
       ok: true,
@@ -110,9 +110,41 @@ describe("per-user encrypted Intervals.icu integration", () => {
       .expect(200);
     expect(response.body).toEqual({ id: 77 });
     const [url, options] = fetchImpl.mock.calls[0];
-    expect(url).toBe("https://intervals.icu/api/v1/athlete/athlete-1/events");
-    expect(JSON.parse(options.body)).toMatchObject({ type: "RACE", uid: "workout-77" });
+    expect(url).toBe("https://intervals.icu/api/v1/athlete/athlete-1/events?upsertOnUid=false");
+    expect(JSON.parse(options.body)).toEqual({
+      uid: "workout-77",
+      start_date_local: "2026-12-24T00:00:00",
+      name: "Test",
+      category: workoutType,
+      type: "Ride",
+      filename: "workout.zwo",
+      file_contents: "<workout/>",
+    });
     expect(JSON.stringify(response.body)).not.toContain("secret-api-key");
+  });
+
+  test.each(["RACE", "OTHER"])("rejects ambiguous %s category without making an upstream request", async (workoutType) => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "secret-api-key", workoutType }).expect(200);
+    await request(app).post("/api/integrations/intervals/events")
+      .set("X-Test-User", "owner")
+      .send({ uid: "workout-77", date: "2026-12-24", name: "Test", zwo_xml: "<workout/>" })
+      .expect(400)
+      .expect(({ body }) => expect(body.error).toContain("cannot be mapped"));
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  test("reports the upstream status without exposing the provider response", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "secret-api-key" }).expect(200);
+    fetchImpl.mockResolvedValue({ ok: false, status: 422 });
+    await request(app).post("/api/integrations/intervals/events")
+      .set("X-Test-User", "owner")
+      .send({ uid: "workout-77", date: "2026-12-24", name: "Test", zwo_xml: "<workout/>" })
+      .expect(502)
+      .expect(({ body }) => expect(body).toEqual({
+        error: "Intervals.icu request failed", upstream_status: 422,
+      }));
   });
 
   test("rejects malformed ids, dates, query parameters, and bodies before contacting Intervals", async () => {

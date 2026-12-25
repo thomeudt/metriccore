@@ -212,6 +212,10 @@ rest and never returned. Its fixed-host proxy and the per-user planner routes
 are described in OpenAPI. `POST /api/integrations/intervals/test` checks saved
 credentials, and `DELETE` removes them. Configure
 `METRICCORE_INTEGRATION_ENCRYPTION_KEY` before enabling credential storage.
+Scheduling ZWO files supports the `WORKOUT` and `NOTE` event types; `RACE` and
+`OTHER` must be changed before scheduling because they do not map directly to
+Intervals.icu categories. Uploads do not upsert by UID, so check the calendar
+before retrying an upload whose result is uncertain.
 
 See [identity and integrations rollout](docs/identity-and-integrations-rollout.md)
 for the staged deployment, account-linking boundaries, backup guidance, and

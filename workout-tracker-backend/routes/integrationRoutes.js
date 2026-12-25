@@ -103,7 +103,9 @@ function createIntegrationRouter(db, {
   async function proxy(req, res, config, path, options, shape) {
     try {
       const response = await requestIntervals(config, path, options);
-      if (!response.ok) return res.status(502).json({ error: "Intervals.icu request failed" });
+      if (!response.ok) {
+        return res.status(502).json({ error: "Intervals.icu request failed", upstream_status: response.status });
+      }
       const payload = await readJson(response);
       const shaped = shape(payload);
       if (!shaped) return res.status(502).json({ error: "Intervals.icu returned an invalid response" });
@@ -278,9 +280,23 @@ function createIntegrationRouter(db, {
     } catch {
       return res.status(500).json({ error: "Could not load Intervals.icu settings" });
     }
+    if (!["WORKOUT", "NOTE"].includes(config.workoutType)) {
+      return res.status(400).json({
+        error: "The configured event type cannot be mapped to an Intervals.icu category; choose Workout or Note",
+      });
+    }
     return proxy(req, res, config, `/athlete/${encodeURIComponent(config.athleteId)}/events`, {
       method: "POST",
-      body: { ...body, type: config.workoutType },
+      query: { upsertOnUid: false },
+      body: {
+        uid: body.uid,
+        start_date_local: `${body.date}T00:00:00`,
+        name: body.name,
+        category: config.workoutType,
+        type: "Ride",
+        filename: "workout.zwo",
+        file_contents: body.zwo_xml,
+      },
     }, (event) => {
       const id = Number(event?.id);
       return Number.isSafeInteger(id) && id > 0 ? { id } : null;

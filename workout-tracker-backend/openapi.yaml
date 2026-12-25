@@ -325,6 +325,11 @@ paths:
     post:
       operationId: createIntervalsEvent
       summary: Schedule an event using this user's configured workout type
+      description: >
+        Sends the ZWO file as a cycling event. WORKOUT and NOTE are supported;
+        RACE and OTHER must be changed in integration settings before scheduling.
+        This creates an event without upserting by UID; check the calendar before
+        retrying an upload with an uncertain outcome.
       x-required-scope: intervals:write
       requestBody:
         required: true
