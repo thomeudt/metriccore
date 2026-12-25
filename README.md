@@ -128,7 +128,7 @@ Auth / access control:
 - `ALLOWED_GOOGLE_EMAILS` - optional allowlist (comma-separated), e.g. `a@b.com,c@d.com`
 - `ALLOW_ALL_IN_DEV` - set to `1` to bypass the allowlist in dev (token still must be valid)
 - `GOOGLE_AUTH_ENABLED` - set to `false` to disable the existing Google bearer-token path (default: enabled for transition)
-- `METRICCORE_OIDC_ISSUER` - exact OIDC issuer URI used for discovery and token `iss` validation
+- `METRICCORE_OIDC_ISSUER` - exact OIDC issuer URI used for discovery and token `iss` validation; the discovered JWKS URI must use the same origin
 - `METRICCORE_OIDC_AUDIENCE` - exact MetricCore resource URI; the access token `aud` must contain this value
 - `METRICCORE_OIDC_DIAGNOSTICS` - set to `true` temporarily to log fixed access-token rejection categories without tokens or claims; omit or set `false` after troubleshooting
 - `OIDC_ALLOWED_GROUPS` - comma-separated exact group names; the signed token must contain at least one in its `groups` claim

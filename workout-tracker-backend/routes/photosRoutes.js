@@ -30,15 +30,16 @@ async function resolveStoredPhoto(root, { path: storedPath, user_id: userId, dat
   const legacyMatch = /^([A-Za-z0-9_-]+)\/(\d{4}-\d{2}-\d{2})\/(front|side|back|lat)\.(jpg|png)$/.exec(relativePath);
   const safeRelativePath = currentMatch
     ? `${currentMatch[1]}${currentMatch[2] ? `.${currentMatch[2]}` : ""}`
-    : legacyMatch && legacyMatch[1] === userId && validDate(legacyMatch[2]) && photoKinds.has(legacyMatch[3])
+    : legacyMatch && legacyMatch[1] === userId && legacyMatch[2] === date &&
+        legacyMatch[3] === kind && validDate(legacyMatch[2]) && photoKinds.has(legacyMatch[3])
       ? path.join(legacyMatch[1], legacyMatch[2], `${legacyMatch[3]}.${legacyMatch[4]}`)
       : null;
   if (!safeRelativePath) return null;
   const filename = path.resolve(root, safeRelativePath);
-  const relative = path.relative(root, filename);
-  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  if (!filename.startsWith(root + path.sep)) return null;
   try {
     const [realRoot, realFile] = await Promise.all([fs.realpath(root), fs.realpath(filename)]);
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
     return realFile === path.resolve(realRoot, safeRelativePath) ? realFile : null;
   } catch (error) {
     if (error.code === "ENOENT") return null;
@@ -46,8 +47,10 @@ async function resolveStoredPhoto(root, { path: storedPath, user_id: userId, dat
   }
 }
 
-async function imageMime(filename) {
-  const file = await fs.open(filename, "r");
+async function imageMime(root, filename) {
+  const resolved = path.resolve(filename);
+  if (!resolved.startsWith(root + path.sep)) throw new Error("Photo path is outside the upload directory");
+  const file = await fs.open(resolved, "r");
   try {
     const header = Buffer.alloc(pngHeader.length);
     const { bytesRead } = await file.read(header, 0, header.length, 0);
@@ -59,9 +62,11 @@ async function imageMime(filename) {
   }
 }
 
-async function removeFile(filename) {
+async function removeFile(root, filename) {
   if (filename) {
-    await fs.rm(filename, { force: true }).catch((error) => {
+    const resolved = path.resolve(filename);
+    if (!resolved.startsWith(root + path.sep)) throw new Error("Photo path is outside the upload directory");
+    await fs.rm(resolved, { force: true }).catch((error) => {
       console.error("Could not remove photo file:", error.code);
     });
   }
@@ -120,7 +125,8 @@ module.exports = function createPhotosRouter(
     ]);
     const filename = row && await resolveStoredPhoto(root, row);
     if (!filename) return res.sendStatus(404);
-    const mime = await imageMime(filename).catch((error) => {
+    const realRoot = await fs.realpath(root);
+    const mime = await imageMime(realRoot, filename).catch((error) => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
@@ -133,15 +139,20 @@ module.exports = function createPhotosRouter(
   });
 
   router.post("/api/photos/upload", authenticate, upload.single("photo"), async (req, res) => {
-    const tmpPath = req.file?.path;
+    let tmpPath;
     let finalPath;
     try {
+      if (req.file?.path) {
+        const candidate = path.resolve(req.file.path);
+        if (!candidate.startsWith(tmpDir + path.sep)) throw new Error("Temporary photo path is invalid");
+        tmpPath = candidate;
+      }
       const { date, kind, redacted } = req.body || {};
       if (!validDate(date)) return res.status(400).json({ error: "Valid date required (YYYY-MM-DD)" });
       if (!photoKinds.has(kind)) return res.status(400).json({ error: "Invalid photo kind" });
       if (redacted !== "1") return res.status(400).json({ error: "Only redacted photos are accepted" });
       if (!tmpPath) return res.status(400).json({ error: "Photo file required" });
-      const mime = await imageMime(tmpPath);
+      const mime = await imageMime(tmpDir, tmpPath);
       if (!mime || mime !== req.file.mimetype) {
         return res.status(415).json({ error: "Expected a JPEG or PNG image" });
       }
@@ -155,7 +166,7 @@ module.exports = function createPhotosRouter(
         userId, date, kind,
       ]);
       const targetPath = path.resolve(root, filename);
-      if (path.dirname(targetPath) !== root) throw new Error("Generated photo path is invalid");
+      if (!targetPath.startsWith(root + path.sep)) throw new Error("Generated photo path is invalid");
       await fs.rename(tmpPath, targetPath);
       finalPath = targetPath;
       // The old path acts as a compare-and-swap when two uploads replace the same photo.
@@ -176,14 +187,15 @@ module.exports = function createPhotosRouter(
       if (!saved) return res.status(409).json({ error: "Photo changed during upload. Please try again." });
       finalPath = undefined;
       if (previous) {
+        const realRoot = await fs.realpath(root);
         await resolveStoredPhoto(root, { ...previous, user_id: userId, date, kind })
-          .then(removeFile)
+          .then((previousPath) => removeFile(realRoot, previousPath))
           .catch((error) => console.error("Could not resolve previous photo:", error.code));
       }
       res.json({ ok: true, path: photoContentPath(saved.id) });
     } finally {
-      await removeFile(tmpPath);
-      await removeFile(finalPath);
+      await removeFile(tmpDir, tmpPath);
+      await removeFile(root, finalPath);
     }
   });
 

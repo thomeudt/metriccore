@@ -103,4 +103,48 @@ describe("photosRoutes", () => {
     );
     await request(app).get("/api/photos/1/content").set("X-Test-User", "owner").expect(200);
   });
+
+  test.each([
+    "uploads/photos/../../outside.png",
+    "uploads/photos/owner/2025-01-02/front.png",
+    "uploads/photos/owner/2025-01-01/side.png",
+    "uploads/photos/other/2025-01-01/front.png",
+  ])("rejects an invalid or mismatched stored path: %s", async (storedPath) => {
+    await promisify(db.run.bind(db))(
+      "INSERT INTO photos (user_id, date, kind, path, redacted) VALUES (?, ?, ?, ?, 1)",
+      ["owner", date, "front", storedPath],
+    );
+    await request(app).get("/api/photos/1/content").set("X-Test-User", "owner").expect(404);
+  });
+
+  test("does not read or delete a symlink target outside the photo directory", async () => {
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "repify-outside-"));
+    try {
+      const outside = path.join(outsideDir, "photo.png");
+      const filename = "12345678-1234-1234-1234-123456789abc.png";
+      await fs.writeFile(outside, png);
+      await fs.symlink(outside, path.join(root, filename));
+      await promisify(db.run.bind(db))(
+        "INSERT INTO photos (user_id, date, kind, path, redacted) VALUES (?, ?, ?, ?, 1)",
+        ["owner", date, "front", "uploads/photos/" + filename],
+      );
+      await request(app).get("/api/photos/1/content").set("X-Test-User", "owner").expect(404);
+      await upload().expect(200);
+      expect(await fs.readFile(outside)).toEqual(png);
+    } finally {
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  test("retrieves a UUID filename with an existing image extension", async () => {
+    const filename = "12345678-1234-1234-1234-123456789abc.png";
+    await fs.writeFile(path.join(root, filename), png);
+    await promisify(db.run.bind(db))(
+      "INSERT INTO photos (user_id, date, kind, path, redacted) VALUES (?, ?, ?, ?, 1)",
+      ["owner", date, "front", "uploads/photos/" + filename],
+    );
+    const response = await request(app).get("/api/photos/1/content")
+      .set("X-Test-User", "owner").expect(200);
+    expect(response.body).toEqual(png);
+  });
 });

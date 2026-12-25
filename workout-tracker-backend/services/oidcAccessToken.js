@@ -85,7 +85,8 @@ function validateRequestUrl(url, expectedOrigin) {
   const requestUrl = new URL(url);
   if (requestUrl.origin !== expectedOrigin ||
       (requestUrl.protocol !== "https:" &&
-        requestUrl.hostname !== "localhost" && requestUrl.hostname !== "127.0.0.1") ||
+        !(requestUrl.protocol === "http:" &&
+          (requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1"))) ||
       requestUrl.username || requestUrl.password || requestUrl.hash) {
     throw new Error("OIDC request URL is outside the configured issuer origin");
   }
@@ -94,7 +95,12 @@ function validateRequestUrl(url, expectedOrigin) {
 
 async function fetchJson(url, expectedOrigin) {
   const requestUrl = validateRequestUrl(url, expectedOrigin);
-  const response = await fetch(requestUrl.href, {
+  const pathname = requestUrl.pathname.split("/")
+    .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
+    .join("/");
+  const query = Array.from(requestUrl.searchParams, ([key, value]) =>
+    `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&");
+  const response = await fetch(`${expectedOrigin}${pathname}${query ? `?${query}` : ""}`, {
     signal: AbortSignal.timeout(5000),
     redirect: "error",
   });

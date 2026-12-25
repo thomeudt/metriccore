@@ -92,7 +92,13 @@ describe("identity migration foundations", () => {
     }))).toBeNull();
   });
 
-  test("rejects discovery documents that direct JWKS requests to another origin", async () => {
+  test.each([
+    "https://internal.example/jwks",
+    "http://issuer.example/jwks",
+    "https://issuer.example.evil.example/jwks",
+    "https://user@issuer.example/jwks",
+    "https://issuer.example/jwks#fragment",
+  ])("rejects unsafe JWKS URI %s before making a second request", async (jwksUri) => {
     const config = getOidcResourceConfig({
       METRICCORE_OIDC_ISSUER: "https://issuer.example",
       METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
@@ -102,7 +108,7 @@ describe("identity migration foundations", () => {
       ok: true,
       json: async () => ({
         issuer: config.issuer,
-        jwks_uri: "https://internal.example/jwks",
+        jwks_uri: jwksUri,
       }),
     });
 
@@ -229,10 +235,10 @@ describe("identity migration foundations", () => {
       METRICCORE_OIDC_AUDIENCE: "https://api.example/metriccore",
       OIDC_ALLOWED_GROUPS: "metriccore-users,admins",
     });
-    jest.spyOn(global, "fetch").mockImplementation(async (url) => ({
+    const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async (url) => ({
       ok: true,
       json: async () => String(url).endsWith("openid-configuration")
-        ? { issuer: config.issuer, jwks_uri: "https://issuer.example/jwks" }
+        ? { issuer: config.issuer, jwks_uri: "https://issuer.example/keys%2Fgroup/jwks?key=a%2Fb&key=x+y" }
         : { keys: [{ ...jwk, kid: "key-1", use: "sig", alg: "RS256" }] },
     }));
     const nowSeconds = 2_000_000_000;
@@ -288,6 +294,11 @@ describe("identity migration foundations", () => {
       userId: user.userId,
     });
     expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "https://issuer.example/keys%2Fgroup/jwks?key=a%2Fb&key=x%20y",
+      expect.objectContaining({ redirect: "error" }),
+    );
   });
 
   test("rejects wrong audience, expired tokens, insufficient scopes, and disallowed groups", async () => {
