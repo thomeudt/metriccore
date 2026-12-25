@@ -26,10 +26,10 @@ function photoContentPath(id) {
 async function resolveStoredPhoto(root, { path: storedPath, user_id: userId, date, kind }) {
   if (typeof storedPath !== "string" || !storedPath.startsWith(pathPrefix)) return null;
   const relativePath = storedPath.slice(pathPrefix.length);
-  const currentMatch = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(jpg|png)$/.exec(relativePath);
+  const currentMatch = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.(jpg|png))?$/.exec(relativePath);
   const legacyMatch = /^([A-Za-z0-9_-]+)\/(\d{4}-\d{2}-\d{2})\/(front|side|back|lat)\.(jpg|png)$/.exec(relativePath);
   const safeRelativePath = currentMatch
-    ? currentMatch[0]
+    ? `${currentMatch[1]}${currentMatch[2] ? `.${currentMatch[2]}` : ""}`
     : legacyMatch && legacyMatch[1] === userId && validDate(legacyMatch[2]) && photoKinds.has(legacyMatch[3])
       ? path.join(legacyMatch[1], legacyMatch[2], `${legacyMatch[3]}.${legacyMatch[4]}`)
       : null;
@@ -148,7 +148,7 @@ module.exports = function createPhotosRouter(
 
       const hash = createHash("sha256");
       for await (const chunk of createReadStream(tmpPath)) hash.update(chunk);
-      const filename = `${randomUUID()}.${mime === "image/png" ? "png" : "jpg"}`;
+      const filename = randomUUID();
       const storedPath = pathPrefix + filename;
       const userId = res.locals.userId;
       const previous = await get("SELECT path FROM photos WHERE user_id = ? AND date = ? AND kind = ?", [

@@ -81,8 +81,23 @@ function parseJsonSegment(segment) {
   }
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: "error" });
+function validateRequestUrl(url, expectedOrigin) {
+  const requestUrl = new URL(url);
+  if (requestUrl.origin !== expectedOrigin ||
+      (requestUrl.protocol !== "https:" &&
+        requestUrl.hostname !== "localhost" && requestUrl.hostname !== "127.0.0.1") ||
+      requestUrl.username || requestUrl.password || requestUrl.hash) {
+    throw new Error("OIDC request URL is outside the configured issuer origin");
+  }
+  return requestUrl;
+}
+
+async function fetchJson(url, expectedOrigin) {
+  const requestUrl = validateRequestUrl(url, expectedOrigin);
+  const response = await fetch(requestUrl.href, {
+    signal: AbortSignal.timeout(5000),
+    redirect: "error",
+  });
   if (!response.ok) throw new Error(`OIDC metadata request failed (${response.status})`);
   return response.json();
 }
@@ -93,18 +108,11 @@ async function getDiscovery(config, now = Date.now()) {
   }
   const issuerUrl = new URL(config.issuer);
   const discoveryUrl = `${issuerUrl.href.replace(/\/$/, "")}/.well-known/openid-configuration`;
-  const metadata = await fetchJson(discoveryUrl);
+  const metadata = await fetchJson(discoveryUrl, issuerUrl.origin);
   if (metadata.issuer !== config.issuer || typeof metadata.jwks_uri !== "string") {
     throw new Error("OIDC discovery issuer or JWKS URI is invalid");
   }
-  const jwksUrl = new URL(metadata.jwks_uri);
-  if (jwksUrl.protocol !== "https:" && jwksUrl.hostname !== "localhost" && jwksUrl.hostname !== "127.0.0.1") {
-    throw new Error("OIDC JWKS URI must use HTTPS");
-  }
-  if (jwksUrl.origin !== issuerUrl.origin || jwksUrl.username || jwksUrl.password || jwksUrl.hash) {
-    throw new Error("OIDC JWKS URI must use the configured issuer origin");
-  }
-  metadata.jwks_uri = jwksUrl.href;
+  metadata.jwks_uri = validateRequestUrl(metadata.jwks_uri, issuerUrl.origin).href;
   discoveryCache = { issuer: config.issuer, value: metadata, expiresAt: now + DISCOVERY_CACHE_MS };
   jwksCache = null;
   return metadata;
@@ -113,7 +121,7 @@ async function getDiscovery(config, now = Date.now()) {
 async function getSigningKey(config, keyId, algorithm, now = Date.now()) {
   const metadata = await getDiscovery(config, now);
   if (!jwksCache || jwksCache.uri !== metadata.jwks_uri || jwksCache.expiresAt <= now) {
-    const jwks = await fetchJson(metadata.jwks_uri);
+    const jwks = await fetchJson(metadata.jwks_uri, new URL(config.issuer).origin);
     if (!Array.isArray(jwks.keys)) throw new Error("OIDC JWKS response is invalid");
     jwksCache = { uri: metadata.jwks_uri, keys: jwks.keys, expiresAt: now + DISCOVERY_CACHE_MS };
   }

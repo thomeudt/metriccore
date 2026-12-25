@@ -63,6 +63,10 @@ describe("photosRoutes", () => {
 
   test("serves saved photos exclusively to their owner and replaces old files", async () => {
     const first = await upload().expect(200);
+    const storedFiles = await fs.readdir(root);
+    expect(storedFiles).toContain("_tmp");
+    expect(storedFiles.filter((filename) => filename !== "_tmp"))
+      .toEqual([expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)]);
     const url = "/api/" + first.body.path;
     await request(app).get(url).expect(401);
     await request(app).get(url).set("X-Test-User", "other").expect(404);
@@ -75,7 +79,8 @@ describe("photosRoutes", () => {
     await request(app).get("/api/photos").set("X-Test-User", "owner").expect(400);
     const replaced = await upload().expect(200);
     expect(replaced.body.path).toEqual(first.body.path);
-    expect((await fs.readdir(root)).filter((name) => name.endsWith(".png"))).toHaveLength(1);
+    expect((await fs.readdir(root)).filter((name) => name !== "_tmp"))
+      .toEqual([expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)]);
   });
 
   test("cleans up files when the database cannot save an upload", async () => {
