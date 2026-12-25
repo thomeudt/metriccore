@@ -2,9 +2,11 @@
 const express = require("express");
 const { requireUser } = require("../config/auth.js");
 const { validDate } = require("../services/isoDate");
+const createRateLimiter = require("../services/rateLimiter");
 
 module.exports = function createMeasurementsRouter(db) {
   const router = express.Router();
+  router.use(createRateLimiter({ limit: 120 }));
 
   router.get("/api/measurements", async (req, res) => {
     const user = await requireUser(req, res);

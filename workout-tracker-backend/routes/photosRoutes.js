@@ -6,6 +6,7 @@ const { createReadStream } = require("node:fs");
 const { promisify } = require("node:util");
 const multer = require("multer");
 const { requireUser } = require("../config/auth");
+const createRateLimiter = require("../services/rateLimiter");
 
 const photoKinds = new Set(["front", "side", "back", "lat"]);
 const pathPrefix = "uploads/photos/";
@@ -23,17 +24,22 @@ function photoContentPath(id) {
 }
 
 async function resolveStoredPhoto(root, { path: storedPath, user_id: userId, date, kind }) {
-  if (!storedPath?.startsWith(pathPrefix)) return null;
+  if (typeof storedPath !== "string" || !storedPath.startsWith(pathPrefix)) return null;
   const relativePath = storedPath.slice(pathPrefix.length);
-  const isCurrent = /^[0-9a-f-]{36}\.(jpg|png)$/.test(relativePath);
-  const isLegacy = /^[A-Za-z0-9_-]+$/.test(userId) && validDate(date) && photoKinds.has(kind)
-    && [`${userId}/${date}/${kind}.jpg`, `${userId}/${date}/${kind}.png`].includes(relativePath);
-  if (!isCurrent && !isLegacy) return null;
-  const filename = path.resolve(root, relativePath);
-  if (!filename.startsWith(root + path.sep)) return null;
+  const currentMatch = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(jpg|png)$/.exec(relativePath);
+  const legacyMatch = /^([A-Za-z0-9_-]+)\/(\d{4}-\d{2}-\d{2})\/(front|side|back|lat)\.(jpg|png)$/.exec(relativePath);
+  const safeRelativePath = currentMatch
+    ? currentMatch[0]
+    : legacyMatch && legacyMatch[1] === userId && validDate(legacyMatch[2]) && photoKinds.has(legacyMatch[3])
+      ? path.join(legacyMatch[1], legacyMatch[2], `${legacyMatch[3]}.${legacyMatch[4]}`)
+      : null;
+  if (!safeRelativePath) return null;
+  const filename = path.resolve(root, safeRelativePath);
+  const relative = path.relative(root, filename);
+  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
   try {
     const [realRoot, realFile] = await Promise.all([fs.realpath(root), fs.realpath(filename)]);
-    return realFile === path.resolve(realRoot, relativePath) ? realFile : null;
+    return realFile === path.resolve(realRoot, safeRelativePath) ? realFile : null;
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -66,6 +72,7 @@ module.exports = function createPhotosRouter(
   { uploadsRoot = path.resolve("uploads", "photos") } = {},
 ) {
   const router = express.Router();
+  router.use(createRateLimiter({ limit: 120 }));
   const root = path.resolve(uploadsRoot);
   const tmpDir = path.join(root, "_tmp");
   const get = promisify(db.get.bind(db));
@@ -147,8 +154,10 @@ module.exports = function createPhotosRouter(
       const previous = await get("SELECT path FROM photos WHERE user_id = ? AND date = ? AND kind = ?", [
         userId, date, kind,
       ]);
-      await fs.rename(tmpPath, path.join(root, filename));
-      finalPath = path.join(root, filename);
+      const targetPath = path.resolve(root, filename);
+      if (path.dirname(targetPath) !== root) throw new Error("Generated photo path is invalid");
+      await fs.rename(tmpPath, targetPath);
+      finalPath = targetPath;
       // The old path acts as a compare-and-swap when two uploads replace the same photo.
       const saved = await get(
         `INSERT INTO photos (user_id, date, kind, path, mime, redacted, original_sha256)

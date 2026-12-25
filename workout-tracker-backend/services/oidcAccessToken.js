@@ -101,6 +101,10 @@ async function getDiscovery(config, now = Date.now()) {
   if (jwksUrl.protocol !== "https:" && jwksUrl.hostname !== "localhost" && jwksUrl.hostname !== "127.0.0.1") {
     throw new Error("OIDC JWKS URI must use HTTPS");
   }
+  if (jwksUrl.origin !== issuerUrl.origin || jwksUrl.username || jwksUrl.password || jwksUrl.hash) {
+    throw new Error("OIDC JWKS URI must use the configured issuer origin");
+  }
+  metadata.jwks_uri = jwksUrl.href;
   discoveryCache = { issuer: config.issuer, value: metadata, expiresAt: now + DISCOVERY_CACHE_MS };
   jwksCache = null;
   return metadata;

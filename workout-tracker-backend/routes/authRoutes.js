@@ -1,6 +1,7 @@
 const express = require("express");
 const { authenticateGoogleToken } = require("../config/auth");
 const { linkExternalIdentity } = require("../services/identityStore");
+const createRateLimiter = require("../services/rateLimiter");
 const {
   destroyBrowserSession,
   getBrowserSession,
@@ -9,6 +10,7 @@ const {
 
 function createAuthRouter(db) {
   const router = express.Router();
+  router.use(createRateLimiter({ limit: 30 }));
 
   router.get("/auth/session", async (req, res) => {
     try {

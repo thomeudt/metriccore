@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const { resolveOrCreateIdentity } = require("./identityStore");
 const { createBrowserSession, getSessionSecret, setOidcFlowCookie } = require("./browserSession");
+const createRateLimiter = require("./rateLimiter");
 const {
   getOidcResourceConfig,
   getDiscovery,
@@ -58,6 +59,7 @@ function safeEqual(left, right) {
 
 function createOidcRouter(db) {
   const router = require("express").Router();
+  router.use(createRateLimiter({ limit: 30 }));
 
   router.get("/auth/config", (_req, res) => {
     res.set("Cache-Control", "no-store").json({
