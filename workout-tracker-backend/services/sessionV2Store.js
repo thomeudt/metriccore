@@ -457,7 +457,15 @@ async function workoutSyncStatus(db, userId, sessionId) {
   return row ?? null;
 }
 
-async function beginWorkoutSync(db, userId, date, sessionId, expected, athleteId, workoutType) {
+function assertReviewedWorkoutOperation(previous, reviewed) {
+  if (reviewed === undefined) return;
+  if ((reviewed === null && previous !== null) ||
+      (reviewed !== null && (!previous || reviewed.operation_id !== previous.operation_id || reviewed.state !== previous.state))) {
+    throw failure(409, "The workout operation changed; review its status again.");
+  }
+}
+
+async function beginWorkoutSync(db, userId, date, sessionId, expected, athleteId, workoutType, reviewedOperation) {
   return transaction(db, async (conn) => {
     const current = await get(conn, userId, "plan", date);
     if (current.revision !== expected || !current.day) throw failure(409, "Session day changed; reload it first.");
@@ -476,6 +484,7 @@ async function beginWorkoutSync(db, userId, date, sessionId, expected, athleteId
     const link = session.workout_link;
     if (!link?.workout_id) throw failure(409, "Link a saved workout before synchronization.");
     const previous = await workoutSyncStatus(conn, userId, sessionId);
+    assertReviewedWorkoutOperation(previous, reviewedOperation);
     if (previous && ["prepared", "inflight", "uncertain"].includes(previous.state)) {
       throw failure(409, "This workout synchronization is unresolved.");
     }
@@ -525,7 +534,7 @@ async function beginWorkoutSync(db, userId, date, sessionId, expected, athleteId
 }
 
 async function beginWorkoutDeletion(db, userId, date, sessionId, expected, athleteId, workoutType,
-  reviewedUid, reviewedEventId) {
+  reviewedUid, reviewedEventId, reviewedOperation) {
   return transaction(db, async (conn) => {
     const current = await get(conn, userId, "plan", date);
     if (current.revision !== expected || !current.day) throw failure(409, "Session day changed; reload it first.");
@@ -541,6 +550,7 @@ async function beginWorkoutDeletion(db, userId, date, sessionId, expected, athle
       throw failure(409, "The event changed; review the deletion again.");
     }
     const previous = await workoutSyncStatus(conn, userId, sessionId);
+    assertReviewedWorkoutOperation(previous, reviewedOperation);
     if (previous?.uid === link.uid && previous.event_id === link.event_id && previous.athlete_id !== athleteId) {
       throw failure(409, "The original Intervals account and event association must be verified first.");
     }

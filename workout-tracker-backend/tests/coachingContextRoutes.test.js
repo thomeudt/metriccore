@@ -25,15 +25,99 @@ const get = (user = "a") => request(app).get("/api/training/coaching-context")
 const actual = (user, date, data) => run("INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)",
   [user, date, JSON.stringify({ date, ...data })]);
 
-test("refuses an incomplete legacy context if its date range contains v2 sessions", async () => {
-  await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT)");
-  await run("INSERT INTO session_v2_days VALUES (?, ?, ?)", ["a", "plan", "2026-03-16"]);
-  const response = await get().expect(409);
-  expect(response.body.code).toBe("SESSION_V2_UPGRADE_REQUIRED");
-  await get("b").expect(200);
-  await run("DELETE FROM session_v2_days");
-  await run("INSERT INTO session_v2_days VALUES (?, ?, ?)", ["a", "actual", "2026-03-15"]);
-  await get().expect(409);
+test("combines v2 sessions with legacy data using only explicit session links", async () => {
+  await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)");
+  const plan = { version: "DAY_PLAN v2", date: "2026-03-15", status: "planned", sessions: [
+    { session_id: "one", sport: "cycling", objective: "Endurance", exercises: [
+      { exercise_id: "squat", recorded_name: "Squat", sets: [{ type: "working", count: 3 }] },
+    ] },
+    { session_id: "two", sport: "cycling", exercises: [] },
+  ] };
+  const actualDay = { version: "DAILY_ACTUALS v2", date: "2026-03-14",
+    observations: { sleep_h: 8, morning_weight_kg: 75,
+      gym: { done: true, sets: [{ reps: 12, load: 100 }] },
+      ride: { done: true, duration_min: 999 } }, sessions: [
+      { session_id: "a1", sport: "cycling", planned_session_id: "two", sets: [], duration_min: 60,
+        measured: { NP_W: "220", HR_drift_pct: 1, HF_drift_pct: 2 } },
+      { session_id: "a2", sport: "strength", sets: [{ set_id: "s1", recorded_name: "Squat", reps: 8 }] },
+    ] };
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "plan", plan.date, JSON.stringify(plan), 3]);
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "actual", actualDay.date, JSON.stringify(actualDay), 4]);
+  await actual("a", "2026-03-13", { sleep_h: 6 });
+  const response = await get().expect(200);
+  expect(response.body.readiness).toMatchObject({
+    sleep_h: { value: 8, date: actualDay.date }, weight_kg: { value: 75, source: "session_v2" },
+  });
+  expect(response.body.planning.today.sessions).toHaveLength(2);
+  expect(response.body.planning.today.sessions[0]).toMatchObject({
+    objective: "Endurance", exercises: [{ exercise_id: "squat", sets: [{ type: "working", count: 3 }] }],
+  });
+  expect(response.body.planning.recent_comparison[0].sessions).toEqual([
+    { session_id: "one", linked_actuals: [] },
+    { session_id: "two", linked_actuals: [{ date: actualDay.date, session_id: "a1" }] },
+  ]);
+  expect(response.body.planning.actual_sessions_v2).toHaveLength(2);
+  expect(response.body.strength.recent_sessions).toEqual([]);
+  expect(response.body.strength.v2_sessions.map((session) => session.session_id)).toEqual(["a2"]);
+  expect(response.body.cycling.manual_observations).toEqual([]);
+  expect(response.body.cycling.v2_sessions.map((session) => session.session_id)).toEqual(["a1"]);
+  expect(response.body.cycling.v2_sessions[0].measured).toMatchObject({ np_w: null, decoupling_pct: null });
+  expect(response.body.data_quality.invalid_observations).toEqual(expect.arrayContaining([
+    expect.objectContaining({ session_id: "a1", field: "NP_W" }),
+    expect.objectContaining({ session_id: "a1", field: "conflicting_drift_values" }),
+  ]));
+  expect(response.body.planning.mixed_training_summary.week).toMatchObject({ rides: 1, strength_sessions: 1 });
+  expect(response.body.planning.mixed_training_summary).toMatchObject({
+    week: { incomplete: false }, month: { incomplete: true, coverage_from: "2026-02-16" },
+  });
+  expect((await get("b").expect(200)).body.planning.actual_sessions_v2).toEqual([]);
+});
+
+test("excludes ambiguous mixed actual dates and rejects conflicting or invalid plans", async () => {
+  await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)");
+  await run("CREATE TABLE daily_plans(user_id TEXT, date TEXT, data TEXT, revision INTEGER)");
+  const day = { version: "DAILY_ACTUALS v2", date: "2026-03-15", observations: { sleep_h: 8 }, sessions: [] };
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "actual", day.date, JSON.stringify(day), 1]);
+  await actual("a", day.date, { sleep_h: 5 });
+  const ambiguous = await get().expect(200);
+  expect(ambiguous.body.readiness.sleep_h).toBeNull();
+  expect(ambiguous.body.data_quality.duplicate_dates).toEqual([{ date: day.date, count: 2 }]);
+  expect(ambiguous.body.planning.actual_sessions_v2).toEqual([]);
+  expect(ambiguous.body.planning.mixed_training_summary.week.incomplete).toBe(true);
+  const plan = { version: "DAY_PLAN v2", date: day.date, status: "planned", sessions: [] };
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "plan", plan.date, JSON.stringify(plan), 1]);
+  await run("INSERT INTO daily_plans VALUES (?, ?, ?, ?)", ["a", plan.date, JSON.stringify({ date: plan.date }), 1]);
+  expect((await get().expect(409)).body.code).toBe("AMBIGUOUS_PLAN_DATE");
+  await run("DELETE FROM daily_plans");
+  await run("UPDATE session_v2_days SET data = ? WHERE kind = 'plan'", ["{}"]);
+  expect((await get().expect(409)).body.code).toBe("SESSION_V2_INVALID");
+});
+
+test("does not include v2 actuals or assert missing links for historical references", async () => {
+  await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)");
+  const plan = { version: "DAY_PLAN v2", date: "2026-03-14", status: "planned",
+    sessions: [{ session_id: "p", sport: "strength", exercises: [] }] };
+  const day = { version: "DAILY_ACTUALS v2", date: "2026-03-14", sessions: [
+    { session_id: "a", sport: "strength", planned_session_id: "p", sets: [] },
+  ] };
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "plan", plan.date, JSON.stringify(plan), 1]);
+  await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "actual", day.date, JSON.stringify(day), 2]);
+  const response = await request(app).get("/api/training/coaching-context").set("X-Test-User", "a")
+    .query({ date: "2026-03-14", history_days: 28, planning_days: 7, timezone: "Europe/Berlin" }).expect(200);
+  expect(response.body.planning.actual_sessions_v2).toBeNull();
+  expect(response.body.planning.recent_comparison[0].sessions[0].linked_actuals).toBeNull();
+  expect(response.body.planning.mixed_training_summary).toBeNull();
+});
+
+test("refuses duplicate v2 identities across days rather than inferring links or counting twice", async () => {
+  await run("CREATE TABLE session_v2_days (user_id TEXT, kind TEXT, date TEXT, data TEXT, revision INTEGER)");
+  for (const date of ["2026-03-14", "2026-03-15"]) {
+    const day = { version: "DAILY_ACTUALS v2", date, sessions: [
+      { session_id: "same", sport: "cycling", sets: [] },
+    ] };
+    await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "actual", date, JSON.stringify(day), 1]);
+  }
+  expect((await get().expect(409)).body.code).toBe("SESSION_V2_AMBIGUOUS_IDENTITY");
 });
 
 test("returns isolated context without training writes and never reads future actuals", async () => {

@@ -6,9 +6,9 @@ import { pathToFileURL } from "node:url";
 const repo = process.env.MCP_REPO;
 const { MetricCore } = await import(pathToFileURL(path.join(repo, "dist/adapters/metriccore.js")));
 const plan = JSON.parse(await readFile(path.join(repo, "test/fixtures/day-plan.json"), "utf8"));
-const client = (token) => new MetricCore(process.env.CONTRACT_URL, async () => token);
-const first = client("contract-user-a");
-const second = client("contract-user-b");
+const client = (token, experimental = false) => new MetricCore(process.env.CONTRACT_URL, async () => token, experimental);
+const first = client("contract-user-a", !!process.env.EXPECT_SESSION_V2);
+const second = client("contract-user-b", !!process.env.EXPECT_SESSION_V2);
 const date = plan.date;
 
 const supportsActualRevisions = typeof first.actualsState === "function";
@@ -95,6 +95,8 @@ if (process.env.EXPECT_SESSION_V2) {
     { session_id: "two", sport: "strength", exercises: [] },
   ] };
   assert.equal((await first.sessionCapabilities()).import_idempotency, true);
+  assert.equal((await first.sessionCapabilities()).write_access, "experimental");
+  await assert.rejects(client("contract-user-a").saveSessionDay("plans", v2Plan, 0), /not approved/i);
   assert.equal((await first.sessionDay("plans", day)).revision, 0);
   const v2Saved = await first.saveSessionDay("plans", v2Plan, 0);
   assert.equal(v2Saved.day.sessions.length, 2);
@@ -116,5 +118,30 @@ if (process.env.EXPECT_SESSION_V2) {
   const moved = await first.moveSessionPlan(day, "2090-01-03", v2Saved.revision, 0, false, preview.affectedLinks);
   assert.equal(moved.day.sessions[0].session_id, "one");
   assert.equal((await first.sessionDay("actuals", day)).day.sessions[0].planned_session_id, "one");
+  if (process.env.EXPECT_COACHING_CONTEXT) {
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date());
+    const previous = new Date(`${today}T00:00:00Z`);
+    previous.setUTCDate(previous.getUTCDate() - 1);
+    if (previous.toISOString().slice(0, 10) === date) previous.setUTCDate(previous.getUTCDate() - 1);
+    const recent = previous.toISOString().slice(0, 10);
+    await first.saveSessionDay("plans", {
+      version: "DAY_PLAN v2", date: recent, status: "planned",
+      sessions: [{ session_id: "coaching-plan", sport: "strength", exercises: [] }],
+    }, 0);
+    await first.saveSessionDay("actuals", {
+      version: "DAILY_ACTUALS v2", date: recent, observations: { sleep_h: 7 }, sessions: [
+        { session_id: "coaching-actual", sport: "strength", planned_session_id: "coaching-plan", sets: [] },
+      ],
+    }, 0);
+    const { Intervals } = await import(pathToFileURL(path.join(repo, "dist/adapters/intervals.js")));
+    const { getCoachingContext } = await import(pathToFileURL(path.join(repo, "dist/engine/coachingContext.js")));
+    const combined = await getCoachingContext(
+      { metric: first, api: new Intervals(first), c: { TZ: "Europe/Berlin" } },
+      { date: today, history_days: 28, planning_days: 7 },
+    );
+    assert.equal(combined.strength.v2_sessions[0].planned_session_id, "coaching-plan");
+    const comparison = combined.planning.recent_comparison.find((item) => item.date === recent);
+    assert.deepEqual(comparison.sessions[0].linked_actuals, [{ date: recent, session_id: "coaching-actual" }]);
+  }
 }
 console.log("contract passed");
