@@ -21,6 +21,9 @@ function pickActiveOverride(overrides, dateIso) {
 function buildPlanContextForUserAndDate(planVariantRaw, targetDateIso) {
   const planVariant = normalizePlanVariant(planVariantRaw);
   if (!planVariant) return null;
+  if (typeof targetDateIso !== "string") {
+    throw new TypeError("targetDateIso must be a string");
+  }
 
   const plan = planVariant.data || {};
   const training = plan.training || {};

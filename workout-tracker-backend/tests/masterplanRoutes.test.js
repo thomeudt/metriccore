@@ -49,6 +49,15 @@ const save = (markdown, options = {}) =>
     .set("x-test-user", "owner")
     .send({ plan_id: planId, expected_version: 1, version: 2, markdown, ...options });
 
+test("requires a string date before deriving annual body-composition goals", () => {
+  const plan = { id: "test", data: { goals: { body_comp: {
+    summer_2026: { target_weight_kg: 81 },
+  } } } };
+  expect(buildPlanContextForUserAndDate(plan, "2026-12-20").long_term_weight_goal_kg).toBe(81);
+  expect(() => buildPlanContextForUserAndDate(plan, ["2026-12-20", "2027-01-01"]))
+    .toThrow(new TypeError("targetDateIso must be a string"));
+});
+
 test("imports a complete plan and serves its revisions only to the same user", async () => {
   await api.get(path).expect(401);
   const original = loadAllPlans()[planId];

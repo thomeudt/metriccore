@@ -87,6 +87,12 @@ describe('trainingRoutes', () => {
     });
   });
 
+  test('dashboard falls back to today when the date parameter is repeated', async () => {
+    const response = await request(app)
+      .get('/api/training/dashboard?date=2026-01-01&date=2026-02-01').expect(200);
+    expect(response.body.date).toBe(new Date().toISOString().slice(0, 10));
+  });
+
   test('GET /api/coach/plan/selection returns plan_id', async () => {
     const res = await request(app).get('/api/coach/plan/selection').expect(200);
     expect(res.body).toHaveProperty('plan_id', 'p1');
