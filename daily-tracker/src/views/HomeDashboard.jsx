@@ -4,10 +4,11 @@ import MacroTrafficLight from "./MacroTrafficLight.jsx";
 import WeightChart from "./WeightChart.jsx";
 import CheckInCard from "./CheckInCard.jsx";
 import { HeroShapes, Shapes } from "../components/Shape.jsx";
+import WeekStrip, { WeekArrow } from "../components/WeekStrip.jsx";
 import { useSwipe } from "../hooks/useSwipe.js";
 import { useTrainingWeek } from "../hooks/useTrainingWeek.js";
 import {
-  addDaysIso, dayNumber, daysBetweenIso, fmtDayMonth, fmtDuration, fmtNum, fmtShortDate,
+  addDaysIso, daysBetweenIso, fmtDayMonth, fmtDuration, fmtNum, fmtShortDate,
   fmtWeekday, fmtWeekdayShort, toNumber,
 } from "../helpers/format.js";
 import { matchesGroup, muscleGroup } from "../helpers/muscles.js";
@@ -231,39 +232,6 @@ function buildDay(iso, dash, data, savedPlan, ready, todayIso, failed) {
 }
 
 // ---------- Bausteine ----------
-function WeekArrow({ direction, onClick, className }) {
-  return (
-    <button type="button" className={className} aria-label={direction < 0 ? "Vorige Woche" : "Nächste Woche"} onClick={onClick}>
-      <svg viewBox="0 0 22 22" aria-hidden="true"><path d={direction < 0 ? "M14 3l-8 8 8 8" : "M8 3l8 8-8 8"} /></svg>
-    </button>
-  );
-}
-
-function WeekStrip({ days, viewDate, onPick, onShiftWeek }) {
-  const swipe = useSwipe(onShiftWeek);
-  return (
-    <div className="week" role="group" aria-label="Woche" {...swipe}>
-      <WeekArrow direction={-1} className="week-arrow" onClick={() => onShiftWeek(-1)} />
-      {days.map((d) => (
-        <button
-          key={d.iso}
-          type="button"
-          className={`week-day ${d.isToday ? "is-today" : ""}`}
-          aria-pressed={d.iso === viewDate}
-          aria-label={`${fmtWeekday(d.iso)}, ${fmtDayMonth(d.iso)}: ${d.title}, ${d.state}`}
-          onClick={() => onPick(d.iso)}
-        >
-          <span className="week-name">{fmtWeekdayShort(d.iso)}</span>
-          <strong>{dayNumber(d.iso)}</strong>
-          <Shapes gym={d.gym} ride={d.ride} gymDone={d.gymDone} rideDone={d.rideDone} />
-          <span className="week-title">{d.title}</span>
-        </button>
-      ))}
-      <WeekArrow direction={1} className="week-arrow" onClick={() => onShiftWeek(1)} />
-    </div>
-  );
-}
-
 function DayHero({ day, override, onStartEntry, onShiftDay, onOpenDailyPlan, canEditPlan }) {
   const swipe = useSwipe(onShiftDay);
   const [openNotes, setOpenNotes] = useState(null); // Datum des ausgeklappten Hinweises
@@ -327,6 +295,27 @@ function MorningBlock({ day, onStartEntry }) {
       </div>
     </section>
   );
+}
+
+function MixedMorningBlock({ date, today, actuals, loaded, onStartEntry }) {
+  if (!loaded) return null;
+  if (actuals.length > 1) return <p className="notice is-error" role="alert">
+    Morgenwerte nicht angezeigt: Für diesen Tag liegen mehrere Trainingseinträge vor.
+  </p>;
+  const entry = actuals[0];
+  const data = entry?.source === "v2" ? entry.data.observations : entry?.data;
+  if (data != null && (typeof data !== "object" || Array.isArray(data))) return <p className="notice is-error" role="alert">
+    Morgenwerte konnten nicht dargestellt werden.
+  </p>;
+  return <MorningBlock day={{ iso: date, data: data || {}, isFuture: date > today }} onStartEntry={onStartEntry} />;
+}
+
+function CollapsibleStrengthProgression({ getJson, date }) {
+  const [open, setOpen] = useState(false);
+  return <details className="block" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>Kraftverlauf anzeigen</summary>
+    {open ? <StrengthProgression getJson={getJson} date={date} /> : null}
+  </details>;
 }
 
 function RideBlock({ analytics }) {
@@ -540,19 +529,23 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
 
   if (mixed) {
     return <SessionWeek getJson={getJson} date={date} initialDate={viewDate}
+      onDateChange={setViewDate}
       onOpenV2={onOpenV2} onOpenHistory={onOpenHistory} onOpenDailyPlan={onOpenDailyPlan} onStartEntry={onStartEntry}
-      dashboard={<div className="home-side">
+      dashboard={({ date: selectedDate, actuals: selectedActuals, loaded }) => <div className="home-side">
         {summary.error || weight.error || sessionSummary.error ? <p className="notice is-error" role="alert">
           Nicht geladen: {[summary.error && `Ernährung (${summary.error})`, weight.error && `Gewicht (${weight.error})`,
             sessionSummary.error && `Training (${sessionSummary.error})`].filter(Boolean).join(", ")}.
         </p> : null}
-        {sessionSummary.data ? <MixedTrainingAnalytics data={sessionSummary.data} /> : null}
-        <StrengthProgression getJson={getJson} date={date} />
-        <MixedSets getJson={getJson} date={date} training={training} />
-        {weight.data ? <WeightChart points={weight.data.points || []} actions={rangeToggle} goals={goals} /> : null}
+        <div className="home-first">
+          <MixedMorningBlock date={selectedDate} today={date} actuals={selectedActuals} loaded={loaded} onStartEntry={onStartEntry} />
+          {weight.data ? <WeightChart points={weight.data.points || []} actions={rangeToggle} goals={goals} /> : null}
+        </div>
         <MacroTrafficLight summary={summary.data} onLog={onStartEntry ? () => onStartEntry(date, "food") : null} />
         <CheckInCard date={viewDate} status={checkin.data} loading={checkin.loading} error={checkin.error} onOpen={() => onOpenCheckin?.(viewDate)} />
         <PhaseBlock training={training} date={date} onOpenPlan={onOpenPlan} />
+        {sessionSummary.data ? <MixedTrainingAnalytics data={sessionSummary.data} /> : null}
+        <CollapsibleStrengthProgression getJson={getJson} date={date} />
+        <MixedSets getJson={getJson} date={date} training={training} />
       </div>} />;
   }
 

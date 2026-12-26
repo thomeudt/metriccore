@@ -5,7 +5,7 @@ const createRateLimiter = require("../services/rateLimiter");
 
 module.exports = function createCheckinRouter(db) {
   const router = express.Router();
-  router.use(createRateLimiter({ limit: 120 }));
+  router.use("/api/checkin", createRateLimiter({ limit: 120 }));
 
   router.get("/api/checkin/status", async (req, res) => {
     res.set("Cache-Control", "private, no-store");

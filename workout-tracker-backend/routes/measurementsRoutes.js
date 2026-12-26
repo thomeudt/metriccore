@@ -7,7 +7,7 @@ const createRateLimiter = require("../services/rateLimiter");
 
 module.exports = function createMeasurementsRouter(db) {
   const router = express.Router();
-  router.use(createRateLimiter({ limit: 120 }));
+  router.use("/api/measurements", createRateLimiter({ limit: 120 }));
 
   router.get("/api/measurements", async (req, res) => {
     const user = await requireUser(req, res);

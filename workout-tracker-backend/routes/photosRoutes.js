@@ -77,7 +77,7 @@ module.exports = function createPhotosRouter(
   { uploadsRoot = path.resolve("uploads", "photos") } = {},
 ) {
   const router = express.Router();
-  router.use(createRateLimiter({ limit: 120 }));
+  router.use("/api/photos", createRateLimiter({ limit: 120 }));
   const root = path.resolve(uploadsRoot);
   const tmpDir = path.join(root, "_tmp");
   const get = promisify(db.get.bind(db));
