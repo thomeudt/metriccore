@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import SessionWeek from "./SessionWeek.jsx";
 import HomeDashboard from "./HomeDashboard.jsx";
@@ -41,13 +41,20 @@ it("shows mixed weeks, loads all pages and opens the correct editor", async () =
   const day = (await screen.findByRole("heading", { name: `${date} · Heute` })).closest("section");
   expect(within(day).getByText("Gespeicherte Einheiten: 2 geplant · 1 erfasst.")).toBeInTheDocument();
   expect(screen.getByText("Gespeicherte Einheiten diese Woche: Mindestens 2 geplant · Mindestens 1 erfasst.")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: legacyDate })).not.toBeInTheDocument();
+  expect(within(day).getByText("Tagesplan anzeigen").closest("details")).not.toHaveAttribute("open");
+  expect(within(day).getByText("Trainingseinträge anzeigen").closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(within(day).getByText("Tagesplan anzeigen"));
+  fireEvent.click(within(day).getByText("Trainingseinträge anzeigen"));
   expect(within(day).getAllByRole("heading", { name: "strength" })).toHaveLength(3);
   expect(within(day).getByText(/Wdh. unbekannt/)).toBeInTheDocument();
   fireEvent.click(within(day).getByRole("button", { name: `Training für ${date} erfassen` }));
   expect(onStartEntry).toHaveBeenCalledWith(date);
   fireEvent.click(within(day).getByRole("button", { name: `Tagesplan für ${date} öffnen` }));
   expect(onOpenDailyPlan).toHaveBeenCalledWith(date);
+  fireEvent.click(within(screen.getByRole("group", { name: "Woche" })).getByRole("button", { name: /Dienstag, 3\. März/ }));
   const oldDay = screen.getByRole("heading", { name: legacyDate }).closest("section");
+  fireEvent.click(within(oldDay).getByText("Tagesplan anzeigen"));
   expect(within(oldDay).getByText("Tagesplan vorhanden.")).toBeInTheDocument();
   fireEvent.click(within(oldDay).getByRole("button", { name: `Tagesplan für ${legacyDate} öffnen` }));
   expect(onOpenDailyPlan).toHaveBeenCalledWith(legacyDate);
@@ -83,6 +90,25 @@ it("does not display empty days when the week cannot be loaded", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("offline");
   expect(screen.queryByText("Kein Tagesplan gespeichert.")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Woche erneut laden" })).toBeEnabled();
+});
+
+it("clears the selected day while another week loads and informs the dashboard", async () => {
+  const getJson = vi.fn(async (path) => {
+    const query = new URLSearchParams(path.split("?")[1]);
+    if (query.get("from") === "2026-02-23") return new Promise(() => {});
+    const kind = query.get("kind");
+    return page(kind, kind === "plan" ? [plan] : [actual], 0, 1, null);
+  });
+  const onDateChange = vi.fn();
+  render(<SessionWeek getJson={getJson} date={date} onDateChange={onDateChange}
+    dashboard={({ loaded }) => <p>{loaded ? "Daten geladen" : "Daten noch nicht geladen"}</p>} />);
+  await screen.findByRole("heading", { name: `${date} · Heute` });
+  fireEvent.click(screen.getAllByRole("button", { name: "Vorige Woche" })[0]);
+  expect(onDateChange).toHaveBeenCalledWith("2026-02-23");
+  expect(screen.queryByRole("heading", { name: `${date} · Heute` })).not.toBeInTheDocument();
+  expect(screen.getByText("Daten noch nicht geladen")).toBeVisible();
+  expect(screen.queryByText("Kein Tagesplan gespeichert.")).not.toBeInTheDocument();
+  expect(screen.getByText("Woche wird geladen …")).toBeVisible();
 });
 
 it("opens the versioned overview on the explicit legacy compatibility conflict", async () => {
@@ -151,7 +177,9 @@ it("opens a legacy-only plan in its own editor instead of the v2 editor", async 
   const onOpenV2 = vi.fn();
   render(<SessionWeek getJson={getJson} date={date} onOpenV2={onOpenV2}
     onOpenDailyPlan={onOpenDailyPlan} onOpenHistory={vi.fn()} />);
-  const day = (await screen.findByRole("heading", { name: legacyDate })).closest("section");
+  await screen.findByRole("heading", { name: `${date} · Heute` });
+  fireEvent.click(within(screen.getByRole("group", { name: "Woche" })).getByRole("button", { name: /Dienstag, 3\. März/ }));
+  const day = screen.getByRole("heading", { name: legacyDate }).closest("section");
   fireEvent.click(within(day).getByRole("button", { name: `Tagesplan für ${legacyDate} öffnen` }));
   expect(onOpenDailyPlan).toHaveBeenCalledWith(legacyDate);
   expect(within(day).queryByRole("button", { name: `Einheiten für ${legacyDate} öffnen` })).not.toBeInTheDocument();
@@ -166,6 +194,70 @@ it("shows legacy plan and actual session values alongside v2", async () => {
     return page(kind, kind === "plan" ? [oldPlan] : [oldActual], 0, 1, null);
   });
   render(<SessionWeek getJson={getJson} date={date} onOpenV2={vi.fn()} onOpenHistory={vi.fn()} />);
-  expect(await screen.findByText("Presse · 3x8 · 40 kg")).toBeInTheDocument();
+  await screen.findByRole("heading", { name: `${date} · Heute` });
+  fireEvent.click(within(screen.getByRole("group", { name: "Woche" })).getByRole("button", { name: /Dienstag, 3\. März/ }));
+  fireEvent.click(screen.getByText("Tagesplan anzeigen"));
+  fireEvent.click(screen.getByText("Trainingseinträge anzeigen"));
+  expect(screen.getByText("Presse · 3x8 · 40 kg")).toBeInTheDocument();
   expect(screen.getByText("Presse · 8 Wdh. · 40 kg")).toBeInTheDocument();
+});
+
+it("shows morning values for the selected versioned or legacy day and loads strength history only on request", async () => {
+  const v2Actual = { ...actual, data: { ...actual.data, observations: { sleep_h: 7 } } };
+  const oldActual = { ...legacyActual, data: { sleep_h: 6 } };
+  const getJson = vi.fn(async (path) => {
+    if (path === "/actuals?limit=120&offset=0") {
+      throw Object.assign(new Error("upgrade"), { code: "SESSION_V2_UPGRADE_REQUIRED" });
+    }
+    if (path.startsWith("/v2/sessions/timeline?")) {
+      const kind = new URLSearchParams(path.split("?")[1]).get("kind");
+      return page(kind, kind === "actual" ? [v2Actual, oldActual] : [], 0, kind === "actual" ? 2 : 0, null);
+    }
+    if (path === "/training/strength-progression/mappings") throw new Error("offline");
+    return {};
+  });
+  render(<HomeDashboard getJson={getJson} date={date} onStartEntry={vi.fn()} />);
+  await screen.findByRole("heading", { name: `${date} · Heute` });
+  expect(within(screen.getByRole("heading", { name: "Morgenwerte" }).closest("section")).getByText("7 h")).toBeVisible();
+  const history = screen.getByText("Kraftverlauf anzeigen").closest("details");
+  expect(history).not.toHaveAttribute("open");
+  expect(getJson).not.toHaveBeenCalledWith("/training/strength-progression/mappings");
+  fireEvent.click(within(screen.getByRole("group", { name: "Woche" })).getByRole("button", { name: /Dienstag, 3\. März/ }));
+  expect(within(screen.getByRole("heading", { name: "Morgenwerte" }).closest("section")).getByText("6 h")).toBeVisible();
+  await waitFor(() => expect(getJson).toHaveBeenCalledWith("/checkin/status?date=2026-03-03"));
+  fireEvent.click(screen.getByText("Kraftverlauf anzeigen"));
+  expect(await screen.findByText(/Persönliche Übungszuordnungen nicht geladen/)).toBeVisible();
+  expect(getJson).toHaveBeenCalledWith("/training/strength-progression/mappings");
+});
+
+it("reports ambiguous morning values instead of choosing one entry", async () => {
+  const v2Actual = { ...actual, data: { ...actual.data, observations: { sleep_h: 7 } } };
+  const oldActual = { ...legacyActual, date, data: { sleep_h: 6 } };
+  const getJson = vi.fn(async (path) => {
+    if (path === "/actuals?limit=120&offset=0") {
+      throw Object.assign(new Error("upgrade"), { code: "SESSION_V2_UPGRADE_REQUIRED" });
+    }
+    if (path.startsWith("/v2/sessions/timeline?")) {
+      const kind = new URLSearchParams(path.split("?")[1]).get("kind");
+      return page(kind, kind === "actual" ? [v2Actual, oldActual] : [], 0, kind === "actual" ? 2 : 0, null);
+    }
+    return {};
+  });
+  render(<HomeDashboard getJson={getJson} date={date} />);
+  expect(await screen.findByText(/Morgenwerte nicht angezeigt/)).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Morgenwerte" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Für diesen Tag liegen mehrere Trainingseinträge vor; bitte/)).toBeVisible();
+});
+
+it("does not claim missing morning values when the selected week fails to load", async () => {
+  const getJson = vi.fn(async (path) => {
+    if (path === "/actuals?limit=120&offset=0") {
+      throw Object.assign(new Error("upgrade"), { code: "SESSION_V2_UPGRADE_REQUIRED" });
+    }
+    if (path.startsWith("/v2/sessions/timeline?")) throw new Error("offline");
+    return {};
+  });
+  render(<HomeDashboard getJson={getJson} date={date} />);
+  expect(await screen.findByText(/Woche konnte nicht geladen werden: offline/)).toBeVisible();
+  expect(screen.queryByText("Für diesen Tag sind keine Morgenwerte erfasst.")).not.toBeInTheDocument();
 });
