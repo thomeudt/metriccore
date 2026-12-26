@@ -16,7 +16,7 @@ export const core = [
     openPoints: ["Dargestellt mit geradem Rücken. Varianten mit bewusst gerundetem Rücken weichen ab."],
   },
   {
-    id: "plank", view: "side", muscles: ["core"], shownWith: "Körpergewicht",
+    id: "plank", voiceCues: "static", view: "side", muscles: ["core"], shownWith: "Körpergewicht",
     rig: {
       start: { toe: [101, 281], foot: 80, leg: { upper: 176, lower: 186 }, torso: -24, arm: { upper: 90, lower: 0 } },
       end: { leg: { upper: 171, lower: 171 }, torso: -9 },
@@ -26,7 +26,7 @@ export const core = [
     openPoints: [HOLD],
   },
   {
-    id: "side-plank", view: "side", muscles: ["core"], shownWith: "Körpergewicht",
+    id: "side-plank", voiceCues: "static", view: "side", muscles: ["core"], shownWith: "Körpergewicht",
     rig: {
       start: { ankle: [98, 268], leg: { upper: 178, lower: 184 }, foot: -50, torso: -33, arm: { upper: -88, lower: -88 }, farArm: { upper: 90, lower: 2 } },
       end: { leg: { upper: 169, lower: 169 }, torso: -11 },
@@ -99,7 +99,7 @@ export const core = [
     openPoints: ["Die Drehung von Rumpf und Hüfte ist in der flachen Darstellung nicht sichtbar. Vor der Freigabe prüfen, ob die Ansicht ausreicht."],
   },
   {
-    id: "farmer-carry", view: "side", muscles: ["forearms", "core"], shownWith: "Kurzhanteln",
+    id: "farmer-carry", voiceCues: "static", view: "side", muscles: ["forearms", "core"], shownWith: "Kurzhanteln",
     rig: {
       start: { hip: [196, 158], ankle: [226, 272], foot: -8, torso: -88, arm: HANG, farLeg: { target: [160, 266], foot: 40 } },
       end: { ankle: [160, 266], foot: 40, farLeg: { target: [226, 272], foot: -8 } },

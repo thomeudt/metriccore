@@ -117,8 +117,10 @@ The optional German voice setting is stored locally and defaults to off.
 “Satz und Pause” announces preparation, set completion and planned rest
 boundaries; “Mit Tempo” also announces phases throughout the guided set.
 The optional `voiceCues: "lift"` on a movement marks a visibly upward
-concentric motion and changes its displayed labels to “Heben” and “Absenken”.
-Other or unknown movements only receive hold cues during the guided tempo.
+concentric motion and uses “Heben” and “Absenken” for both display and speech.
+Other or unknown movements use “Bewegen” and “Ablassen”; both hold phases
+show and announce “Halten”. Static exercises (plank, side plank and farmer
+carry) have no phase announcements, but still receive set and rest cues.
 The first concentric cue is suppressed to avoid cutting off “Satz beginnen”.
 Late or hidden-page prompts are discarded, not queued.
 Audio is unlocked on a tap, click or key press; a suspended context is replaced

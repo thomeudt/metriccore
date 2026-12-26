@@ -7,12 +7,53 @@ import { getVoiceMode, playVoice, playVoiceSample, preloadVoice, setVoiceMode, s
 vi.mock("./exercises.js", () => ({ exercises: [
   { id: "reviewed", review: { status: "approved" } },
   { id: "lift", voiceCues: "lift", review: { status: "approved" } },
+  { id: "static", voiceCues: "static", review: { status: "approved" } },
 ] }));
 vi.mock("./MovementFigure.jsx", () => ({ default: () => <svg role="img" aria-label="Bewegung" /> }));
 vi.mock("../audio/voice.js", () => ({
   getVoiceMode: vi.fn(() => "off"), playVoice: vi.fn(), stopVoice: vi.fn(),
   setVoiceMode: vi.fn(), unlockVoice: vi.fn(), preloadVoice: vi.fn(), playVoiceSample: vi.fn(),
 }));
+
+it.each([
+  ["lift", "Heben", "concentric", "Absenken", "eccentric"],
+  ["reviewed", "Bewegen", "move", "Ablassen", "lower"],
+  ["unknown", "Bewegen", "move", "Ablassen", "lower"],
+  ["static", "Bewegen", null, "Ablassen", null],
+])("keeps phase labels and cues aligned for %s", (id, upLabel, upClip, downLabel, downClip) => {
+  vi.clearAllMocks();
+  getVoiceMode.mockReturnValue("tempo");
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const frames = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+  const { unmount } = render(<ActiveSetView id={id} name="Übung" tempo="1111" prescription={{}}
+    startImmediately onClose={() => {}} onComplete={() => {}} canComplete />);
+  const tick = (time) => {
+    now.mockReturnValue(time);
+    act(() => frames.at(-1)(time));
+  };
+  tick(1800);
+  expect(playVoice).toHaveBeenLastCalledWith("set-start", 1800);
+  tick(3000);
+  expect(screen.getByRole("progressbar", { name: `Fortschritt: ${upLabel}` })).toBeInTheDocument();
+  expect(playVoice).toHaveBeenCalledTimes(1);
+  for (const [time, label, clip] of [
+    [4000, "Halten", id === "static" ? null : "hold"],
+    [5000, downLabel, downClip],
+    [6000, "Halten", id === "static" ? null : "hold"],
+    [7000, upLabel, upClip],
+  ]) {
+    const previousCalls = playVoice.mock.calls.length;
+    tick(time);
+    expect(screen.getByRole("progressbar", { name: `Fortschritt: ${label}` })).toBeInTheDocument();
+    expect(playVoice).toHaveBeenCalledTimes(previousCalls + (clip ? 1 : 0));
+    if (clip) expect(playVoice).toHaveBeenLastCalledWith(clip, time);
+  }
+  unmount();
+  getVoiceMode.mockReturnValue("off");
+  vi.restoreAllMocks();
+});
 
 it.each([
   ["Tempo 3010 kontrolliert", "Tempo: 3-0-1-0"],

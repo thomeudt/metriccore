@@ -7,8 +7,10 @@ const clips = {
   "rest-ten-seconds": () => import("../assets/audio/de/rest-ten-seconds.mp3"),
   "next-set": () => import("../assets/audio/de/next-set.mp3"),
   concentric: () => import("../assets/audio/de/concentric.mp3"),
+  move: () => import("../assets/audio/de/move.mp3"),
   hold: () => import("../assets/audio/de/hold.mp3"),
   eccentric: () => import("../assets/audio/de/eccentric.mp3"),
+  lower: () => import("../assets/audio/de/lower.mp3"),
 };
 const modes = ["off", "sets", "tempo"];
 const files = new Map();
