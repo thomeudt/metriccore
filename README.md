@@ -77,6 +77,7 @@ identity provider; starting the app alone does not bypass sign-in.
 
 ## Documentation
 
+- [Data model](docs/data-model.md)
 - [Setup, configuration, plans, API notes, and troubleshooting](docs/guide.md)
 - [OpenAPI specification](workout-tracker-backend/openapi.yaml)
 - [Movement visualization pilot and review workflow](docs/movement-visualization.md)

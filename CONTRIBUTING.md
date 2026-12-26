@@ -28,6 +28,8 @@ temporary database. The test suites include synthetic SQLite backup and restore
 checks; the operator procedure is in [the rollout guide](docs/identity-and-integrations-rollout.md).
 
 Keep pull requests focused, explain behavior changes, and add tests for
-regressions. Do not include production URLs, credentials, or personal data in
-logs or issue reports. By contributing, you agree that your contributions may
-be distributed under the project's [MIT license](LICENSE).
+regressions. Changes to the data model must update the
+[data model page](docs/data-model.md) in the same pull request. Do not include
+production URLs, credentials, or personal data in logs or issue reports. By
+contributing, you agree that your contributions may be distributed under the
+project's [MIT license](LICENSE).
