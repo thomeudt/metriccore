@@ -217,8 +217,8 @@ export async function playVoiceSample() {
   let timer;
   const running = new Promise((resolve, reject) => {
     checkState = () => {
-      if (unlockError) reject(unlockError);
-      else if (context?.state === "running") resolve(context);
+      if (context?.state === "running") resolve(context);
+      else if (unlockError) reject(unlockError);
     };
     stateListeners.add(checkState);
     checkState();
