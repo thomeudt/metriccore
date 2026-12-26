@@ -75,6 +75,26 @@ test("all local and external references resolve", () => {
   }
 });
 
+test("reviewed descriptions retain their complete text without stray schema keys", () => {
+  const context = spec.paths["/api/training/coaching-context"].get.responses["200"]
+    .content["application/json"].schema.properties;
+  const schemas = spec.components.schemas;
+  const descriptions = [
+    [context.strategy, "Current plan text (up to 500 characters), phase, targets, overrides, and weekly-template expectations."],
+    [context.planning, "Saved plans, comparisons, and dates without saved plans."],
+    [context.data_quality, "Coverage, historical exclusions, duplicates, invalid records, and calculation limitations."],
+    [schemas.ExerciseOccurrenceReference.properties.source_version, "SHA-256 fingerprint of the source ID, date and content."],
+    [schemas.ExerciseCoverage.properties.occurrences.items.properties.recorded_personal_id,
+      "Personal identity already present in the source, if any."],
+    [schemas.ExerciseCoverage.properties.blockers.items.properties.raw_value,
+      "Original text or invalid source value, when available."],
+  ];
+  for (const [schema, description] of descriptions) {
+    expect(schema.description).toBe(description);
+    expect(Object.values(schema)).not.toContain(null);
+  }
+});
+
 test("every operation has an ID, summary, one known tag, and a response; paths follow tag order", () => {
   expect(spec.tags.map((tag) => tag.name)).toEqual(tags);
   spec.tags.forEach((tag) => expect(tag.description).toEqual(expect.any(String)));
@@ -217,6 +237,42 @@ describe("v2 day schemas", () => {
     expect(putResponse({ day: null, revision: 0 })).toBe(false);
     expect(conflict(spec.components.examples.RevisionConflict.value)).toBe(true);
     expect(reconcile(spec.components.examples.WorkoutReconciliation.value)).toBe(true);
+  });
+
+  test("import, workout link and move request schemas enforce their reviewed shapes", () => {
+    const compileRequest = (url, method) => {
+      const schema = clone(spec.paths[url][method].requestBody.content["application/json"].schema);
+      visit(schema, (node) => {
+        if (node.$ref?.startsWith("#/")) node.$ref = `urn:metriccore:openapi${node.$ref}`;
+      });
+      return ajv.compile(schema);
+    };
+    const importActivity = compileRequest("/api/v2/sessions/actuals/import", "post");
+    const link = compileRequest("/api/v2/sessions/plans/{date}/sessions/{sessionId}/workout-link", "put");
+    const preview = compileRequest("/api/v2/sessions/plans/{date}/move-preview", "post");
+    const move = compileRequest("/api/v2/sessions/plans/{date}/move", "post");
+    const session = { session_id: "ride", sport: "cycling", sets: [],
+      provider_activity: { provider: "intervals", account_id: "account", external_id: "123" } };
+    const imported = { date: "2026-12-26", session };
+    expect(importActivity(imported)).toBe(true);
+    expect(importActivity({ ...imported, extra: true })).toBe(false);
+    expect(importActivity({ ...imported, session: { ...session, provider_activity: null } })).toBe(false);
+    expect(importActivity({ ...imported, session: { ...session, provider_activity: { provider: "intervals" } } })).toBe(false);
+    expect(importActivity({ ...imported, session: { sport: "cycling", sets: [], provider_activity: session.provider_activity } }))
+      .toBe(false);
+    expect(link({ link: null })).toBe(true);
+    expect(link({ link: { workout_id: "workout" } })).toBe(true);
+    expect(link({ link: { workout_id: "workout", uid: "u", provider: "intervals", event_id: 1 } })).toBe(true);
+    expect(link({ link: { workout_id: "workout", uid: "u" } })).toBe(false);
+    expect(link({ link: {} })).toBe(false);
+    expect(link({ link: null, extra: true })).toBe(false);
+    const details = { destination: "2026-12-27", targetRevision: 0, swap: false };
+    expect(preview(details)).toBe(true);
+    expect(preview({ ...details, affectedLinks: [] })).toBe(false);
+    expect(preview({ ...details, extra: true })).toBe(false);
+    expect(move(details)).toBe(false);
+    expect(move({ ...details, affectedLinks: [] })).toBe(true);
+    expect(move({ ...details, affectedLinks: [], extra: true })).toBe(false);
   });
 
   test.each([

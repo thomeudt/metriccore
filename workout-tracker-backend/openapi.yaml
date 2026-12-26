@@ -264,9 +264,7 @@ paths:
                 - link
               properties:
                 link:
-                  type:
-                    - object
-                    - 'null'
+                  $ref: '#/components/schemas/WorkoutLink'
                   description: Workout reference or null to unlink
       responses:
         '200':
@@ -585,17 +583,7 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/SessionV2Move'
-                - type: object
-                  required:
-                    - affectedLinks
-                  properties:
-                    affectedLinks:
-                      type: array
-                      items:
-                        type: object
-                      description: Exact links returned by the reviewed preview
+              $ref: '#/components/schemas/SessionV2MoveRequest'
       responses:
         '200':
           description: 'Moved day, revision, optional swapped day and affectedLinks'
@@ -1132,16 +1120,10 @@ paths:
                     description: Completed sessions and weekly counts; unavailable historical values are null.
                   planning:
                     type: object
-                    description: Saved plans
-                    comparisons: null
-                    and dates without saved plans.: null
+                    description: 'Saved plans, comparisons, and dates without saved plans.'
                   data_quality:
                     type: object
-                    description: Coverage
-                    historical exclusions: null
-                    duplicates: null
-                    invalid records: null
-                    and calculation limitations.: null
+                    description: 'Coverage, historical exclusions, duplicates, invalid records, and calculation limitations.'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4021,6 +4003,7 @@ components:
                 - released
     SessionV2Move:
       type: object
+      additionalProperties: false
       required:
         - destination
         - targetRevision
@@ -4034,6 +4017,28 @@ components:
           minimum: 0
         swap:
           type: boolean
+    SessionV2MoveRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - destination
+        - targetRevision
+        - swap
+        - affectedLinks
+      properties:
+        destination:
+          type: string
+          format: date
+        targetRevision:
+          type: integer
+          minimum: 0
+        swap:
+          type: boolean
+        affectedLinks:
+          type: array
+          items:
+            type: object
+          description: Exact links returned by the reviewed preview
     PersonalExerciseInput:
       type: object
       additionalProperties: false
@@ -4125,8 +4130,7 @@ components:
         source_version:
           type: string
           pattern: '^[a-f0-9]{64}$'
-          description: SHA-256 fingerprint of the source ID
-          date and content.: null
+          description: 'SHA-256 fingerprint of the source ID, date and content.'
         location:
           type: string
           description: JSON-pointer-like location supplied by the report.
@@ -4203,8 +4207,7 @@ components:
                 type:
                   - string
                   - 'null'
-                description: Personal identity already present in the source
-                if any.: null
+                description: 'Personal identity already present in the source, if any.'
               classification:
                 anyOf:
                   - $ref: '#/components/schemas/ExerciseClassification'
@@ -4234,8 +4237,7 @@ components:
               reviewable:
                 type: boolean
               raw_value:
-                description: Original text or invalid source value
-                when available.: null
+                description: 'Original text or invalid source value, when available.'
         duplicate_dates:
           type: array
           items:
