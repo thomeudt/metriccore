@@ -364,6 +364,11 @@ owning account.
 
 JSON request bodies are limited to 256 KiB by default, 32 KiB for AI routes, 2 MiB for Intervals workout/Planner document writes, and 8 MiB for backup imports. Imports accept up to 10,000 entries and store them under the signed-in account. AI routes share limits of 12 requests per account and 120 requests per backend process per 10-minute window. The limits reset when the process restarts.
 
+API requests are limited to 300 per client IP and backend process per 15 minutes.
+Measurements, photos, and check-ins each have a separate limit of 120 requests
+per client IP and backend process per 15 minutes, in addition to the API limit.
+A reverse proxy may cause multiple users to share the same client IP.
+
 ---
 
 ## Scripts
