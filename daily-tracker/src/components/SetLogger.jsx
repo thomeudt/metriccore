@@ -9,7 +9,7 @@ import { movementFor } from "../movement/movementFor.js";
 import { closeHistoryOverlay, openHistoryOverlay } from "../hooks/useViewHistory.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
 import ExercisePicker from "./ExercisePicker.jsx";
-import { playVoice, stopVoice, unlockVoice } from "../audio/voice.js";
+import { playVoice, stopVoice } from "../audio/voice.js";
 
 const MovementPreview = lazy(() => import("../movement/MovementPreview.jsx"));
 const MOVEMENT_OVERLAY = "movement";
@@ -248,7 +248,6 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function startActiveSet() {
     if (window.history.state?.overlay === MOVEMENT_OVERLAY) return;
     onRestCancel?.();
-    unlockVoice();
     void playVoice("ready");
     openHistoryOverlay(MOVEMENT_OVERLAY, { mode: "active", setIndex: index });
     setMovement(activeMovement(set, index, true, catalog));
@@ -354,7 +353,6 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     const target = sets[movement.nextIndex];
     if (!target || isSetDone(target)) return;
     onRestCancel?.();
-    unlockVoice();
     void playVoice("ready");
     setPicked(movement.nextIndex);
     updateMovement(activeMovement(target, movement.nextIndex, true, catalog));
