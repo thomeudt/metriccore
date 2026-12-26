@@ -15,6 +15,7 @@ import { findExercise } from "../movement/exerciseIndex.js";
 import { movementFor } from "../movement/movementFor.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
 import { discardDayDrafts, listDayDraftKeys, readSessionDraft, writeSessionDraft } from "../helpers/sessionDraftStorage.js";
+import { sessionPlanSuggestions } from "../helpers/sessionPlanSuggestions.js";
 
 const kinds = ["plans", "actuals"];
 const movementOverlay = "session-v2-movement";
@@ -1140,7 +1141,11 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                               });
                             });
                           }}>Weiterer Satz dieser Übung</button>
-                          <button type="button" onClick={() => setRest({ sessionId: session.session_id, since: Date.now(), seconds: set.rest_seconds, announce: true })}>
+                          <button type="button" onClick={() => {
+                            const planned = planSessions.find((item) => item.session_id === session.planned_session_id);
+                            const seconds = sessionPlanSuggestions(session.sets, planned)[setIndex]?.rest_seconds ?? null;
+                            setRest({ sessionId: session.session_id, since: Date.now(), seconds, announce: seconds != null });
+                          }}>
                             Satz abgeschlossen · Pause starten
                           </button>
                         </div>
