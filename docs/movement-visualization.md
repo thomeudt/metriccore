@@ -116,6 +116,8 @@ concentric motion and changes its displayed labels to “Heben” and “Absenke
 Other or unknown movements only receive hold cues during the guided tempo.
 The first concentric cue is suppressed to avoid cutting off “Satz beginnen”.
 Late or hidden-page prompts are discarded, not queued.
+The v2 workout-complete prompt requires a confirmed save. The legacy logger
+omits that prompt because its asynchronous autosave has no confirmation.
 
 Rest cues use only `rest_seconds` from the uniquely matched planned v2 set.
 An unknown planned rest counts up without cues. In the full-screen rest view,
