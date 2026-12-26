@@ -301,7 +301,7 @@ async function saveInTransaction(conn, userId, kind, day, expected, allowWorkout
   validateChanged(day, current.day, kind === "plan" ? v2PlanRules : v2ActualRules);
   const legacy = kind === "plan" ? "daily_plans" : "actuals";
   if ((await all(conn, `SELECT 1 FROM ${legacy} WHERE user_id = ? AND date = ? LIMIT 1`, [userId, day.date])).length) {
-    throw failure(409, "A legacy day already exists; explicit conversion is required.");
+    throw failure(409, "This day is stored in v1 and cannot be accessed as v2.");
   }
   await validateReferences(conn, userId, kind, day);
   if (kind === "plan") {
