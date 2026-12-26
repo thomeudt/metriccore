@@ -19,8 +19,8 @@ cutover and rollback requirements.
 | 2. Recording and planning | Merged | Shared recording components, multiple sessions, revision-checked autosave and mixed history. |
 | 3. Workout lifecycle | Merged | Per-session Intervals links, explicitly approved uploads and deletion, move/swap preview and recovery of uncertain writes. |
 | 4. MCP and coaching | Merged | Capability negotiation, v2 approval workflows, MCP integration and v2-aware coaching context, verified with isolated synthetic tests. |
-| 5. Backup and mixed-format operation | In progress | Keep historical days in v1; use a configurable cutover for existing installations and v2 from the start for new installations. |
-| 6. Release verification | Not started | Verify workflows, compatibility and rollout/rollback readiness before separately approved activation. |
+| 5. Backup and mixed-format operation | Merged | Keep historical days in v1; use a configurable cutover for existing installations and v2 from the start for new installations. |
+| 6. Release verification | Merged | Verify workflows, compatibility and rollout/rollback readiness before separately approved activation. |
 
 ### Release blockers and operating limits
 
@@ -60,7 +60,7 @@ cutover and rollback requirements.
 | MCP contracts and cycling metrics | Merged | Corrected annotations and read-only FTP behavior; unknown IF/TSS are represented as `null`. |
 | Domain validation | Merged and deployed | Semantic validation of new values while preserving compatible historical values and explicit unknowns. |
 | Documentation cleanup | Merged | Consolidated introductions and linked guides. |
-| Unified coaching context | In review | Read-only MetricCore aggregation and MCP composition; historical actuals remain excluded where recording times cannot be reconstructed. |
+| Unified coaching context | Merged | Read-only MetricCore aggregation and MCP composition; historical actuals remain excluded where recording times cannot be reconstructed. |
 
 Cross-repository contract tests run the real MCP client against an isolated
 MetricCore API with synthetic users and a test-only auth stub; they do not
