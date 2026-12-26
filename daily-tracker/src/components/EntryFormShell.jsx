@@ -25,7 +25,7 @@ export default function EntryFormShell({ date, tab, onPickTab, onClose, saveStat
       {notices}
       <div className="segmented form-tabs" role="group" aria-label="Bereich">
         {tabs.map((item) => (
-          <button key={item.key} type="button" aria-pressed={item.key === tab}
+          <button key={item.key} type="button" className="form-tab" aria-pressed={item.key === tab}
             onClick={() => onPickTab(item.key)}>{item.label}</button>
         ))}
       </div>

@@ -3,6 +3,7 @@ import DailyCard from "./DailyCard.jsx";
 import SessionSummary from "../components/SessionSummary.jsx";
 import SessionDayFields from "../components/SessionDayFields.jsx";
 import { validateTimelinePage } from "../helpers/sessionTimeline.js";
+import { sportLabel, sportTab } from "../helpers/sessionSport.js";
 
 const pageSize = 20;
 
@@ -80,7 +81,13 @@ export default function SessionTimeline({ getJson, onOpenV2, onEditLegacy, onDel
             <SessionSummary key={session.session_id} session={session} />
           )) : <p>Keine Einheiten in diesem Tag erfasst.</p>}
           <SessionDayFields kind="actuals" day={item.data} readOnly />
-          <button type="button" onClick={() => onOpenV2(item.date)}>Eintrag bearbeiten</button>
+          {item.data.sessions.length ? item.data.sessions.map((session, index) => (
+            <button type="button" className="text-button" key={session.session_id}
+              aria-label={item.data.sessions.length > 1 ? `${sportLabel(session.sport)} bearbeiten, Einheit ${index + 1}` : undefined}
+              onClick={() => onOpenV2(item.date, sportTab(session.sport), session.session_id)}>
+              {item.data.sessions.length > 1 ? `${sportLabel(session.sport)} bearbeiten` : "Eintrag bearbeiten"}
+            </button>
+          )) : <button type="button" className="text-button" onClick={() => onOpenV2(item.date, "morning")}>Eintrag bearbeiten</button>}
         </section>
       ))}
       {loading ? <p>Verlauf wird geladen …</p> : null}

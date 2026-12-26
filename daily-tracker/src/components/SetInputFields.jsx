@@ -12,7 +12,7 @@ export default function SetInputFields({ draft, onChange, disabled = false }) {
       <span>Wiederholungen in Reserve</span>
       <div className="segmented">
         {[0, 1, 2, 3, 4].map((n) => (
-          <button key={n} type="button" disabled={disabled}
+          <button key={n} type="button" className="segment" disabled={disabled}
             aria-pressed={draft.RIR != null && (n === 4 ? draft.RIR >= 4 : Math.floor(draft.RIR) === n)}
             onClick={() => onChange({ RIR: n })}>{n === 4 ? "4+" : n}</button>
         ))}

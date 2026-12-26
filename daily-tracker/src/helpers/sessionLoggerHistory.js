@@ -3,6 +3,13 @@ function identity(set) {
   return JSON.stringify([set.personal_exercise_id, set.exercise_id ?? null, set.variant_id ?? null]);
 }
 
+export function loggerCompatible(set) {
+  const load = set.load;
+  return typeof set.recorded_name === "string" && set.recorded_name.trim() &&
+    (load == null || ((load.unit == null && load.value == null) ||
+      (typeof load.unit === "string" && load.unit.toLowerCase() === "kg")));
+}
+
 export function loggerHistory(items, beforeDate) {
   const entries = [];
   const seen = new Set();

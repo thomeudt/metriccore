@@ -1,17 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import SetLogger from "./SetLogger.jsx";
-import { loggerHistory } from "../helpers/sessionLoggerHistory.js";
+import { loggerCompatible, loggerHistory } from "../helpers/sessionLoggerHistory.js";
 import { loadTimelineRange } from "../helpers/sessionTimeline.js";
 import SessionSummary from "./SessionSummary.jsx";
 import { sessionPlanSuggestions } from "../helpers/sessionPlanSuggestions.js";
 import { readSessionDraft, writeSessionDraft } from "../helpers/sessionDraftStorage.js";
-
-function compatible(set) {
-  const load = set.load;
-  return typeof set.recorded_name === "string" && set.recorded_name.trim() &&
-    (load == null || ((load.unit == null && load.value == null) ||
-      (typeof load.unit === "string" && load.unit.toLowerCase() === "kg")));
-}
 
 function loggerSet(set, planned) {
   const min = planned?.reps?.min;
@@ -65,11 +58,10 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
       });
     return () => { active = false; };
   }, [date, getJson]);
-  if (!session.sets.every(compatible)) {
+  if (!session.sets.every(loggerCompatible)) {
     return <p className="notice">Der Satzlogger benötigt Übungsnamen und Lasten in kg.
       Bearbeite unklare oder anders bezeichnete Lasten in den Satzdetails.</p>;
   }
-  if (past.date !== date) return <p className="quiet">Frühere Leistungen werden geladen …</p>;
   const saved = stored.value;
   const savedDraftsValid = saved == null || (saved && typeof saved === "object" && !Array.isArray(saved) &&
     saved.drafts && typeof saved.drafts === "object" && !Array.isArray(saved.drafts) &&
@@ -85,7 +77,7 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
     {storageError && <p className="notice is-error" role="alert">{storageError}</p>}
     <textarea readOnly aria-label="Lokaler Satzentwurf"
       value={stored.raw ?? JSON.stringify(saved, null, 2)} />
-    <button type="button" onClick={() => {
+    <button type="button" className="secondary" onClick={() => {
       if (!window.confirm("Lokalen Satzentwurf endgültig verwerfen?")) return;
       const warning = writeSessionDraft(draftOwner, date, session.session_id, null);
       setStorageError(warning);
@@ -107,6 +99,7 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
     <>
     {error ? <p className="notice is-error" role="alert">{error}</p> : null}
     {storageError ? <p className="notice is-error" role="alert">{storageError}</p> : null}
+    {past.date !== date ? <p className="quiet">Frühere Leistungen werden geladen …</p> : null}
     {past.warning ? <p className="notice" role="status">{past.warning}</p> : null}
     {plannedSession ? <details>
       <summary>Aktuellen Plan für diese Einheit ansehen</summary>
@@ -114,7 +107,7 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
       <SessionSummary session={plannedSession} planned />
     </details> : null}
     <SetLogger gym={gym} date={date} history={past.entries} requireExplicitValues v2Suggestions continuous
-      busy={busy} saveError={saveError || error} draftWarning={storageError || draftWarning} initialDrafts={initialDrafts}
+      busy={busy || past.date !== date} saveError={saveError || error} draftWarning={storageError || draftWarning} initialDrafts={initialDrafts}
       onDraftsChange={(drafts) => setStorageError(writeSessionDraft(draftOwner, date, session.session_id,
         Object.keys(drafts).length ? { revision: getRevision(), drafts } : null))}
       onDraftChange={onDraftChange}

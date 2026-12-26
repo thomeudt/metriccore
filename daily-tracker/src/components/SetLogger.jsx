@@ -433,7 +433,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       <ul className="logger-list">
         {groups.map((g) => (
           <li key={g.idx[0]}>
-            <button type="button" aria-pressed={!isFinished && g === group} onClick={() => setPicked(g.idx.find((i) => !isSetDone(sets[i])) ?? g.idx[0])}>
+            <button type="button" className="logger-exercise" aria-pressed={!isFinished && g === group} onClick={() => setPicked(g.idx.find((i) => !isSetDone(sets[i])) ?? g.idx[0])}>
               <span>{g.exercise}</span>
               <span className="marks" role="img" aria-label={`${g.idx.filter((i) => isSetDone(sets[i])).length} von ${g.idx.length} Sätzen`}>
                 {g.idx.map((i) => <i key={i} className={isSetDone(sets[i]) ? "is-done" : ""} />)}

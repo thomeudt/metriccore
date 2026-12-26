@@ -29,8 +29,10 @@ describe("mixed session timeline", () => {
     render(<SessionTimeline getJson={getJson} onOpenV2={onOpenV2}
       onEditLegacy={onEditLegacy} onDeleteLegacy={vi.fn()} />);
     expect(await screen.findAllByRole("heading", { name: "strength" })).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Eintrag bearbeiten" }));
-    expect(onOpenV2).toHaveBeenCalledWith(v2.date);
+    fireEvent.click(screen.getByRole("button", { name: "Kraft bearbeiten, Einheit 1" }));
+    expect(onOpenV2).toHaveBeenLastCalledWith(v2.date, "gym", "one");
+    fireEvent.click(screen.getByRole("button", { name: "Kraft bearbeiten, Einheit 2" }));
+    expect(onOpenV2).toHaveBeenLastCalledWith(v2.date, "gym", "two");
     fireEvent.click(screen.getByRole("button", { name: "Ältere Tage laden" }));
     const legacySection = (await screen.findByRole("heading", { name: /bisheriger Eintrag/ })).closest("section");
     fireEvent.click(within(legacySection).getByText("Gym"));
@@ -50,6 +52,21 @@ describe("mixed session timeline", () => {
     expect(screen.getAllByRole("heading", { name: "strength" })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Ältere Tage laden" }));
     expect(await screen.findByRole("heading", { name: /bisheriger Eintrag/ })).toBeInTheDocument();
+  });
+
+  it("opens each session in the tab corresponding to its sport", async () => {
+    const entry = structuredClone(v2);
+    entry.data.sessions = [
+      { session_id: "ride", sport: "cycling", sets: [] },
+      { session_id: "other", sport: "swimming", sets: [] },
+    ];
+    const onOpenV2 = vi.fn();
+    render(<SessionTimeline getJson={vi.fn().mockResolvedValue(page([entry], 0, 1, null))}
+      onOpenV2={onOpenV2} onEditLegacy={vi.fn()} onDeleteLegacy={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Rad bearbeiten, Einheit 1" }));
+    expect(onOpenV2).toHaveBeenLastCalledWith(entry.date, "ride", "ride");
+    fireEvent.click(screen.getByRole("button", { name: "Weitere bearbeiten, Einheit 2" }));
+    expect(onOpenV2).toHaveBeenLastCalledWith(entry.date, "other", "other");
   });
 
   it("shows each actual session and distinguishes unknown values from zero", async () => {
@@ -83,8 +100,8 @@ describe("mixed session timeline", () => {
     const onStartEntry = vi.fn();
     render(<AppViewRouter view="progress" getJson={getJson} onStartEntry={onStartEntry}
       historyError={{ code: "SESSION_V2_UPGRADE_REQUIRED" }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Eintrag bearbeiten" }));
-    expect(onStartEntry).toHaveBeenCalledWith(v2.date);
+    fireEvent.click(await screen.findByRole("button", { name: "Kraft bearbeiten, Einheit 1" }));
+    expect(onStartEntry).toHaveBeenCalledWith(v2.date, "gym", "one");
     await waitFor(() => expect(getJson).toHaveBeenCalledTimes(1));
   });
 });
