@@ -471,6 +471,31 @@ describe("per-user encrypted Intervals.icu integration", () => {
       .expect(({ body }) => expect(body.error).toBe("Intervals.icu returned an invalid response"));
   });
 
+  test("reads analyzed activity intervals from the provider's interval response", async () => {
+    await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
+      .send({ athleteId: "athlete-1", apiKey: "test-key" }).expect(200);
+    const interval = { id: 1, type: "WORK", start_time: 30, end_time: 90, average_watts: 200 };
+    fetchImpl.mockResolvedValueOnce({
+      ok: true, json: async () => ({ id: "i-synthetic", icu_intervals: [interval], icu_groups: [] }),
+    });
+    const response = await request(app).get("/api/integrations/intervals/activities/i-synthetic/laps")
+      .set("X-Test-User", "owner").expect(200);
+    expect(response.body).toEqual({ items: [interval] });
+    expect(fetchImpl.mock.calls[0][0]).toBe("https://intervals.icu/api/v1/activity/i-synthetic/intervals");
+
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ icu_intervals: [] }) });
+    await request(app).get("/api/integrations/intervals/activities/i-synthetic/laps")
+      .set("X-Test-User", "owner").expect(200, { items: [] });
+    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: "i-synthetic" }) });
+    await request(app).get("/api/integrations/intervals/activities/i-synthetic/laps")
+      .set("X-Test-User", "owner").expect(502);
+    fetchImpl.mockResolvedValueOnce({ ok: false, status: 404 });
+    await request(app).get("/api/integrations/intervals/activities/i-synthetic/laps")
+      .set("X-Test-User", "owner").expect(502, {
+        error: "Intervals.icu request failed", upstream_status: 404,
+      });
+  });
+
   test("implements each contract proxy route against the fixed Intervals.icu host", async () => {
     await request(app).put("/api/integrations/intervals").set("X-Test-User", "owner")
       .send({ athleteId: "athlete-1", apiKey: "secret-api-key", workoutType: "WORKOUT" }).expect(200);
@@ -480,7 +505,7 @@ describe("per-user encrypted Intervals.icu integration", () => {
         path.endsWith("/sport-settings/Ride") ? { id: 5, ftp: 250 } :
         path.endsWith("/events/42") && options.method === "DELETE" ? {} :
           path.endsWith("/events/42") ? { id: 42, name: "Event" } :
-            path.endsWith("/activity/900/laps") ? [{ lap: 1 }] :
+            path.endsWith("/activity/900/intervals") ? { icu_intervals: [{ id: 1, type: "WORK" }] } :
               path.endsWith("/activity/900/streams") ? [{ type: "watts", data: [200, null] }] :
                 path.endsWith("/activity/900") ? { id: 900, name: "Ride" } :
                   path.endsWith("/wellness") ? [{ id: "2026-12-24", ctl: 60, atl: 55 }] :
@@ -496,7 +521,7 @@ describe("per-user encrypted Intervals.icu integration", () => {
       [() => request(app).delete("/api/integrations/intervals/events/42").set("X-Test-User", "owner"), { deleted: true }],
       [() => request(app).get("/api/integrations/intervals/activities?from=2026-12-01&to=2026-12-31&type=Ride").set("X-Test-User", "owner"), { items: [] }],
       [() => request(app).get("/api/integrations/intervals/activities/900").set("X-Test-User", "owner"), { activity: { id: 900, name: "Ride" } }],
-      [() => request(app).get("/api/integrations/intervals/activities/900/laps").set("X-Test-User", "owner"), { items: [{ lap: 1 }] }],
+      [() => request(app).get("/api/integrations/intervals/activities/900/laps").set("X-Test-User", "owner"), { items: [{ id: 1, type: "WORK" }] }],
       [() => request(app).get("/api/integrations/intervals/activities/900/streams?types=watts&stride=2").set("X-Test-User", "owner"), { items: [{ type: "watts", data: [200, null] }] }],
       [() => request(app).get("/api/integrations/intervals/training-load?from=2026-12-01&to=2026-12-31").set("X-Test-User", "owner"), { items: [{ id: "2026-12-24", ctl: 60, atl: 55 }] }],
       [() => request(app).put("/api/integrations/intervals/profile/ftp").set("X-Test-User", "owner").send({ ftp: 260 }), { updated: true }],

@@ -555,8 +555,8 @@ function createIntegrationRouter(db, {
     } catch {
       return res.status(500).json({ error: "Could not load Intervals.icu settings" });
     }
-    return proxy(req, res, config, `/activity/${encodeURIComponent(req.params.activityId)}/laps`, {},
-      (payload) => isObjectArray(payload) ? { items: payload } : null);
+    return proxy(req, res, config, `/activity/${encodeURIComponent(req.params.activityId)}/intervals`, {},
+      (payload) => payload && isObjectArray(payload.icu_intervals) ? { items: payload.icu_intervals } : null);
   });
 
   router.get("/api/integrations/intervals/activities/:activityId/streams", async (req, res) => {
