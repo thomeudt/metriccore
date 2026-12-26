@@ -3,7 +3,7 @@
 How MetricCore stores data. The code is authoritative; this page explains it.
 Last checked against the code on 2026-12-26.
 
-Related: [session model proposal](session-model-proposal.md) for the design
+Related: [session model proposal](archive/session-model-proposal.md) for the design
 background, [compatibility matrix](session-v2-compatibility.md) for v1/v2
 behavior, [OpenAPI specification](../workout-tracker-backend/openapi.yaml) for
 the API, and

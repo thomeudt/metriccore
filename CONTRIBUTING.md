@@ -22,7 +22,8 @@ npm run build
 
 CI runs these checks on pushes and pull requests. The backend currently defines
 no lint, type-check, or production-build script; the JavaScript frontend has no
-type-check script. See the [README](README.md) for local configuration. Never
+type-check script. The frontend lint baseline retains narrowly documented
+effect exceptions. See the [README](README.md) for local configuration. Never
 run migrations against a real database while testing; use an isolated copy or
 temporary database. The test suites include synthetic SQLite backup and restore
 checks; the operator procedure is in [the rollout guide](docs/identity-and-integrations-rollout.md).
