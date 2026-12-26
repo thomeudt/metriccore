@@ -60,7 +60,7 @@ test("persists the installation default even when legacy data is later removed",
   }
 });
 
-test("applies the cutover only to new days and keeps mixed existing days editable", async () => {
+test("blocks legacy writes at the cutover while retaining mixed days", async () => {
   const future = "2026-12-26";
   const before = "2026-12-24";
   delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
@@ -80,7 +80,11 @@ test("applies the cutover only to new days and keeps mixed existing days editabl
   await expect(patchDay(db, "one", before, {}, false, "0")).resolves.toMatchObject({ date: before });
   const saved = await put(`/actuals/${future}`, { ...actual, date: future, sessions: [] }).expect(200);
   await expect(legacyPlans.save(db, "one", { ...oldPlan, plan_notes: "still v1" }, oldRevision))
-    .resolves.toBeGreaterThan(oldRevision);
+    .rejects.toMatchObject({ status: 409, code: "SESSION_V2_REQUIRED" });
+  await expect(legacyPlans.remove(db, "one", future, oldRevision))
+    .rejects.toMatchObject({ status: 409, code: "SESSION_V2_REQUIRED" });
+  await expect(legacyPlans.move(db, "one", future, before, oldRevision, 0, false))
+    .rejects.toMatchObject({ status: 409, code: "SESSION_V2_REQUIRED" });
   const timeline = await get(`/timeline?kind=actual&from=${before}&to=${future}`).expect(200);
   expect(timeline.body.items.map((item) => [item.date, item.source])).toEqual([[future, "v2"], [before, "legacy"]]);
 
@@ -101,7 +105,7 @@ test("fails closed for invalid cutover configuration", async () => {
   await get("/capabilities").expect(200).expect(({ body }) => expect(body.cutover_date).toBe(date));
 });
 
-test("moves an existing legacy plan across the cutoff without converting it", async () => {
+test("rejects moving an existing legacy plan across the cutoff", async () => {
   const before = "2026-12-24";
   const after = "2026-12-26";
   const legacy = { version: "DAY_PLAN v1", date: before, status: "planned",
@@ -109,11 +113,11 @@ test("moves an existing legacy plan across the cutoff without converting it", as
   await get("/capabilities").expect(200);
   process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = date;
   const revision = await legacyPlans.save(db, "one", legacy, 0);
-  const moved = await legacyPlans.move(db, "one", before, after, revision, 0, false);
-  expect(moved.plan).toMatchObject({ version: "DAY_PLAN v1", date: after });
+  await expect(legacyPlans.move(db, "one", before, after, revision, 0, false))
+    .rejects.toMatchObject({ status: 409, code: "SESSION_V2_REQUIRED" });
   const timeline = await get(`/timeline?kind=plan&from=${before}&to=${after}`).expect(200);
   expect(timeline.body.items).toHaveLength(1);
-  expect(timeline.body.items[0]).toMatchObject({ date: after, source: "legacy" });
+  expect(timeline.body.items[0]).toMatchObject({ date: before, source: "legacy" });
 });
 
 test("requires authentication and revisions while isolating linked plan and actual days", async () => {

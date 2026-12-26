@@ -78,6 +78,43 @@ describe("API security regression tests", () => {
     }
   });
 
+  test("keeps existing post-cutover legacy actuals readable but rejects every write path", async () => {
+    const oldCutover = process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+    const user = "existing-cutover-owner";
+    const day = { date: "2026-07-02", gym: { done: true, sets: [{ exercise: "Squat", reps: 8, load: 60 }] } };
+    try {
+      const saved = await request(app).post("/api/actuals").set("X-Test-User", user).send(day).expect(201);
+      const id = saved.body.id;
+      const match = `"${saved.body.revision}"`;
+      process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = "2026-07-01";
+      const blocked = (response) => expect(response.body.code).toBe("SESSION_V2_REQUIRED");
+      await request(app).patch(`/api/actuals/by-date/${day.date}`).set("X-Test-User", user)
+        .set("If-Match", match).send({ changes: { sleep_h: 8 } }).expect(409).expect(blocked);
+      await request(app).patch(`/api/actuals/${id}/sets`).set("X-Test-User", user)
+        .set("If-Match", match).send({ operations: [{ op: "update", index: 0, changes: { reps: 9 } }] })
+        .expect(409).expect(blocked);
+      await request(app).put(`/api/actuals/${id}`).set("X-Test-User", user)
+        .set("If-Match", match).send({ ...day, sleep_h: 8 }).expect(409).expect(blocked);
+      await request(app).delete(`/api/actuals/${id}`).set("X-Test-User", user)
+        .set("If-Match", match).expect(409).expect(blocked);
+      for (const input of [
+        { mode: "merge", items: [day] },
+        { mode: "replace", items: [{ date: "2026-06-30" }] },
+      ]) {
+        const preview = await request(app).post("/api/actuals/import").set("X-Test-User", user)
+          .send({ ...input, preview: true }).expect(200);
+        await request(app).post("/api/actuals/import").set("X-Test-User", user)
+          .send({ ...input, expected: preview.body.expected }).expect(409).expect(blocked);
+      }
+      await request(app).get(`/api/actuals/${id}`).set("X-Test-User", user).expect(200)
+        .expect(({ body }) => expect(body.item.data).toMatchObject(day));
+    } finally {
+      if (oldCutover === undefined) delete process.env.METRICCORE_SESSION_V2_CUTOVER_DATE;
+      else process.env.METRICCORE_SESSION_V2_CUTOVER_DATE = oldCutover;
+    }
+  });
+
   test("imports a backup from a former account into the signed-in account", async () => {
     const body = {
       mode: "merge",

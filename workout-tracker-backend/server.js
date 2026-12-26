@@ -14,7 +14,7 @@ const { upgradeRequired, isVersionedDocument } = require("./services/sessionVers
 const { assertRetainedFields } = require("./services/retainedFields");
 const { all, run, transaction } = require("./services/dailyPlanStore");
 const { initializeActualRevisions } = require("./services/actualRevisions");
-const { getPolicy, initializePolicy, assertNewDayFormat } = require("./services/sessionCutover");
+const { getPolicy, initializePolicy, assertNewDayFormat, assertLegacyCutoverWrite } = require("./services/sessionCutover");
 
 const db = require("./db/connection");
 const { migrateCoachChat } = require("./services/identityStore");
@@ -440,6 +440,8 @@ app.put('/api/actuals/:id', async (req, res) => {
     const saved = await transaction(db, async (conn) => {
     const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ? AND user_id = ?", [id, userId]);
     if (!row) throw actualsFailure(404, 'Eintrag nicht gefunden.');
+    assertLegacyCutoverWrite(row.date);
+    assertLegacyCutoverWrite(dailyActuals.date);
     if (dailyActuals.date !== row.date) await assertNewDayFormat(conn, dailyActuals.date, "legacy");
     if (match !== `"${actualVersion(row)}"`) {
       throw actualsFailure(409, "Der Eintrag wurde zwischenzeitlich geaendert.");
@@ -506,6 +508,7 @@ app.delete('/api/actuals/:id', async (req, res) => {
     await transaction(db, async (conn) => {
     const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ? AND user_id = ?", [id, userId]);
     if (!row) throw actualsFailure(404, 'Eintrag nicht gefunden.');
+    assertLegacyCutoverWrite(row.date);
     if (isVersionedDocument(formatActual(row).data)) throw upgradeRequired();
     if (match !== `"${actualVersion(row)}"`) {
       throw actualsFailure(409, "Der Eintrag wurde zwischenzeitlich geaendert.");

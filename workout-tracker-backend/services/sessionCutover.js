@@ -66,4 +66,19 @@ async function assertNewDayFormat(db, date, format) {
   }
 }
 
-module.exports = { getPolicy, initializePolicy, assertNewDayFormat };
+function assertLegacyCutoverWrite(date) {
+  const cutover = getCutover();
+  if (cutover && !validDate(date)) {
+    const error = new Error("A valid training date is required.");
+    error.status = 400;
+    throw error;
+  }
+  if (cutover && date >= cutover) {
+    const error = new Error("Legacy writes are blocked on or after the v2 cutover. Existing legacy days are read-only and cannot be converted.");
+    error.status = 409;
+    error.code = "SESSION_V2_REQUIRED";
+    throw error;
+  }
+}
+
+module.exports = { getPolicy, initializePolicy, assertNewDayFormat, assertLegacyCutoverWrite };

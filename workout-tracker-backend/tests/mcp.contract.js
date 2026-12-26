@@ -21,6 +21,12 @@ test("the real MCP client interoperates with the isolated MetricCore API", async
        INSERT INTO actuals (user_id, date, data)
        VALUES ('historical-installation', '1900-01-01', '{"date":"1900-01-01"}');`,
     );
+    if (process.env.EXPECT_SESSION_V2) {
+      await promisify(db.run.bind(db))(
+        "INSERT INTO actuals (user_id, date, data) VALUES (?, ?, ?)",
+        ["contract-user-a", "2090-01-08", '{"date":"2090-01-08","sleep_h":7}'],
+      );
+    }
     jest.doMock("../db/connection", () => db);
     jest.doMock("../config/auth", () => ({
       requireUser: async (req, res) => {
