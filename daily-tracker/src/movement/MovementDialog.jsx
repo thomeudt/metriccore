@@ -19,7 +19,8 @@ export default function MovementDialog({ mode = "preview", id, name, tempo, pres
     const keydown = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        if (mode === "finished") onFinish();
+        else onClose();
       } else if (event.key === "Tab") {
         const elements = [...dialogRef.current.querySelectorAll("*")].filter((element) =>
           element.matches("button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex='-1'])"));
@@ -39,7 +40,7 @@ export default function MovementDialog({ mode = "preview", id, name, tempo, pres
       if (!wasInert) app?.removeAttribute("inert");
       if (previousFocus?.isConnected) previousFocus.focus();
     };
-  }, [onClose, returnFocusRef]);
+  }, [mode, onClose, onFinish, returnFocusRef]);
 
   return createPortal(
     <div className="movement-overlay">

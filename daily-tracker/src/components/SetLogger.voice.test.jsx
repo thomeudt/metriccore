@@ -100,6 +100,53 @@ it("does not announce workout completion when the final save is rejected", async
   expect(playVoice).not.toHaveBeenCalledWith("workout-complete");
 });
 
+it.each([true, false])("announces a non-final v2 set only after successful confirmation (%s)", async (confirmed) => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  let resolveSave;
+  const save = () => new Promise((resolve) => { resolveSave = resolve; });
+  render(<Harness sets={[set, { ...set }]} continuous onSetSaved={save} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Satz fertig" }));
+  await waitFor(() => expect(resolveSave).toBeTypeOf("function"));
+  expect(playVoice.mock.calls.map(([name]) => name)).not.toContain("set-complete");
+  await act(async () => resolveSave(confirmed));
+  const completions = playVoice.mock.calls.filter(([name]) => name === "set-complete");
+  expect(completions).toHaveLength(confirmed ? 1 : 0);
+  if (confirmed) expect(completions[0][1]).toEqual(expect.any(Number));
+});
+
+it("does not play a pending set prompt after leaving the rest view", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  let resolveSave;
+  render(<Harness sets={[set, { ...set }]} continuous onSetSaved={() => new Promise((resolve) => { resolveSave = resolve; })} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Satz fertig" }));
+  await waitFor(() => expect(resolveSave).toBeTypeOf("function"));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await act(async () => resolveSave(true));
+  expect(playVoice.mock.calls.map(([name]) => name)).not.toContain("set-complete");
+});
+
+it("preserves the final prompt when the completion view is dismissed with Escape", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  render(<Harness sets={[set]} continuous />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Satz fertig" }));
+  await within(dialog).findByRole("heading", { name: "Einheit abgeschlossen" });
+  const completion = playVoice.mock.calls.findIndex(([name]) => name === "workout-complete");
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(completion).toBeGreaterThanOrEqual(0);
+  expect(Math.max(0, ...stopVoice.mock.invocationCallOrder)).toBeLessThan(playVoice.mock.invocationCallOrder[completion]);
+});
+
 it("suppresses planned rest prompts while an active set is open", async () => {
   window.history.replaceState({ view: "form", depth: 0 }, "");
   const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };

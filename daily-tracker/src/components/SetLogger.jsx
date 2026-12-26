@@ -185,7 +185,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const plan = [set.planned_reps && `${set.planned_reps} Wdh.`, set.planned_load && set.planned_load !== "N/A" && set.planned_load].filter(Boolean).join(", ");
   const exercise = movementFor(set, catalog);
 
-  function saveSet() {
+  function saveSet(scheduledAt) {
     if (!canSave || savingRef.current) return null;
     const alreadyDone = isSetDone(set);
     if (continuous) updateDrafts({ ...draftsRef.current, [key]: { ...draft } });
@@ -220,7 +220,14 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     const open = (i) => i !== index && !isSetDone(sets[i]);
     const rest = sets.map((_, i) => i).filter(open);
     onRestStart?.(set.rest_seconds, { announce: !alreadyDone && rest.length > 0 });
-    if (!alreadyDone && (!continuous || rest.length)) void playVoice(rest.length ? "set-complete" : "workout-complete");
+    if (!alreadyDone && !continuous) void playVoice(rest.length ? "set-complete" : "workout-complete");
+    if (!alreadyDone && continuous && rest.length) {
+      void confirmation.then((confirmed) => {
+        const state = window.history.state;
+        if (confirmed && state?.overlay === MOVEMENT_OVERLAY && state.overlayData?.mode === "rest" &&
+            state.overlayData.finishedIndex === index) void playVoice("set-complete", scheduledAt);
+      });
+    }
     const nextIndex = group.idx.find(open) ?? rest.find((i) => i > index) ?? rest[0] ?? null;
     setPicked(continuous && nextIndex == null ? index : nextIndex);
     return { nextIndex, confirmation, announceWorkout: !alreadyDone };
@@ -235,7 +242,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     setMovement(activeMovement(set, index, true, catalog));
   }
 
-  const completeActiveSet = (now) => {
+  const completeActiveSet = (now, scheduledAt) => {
     if (movement?.mode !== "active" || movement.setIndex !== index || !canSave) return;
     const state = window.history.state;
     if (state?.overlayData?.completed) return;
@@ -248,7 +255,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       saveSet();
       return;
     }
-    const result = saveSet();
+    const result = saveSet(scheduledAt);
     if (!result) return;
     if (result.nextIndex == null) {
       finishAfterConfirmation(result);
@@ -262,8 +269,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     };
   }
 
-  function completeFromLogger(now) {
-    const result = saveSet();
+  function completeFromLogger(now, scheduledAt) {
+    const result = saveSet(scheduledAt);
     if (!result) return;
     const next = result.nextIndex == null ? activeMovement(set, index, false, catalog) : completedMovement(result, now);
     openHistoryOverlay(MOVEMENT_OVERLAY, next);
@@ -406,7 +413,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         </button>
         {isFinished
           ? <button type="button" className="gym-action" onClick={onClose}>Einheit abschließen</button>
-          : <button type="button" className="gym-action" onClick={() => continuous ? completeFromLogger(Date.now()) : saveSet()} disabled={!canSave}>{isSetDone(set) ? "Satz ändern" : "Satz fertig"}</button>}
+          : <button type="button" className="gym-action" onClick={() => continuous ? completeFromLogger(Date.now(), performance.now()) : saveSet()} disabled={!canSave}>{isSetDone(set) ? "Satz ändern" : "Satz fertig"}</button>}
       </div>
 
       <ul className="logger-list">
@@ -432,7 +439,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         busy={busy} saveError={saveError || localError} draftWarning={draftWarning}
         onExtend={() => extendRest(Date.now())} onNext={startNextSet} onUndo={undoRest}
         canComplete={movement.mode === "active" && movement.setIndex === index && canSave}
-        onComplete={() => completeActiveSet(Date.now())} onClose={closeMovement} onFinish={closeCompletedMovement}
+        onComplete={() => completeActiveSet(Date.now(), performance.now())} onClose={closeMovement} onFinish={closeCompletedMovement}
         returnFocusRef={movement.mode === "active" ? activeTrigger : movementTrigger} />}
     </div>
   );
