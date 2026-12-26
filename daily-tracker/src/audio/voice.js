@@ -15,12 +15,14 @@ const files = new Map();
 const buffers = new Map();
 const decoding = new Map();
 const stateListeners = new Set();
+const closingContexts = new Set();
 const voiceDisabled = new Error("Ansagen sind ausgeschaltet.");
 let mode;
 let context;
 let recoveryTimer;
 let unlockError;
 let resumeAttempt = 0;
+let modeVersion = 0;
 let playing;
 let generation = 0;
 
@@ -59,6 +61,24 @@ export function stopVoice() {
 
 function notifyState() {
   for (const listener of stateListeners) listener();
+}
+
+function setAudioSessionType(type) {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = type;
+  } catch (error) {
+    report(error);
+  }
+}
+
+function closeContext(audio) {
+  try {
+    const closing = Promise.resolve(audio.close()).catch(report);
+    closingContexts.add(closing);
+    closing.then(() => closingContexts.delete(closing));
+  } catch (error) {
+    report(error);
+  }
 }
 
 function loadFile(name) {
@@ -103,11 +123,7 @@ export function unlockVoice() {
     if (!context) {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (!AudioContext) throw new Error("Web Audio API wird nicht unterstützt");
-      try {
-        if (navigator.audioSession) navigator.audioSession.type = "ambient";
-      } catch (error) {
-        report(error);
-      }
+      setAudioSessionType("playback");
       context = new AudioContext();
       const audio = context;
       audio.onstatechange = () => {
@@ -138,7 +154,7 @@ export function unlockVoice() {
         if (playing?.audio === audio) stopVoice();
         context = undefined;
         notifyState();
-        audio.close().catch(report);
+        closeContext(audio);
       }, 1000);
     }
     notifyState();
@@ -152,6 +168,9 @@ export function unlockVoice() {
 
 export function setVoiceMode(value) {
   if (!modes.includes(value)) return;
+  const previous = getVoiceMode();
+  if (value !== previous) modeVersion++;
+  const version = modeVersion;
   mode = value;
   try {
     localStorage.setItem(STORAGE_KEY, value);
@@ -159,6 +178,21 @@ export function setVoiceMode(value) {
     report(error);
   }
   stopVoice();
+  if (value === "off" && previous !== "off") {
+    clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
+    unlockError = undefined;
+    resumeAttempt++;
+    const audio = context;
+    context = undefined;
+    notifyState();
+    if (audio) closeContext(audio);
+    const restore = () => {
+      if (modeVersion === version && getVoiceMode() === "off") setAudioSessionType("auto");
+    };
+    if (closingContexts.size) void Promise.all(closingContexts).then(restore);
+    else restore();
+  }
 }
 
 function startBuffer(audio, buffer) {
