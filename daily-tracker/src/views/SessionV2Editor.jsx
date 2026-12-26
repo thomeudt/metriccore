@@ -1031,7 +1031,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                           }}
                           onNewId={() => newId("actuals")}
                           restSince={rest?.sessionId === session.session_id ? rest.since : null}
-                          onRestStart={(seconds) => setRest({ sessionId: session.session_id, since: Date.now(), seconds })}
+                          onRestStart={() => setRest({ sessionId: session.session_id, since: Date.now() })}
                           onUpdate={(change) => update("actuals", (day) => {
                             const target = day.sessions.find((item) => item.session_id === session.session_id);
                             change(target.sets);

@@ -23,8 +23,8 @@ function activeMovement(set, index, startImmediately, catalog) {
   return {
     mode: "active", id: approved?.id ?? null, name: set.exercise, tempo: set.tempo, setIndex: index, startImmediately,
     alreadyRecorded: isSetDone(set),
-    prescription: { reps: set.planned_reps, load: set.planned_load, rir: set.planned_rir ?? set.RIR,
-      rest: set.rest_seconds == null ? null : `${set.rest_seconds} s` },
+prescription: { reps: set.planned_reps, load: set.planned_load, rir: isSetDone(set) ? set.RIR : set.planned_rir ?? set.RIR,
+      rest: set.rest_seconds == null ? null : `${set.rest_seconds} s` }
   };
 }
 
