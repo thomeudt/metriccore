@@ -271,9 +271,9 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   }
 
   function extendRest(now) {
-    if (movement?.mode !== "rest") return;
+    if (movement?.mode !== "rest" || movement.seconds == null) return;
     const elapsed = Math.max(0, (now - movement.since) / 1000);
-    updateMovement({ ...movement, seconds: Math.max(movement.seconds ?? 0, elapsed) + 30 });
+    updateMovement({ ...movement, seconds: Math.max(movement.seconds, elapsed) + 30 });
   }
 
   const nextSet = movement?.mode === "rest" ? sets[movement.nextIndex] : null;

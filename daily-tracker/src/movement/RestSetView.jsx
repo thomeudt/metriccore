@@ -26,7 +26,7 @@ export default function RestSetView({ rest, next, busy, saveError, draftWarning,
     <p><strong>{next.name}</strong> · {next.load === "" || next.load == null ? "Gewicht offen" : `${next.load} kg`}
       {" · "}{next.reps === "" || next.reps == null ? "Wiederholungen offen" : `${next.reps} Wdh.`}</p>
     <div className="active-actions">
-      <button type="button" className="secondary" onClick={onExtend}>+30 s</button>
+      <button type="button" className="secondary" disabled={rest.seconds == null} onClick={onExtend}>+30 s</button>
       <button type="button" className="secondary" disabled={busy} onClick={onUndo}>Rückgängig</button>
       <button type="button" className="gym-action" disabled={busy || Boolean(saveError)} onClick={onNext}>Weiter</button>
     </div>
