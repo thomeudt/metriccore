@@ -97,7 +97,7 @@ export default function AppViewRouter(props) {
   } = props;
 
   if (view === "sessions-v2") {
-    return <SessionV2Editor planOnly date={editorDate} getJson={getJson} putJson={putJson} postJson={postJson}
+    return <SessionV2Editor planOnly date={editorDate} draftOwner={user?.userId} getJson={getJson} putJson={putJson} postJson={postJson}
       onOpenEntry={onStartEntry}
       nutritionEstimateAvailable={nutritionEstimateAvailable}
       onDirtyChange={onDailyPlanDirtyChange} onBusyChange={onDailyPlanBusyChange}
@@ -155,7 +155,7 @@ export default function AppViewRouter(props) {
 
   if (view === "form") {
     if (formFormat === "session") {
-      return <SessionV2Editor entryMode date={editorDate} focus={formFocus} onFocusChange={onFormFocusChange}
+      return <SessionV2Editor entryMode date={editorDate} draftOwner={user?.userId} focus={formFocus} onFocusChange={onFormFocusChange}
         getJson={getJson} putJson={putJson} postJson={postJson} nutritionEstimateAvailable={nutritionEstimateAvailable}
         onOpenCheckin={onOpenCheckin} onDirtyChange={onDailyPlanDirtyChange} onBusyChange={onDailyPlanBusyChange}
         onClose={onCloseForm} />;

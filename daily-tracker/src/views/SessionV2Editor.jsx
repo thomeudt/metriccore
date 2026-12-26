@@ -14,6 +14,7 @@ import { closeHistoryOverlay, openHistoryOverlay } from "../hooks/useViewHistory
 import { findExercise } from "../movement/exerciseIndex.js";
 import { movementFor } from "../movement/movementFor.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
+import { discardDayDrafts, listDayDraftKeys, readSessionDraft, writeSessionDraft } from "../helpers/sessionDraftStorage.js";
 
 const kinds = ["plans", "actuals"];
 const movementOverlay = "session-v2-movement";
@@ -74,13 +75,15 @@ function loaded(kind, date, result) {
   return { day, revision: result.revision, baseline: JSON.stringify(day) };
 }
 
-export default function SessionV2Editor({ date, getJson, putJson, postJson, onDirtyChange, onBusyChange, onClose,
+export default function SessionV2Editor({ date, draftOwner, getJson, putJson, postJson, onDirtyChange, onBusyChange, onClose,
   nutritionEstimateAvailable = false, entryMode = false, planOnly = false, focus = "morning", onFocusChange,
   onOpenCheckin, onOpenEntry }) {
   const [days, setDays] = useState({});
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [draftWarning, setDraftWarning] = useState("");
+  const [conflictingDraft, setConflictingDraft] = useState(null);
   const [destination, setDestination] = useState("");
   const [preview, setPreview] = useState(null);
   const [moveError, setMoveError] = useState("");
@@ -195,6 +198,23 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     onDirtyChange(dirty(daysRef.current));
   }
 
+  function removeLoggerDraft(sessionId) {
+    if (busyRef.current) return false;
+    const warning = writeSessionDraft(draftOwner, date, sessionId, null);
+    if (warning) {
+      setDraftWarning(warning);
+      return false;
+    }
+    return true;
+  }
+
+  function discardLoggerDraft(sessionId) {
+    if (busyRef.current) return false;
+    if (!sessionId || !loggerDrafts.current.has(sessionId)) return true;
+    if (!window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return false;
+    return removeLoggerDraft(sessionId);
+  }
+
   useEffect(() => {
     let active = true;
     daysRef.current = {};
@@ -204,6 +224,8 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     setDays({});
     setErrors({});
     setNotice("");
+    setDraftWarning("");
+    setConflictingDraft(null);
     setDestination("");
     setPreview(null);
     setMoveError("");
@@ -225,9 +247,36 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
         .then((result) => loaded(kind, date, result))
         .then((result) => {
           if (active) {
+            if (kind === "actuals" && draftOwner != null) {
+              const local = readSessionDraft(draftOwner, date);
+              if (local.error) {
+                setDraftWarning(local.error);
+                if (local.raw !== null) setConflictingDraft({ raw: local.raw });
+              }
+              if (local.value) {
+                try {
+                  const restored = loaded("actuals", date, { day: local.value.day, revision: 1 });
+                  if (sameJson(restored.day, result.day)) {
+                    const warning = writeSessionDraft(draftOwner, date, null, null);
+                    if (warning) setDraftWarning(warning);
+                  } else if (local.value.revision === result.revision) {
+                    result = { ...result, day: restored.day };
+                    setNotice("Lokaler Trainingsentwurf wiederhergestellt.");
+                  } else {
+                    setConflictingDraft(restored.day);
+                    setDraftWarning("Der lokale Trainingsentwurf passt nicht zur aktuellen Serverrevision. Sichere ihn vor weiteren Änderungen.");
+                  }
+                } catch (error) {
+                  console.warn("Lokaler Trainingsentwurf ist ungültig:", error);
+                  setDraftWarning("Lokaler Trainingsentwurf ist ungültig und wurde nicht überschrieben.");
+                  setConflictingDraft(local.value);
+                }
+              }
+            }
             const next = { ...daysRef.current, [kind]: result };
             daysRef.current = next;
             setDays(next);
+            onDirtyChange(dirty(next));
           }
         })
         .catch((error) => {
@@ -237,13 +286,17 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
         });
     });
     return () => { active = false; onDirtyChange(false); };
-  }, [date, getJson, onDirtyChange]);
+  }, [date, draftOwner, getJson, onDirtyChange]);
 
   function update(kind, change) {
     const current = daysRef.current;
-    if (!current[kind] || current[kind].day.date !== date || busyRef.current) return;
+    if (!current[kind] || current[kind].day.date !== date || busyRef.current ||
+        (kind === "actuals" && conflictingDraft)) return false;
     const next = structuredClone(current[kind].day);
     change(next);
+    if (kind === "actuals") {
+      setDraftWarning(writeSessionDraft(draftOwner, date, null, { revision: current[kind].revision, day: next }));
+    }
     const updated = { ...current, [kind]: { ...current[kind], day: next } };
     setCurrentDays(updated);
     if (kind === "actuals") setEstimateCandidate(null);
@@ -251,24 +304,26 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
     onDirtyChange(dirty(updated));
     setNotice("");
     setPreview(null);
+    return true;
   }
 
   async function save(kind, fromLogger = false) {
     if (busyRef.current || (kind === "plans" ? planBlocked : actualBlocked) ||
-        !daysRef.current[kind] || daysRef.current[kind].day.date !== date) return;
+        !daysRef.current[kind] || daysRef.current[kind].day.date !== date ||
+        (kind === "actuals" && conflictingDraft)) return false;
     if (picker?.kind === kind && pickerDraftRef.current) {
       setErrors((previous) => ({ ...previous, [kind]: "Übung zuerst hinzufügen oder Auswahl verwerfen." }));
-      return;
+      return false;
     }
     if (kind === "actuals" && !fromLogger && loggerDrafts.current.size) {
       setErrors((previous) => ({ ...previous, actuals: "Bitte zuerst die Eingaben im Satzlogger abschließen oder verwerfen." }));
-      return;
+      return false;
     }
     const invalid = invalidSessionDayField(kind, daysRef.current[kind].day,
       JSON.parse(daysRef.current[kind].baseline));
     if (invalid) {
       setErrors((previous) => ({ ...previous, [kind]: `Ungültiger Wert: ${invalid}.` }));
-      return;
+      return false;
     }
     busyRef.current = true;
     setBusy(true);
@@ -282,14 +337,16 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
       if (saved.revision <= current.revision || !sameJson(JSON.parse(JSON.stringify(current.day)), saved.day)) {
         throw new Error("Gespeicherter Tag wurde nicht unverändert bestätigt.");
       }
-      if (dateRef.current !== date) return;
+      if (dateRef.current !== date) return false;
       const updated = { ...daysRef.current, [kind]: saved };
       setCurrentDays(updated);
       onDirtyChange(dirty(updated));
       setPreview(null);
       setNotice(`${label[kind]} gespeichert.`);
+      if (kind === "actuals") setDraftWarning(writeSessionDraft(draftOwner, date, null, null));
+      return true;
     } catch (error) {
-      if (dateRef.current !== date) return;
+      if (dateRef.current !== date) return false;
       const uncertain = !Number.isInteger(error.status) || error.status === 408 || error.status >= 500;
       if (uncertain || error.status === 409) {
         if (kind === "plans") setPlanBlocked(true);
@@ -301,6 +358,7 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
           : error.status === 409
           ? "Konflikt: Deine Eingaben sind erhalten. Lade den Tag neu, bevor du erneut speicherst."
           : `Nicht gespeichert: ${error.message}` }));
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -329,8 +387,13 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
 
   async function reload(kind) {
     if (busyRef.current) return;
+    const localDrafts = kind === "actuals" ? listDayDraftKeys(draftOwner, date) : { keys: [], error: "" };
+    if (localDrafts.error) {
+      setDraftWarning(localDrafts.error);
+      return;
+    }
     if ((isDirty(daysRef.current[kind]) || (kind === "plans" && linkDrafts.current.size) ||
-        (kind === "actuals" && loggerDrafts.current.size) ||
+        (kind === "actuals" && (loggerDrafts.current.size || localDrafts.keys.length)) ||
         (picker?.kind === kind && pickerDraftRef.current)) &&
         !window.confirm("Deine Eingaben werden verworfen. Aktuellen Stand laden?")) return;
     busyRef.current = true;
@@ -340,6 +403,15 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
       const result = await getJson(`/v2/sessions/${kind}/${encodeURIComponent(date)}`);
       const reloaded = loaded(kind, date, result);
       if (dateRef.current !== date) return;
+      if (kind === "actuals") {
+        const warning = discardDayDrafts(localDrafts.keys);
+        if (warning) {
+          setDraftWarning(warning);
+          return;
+        }
+        setDraftWarning("");
+        setConflictingDraft(null);
+      }
       const updated = { ...daysRef.current, [kind]: reloaded };
       setCurrentDays(updated);
       if (picker?.kind === kind) {
@@ -560,8 +632,7 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
   function startPlannedSession(sessionId) {
     const planned = planSessions.find((item) => item.session_id === sessionId);
     if (!planned || !actual || actualBlocked || busyRef.current || isDirty(planState) || linked.has(sessionId)) return;
-    if (sportTab(planned.sport) === "gym" && loggingSession && loggerDrafts.current.has(loggingSession) &&
-        !window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return;
+    if (sportTab(planned.sport) === "gym" && !discardLoggerDraft(loggingSession)) return;
     const prescriptions = planned.exercises.flatMap((exercise) => exercise.sets);
     if (prescriptions.some((item) => !item || !Number.isSafeInteger(item.count) || item.count < 1 || item.count > 1000)) {
       setErrors((previous) => ({ ...previous, actuals: "Die gespeicherten Satzvorgaben sind ungültig. Lade den Plan neu." }));
@@ -678,6 +749,18 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
       {!entryMode ? <><div className="page-head"><h1>Einheiten · {date}</h1></div>
         <button type="button" className="text-button" onClick={onClose}>Zurück</button></> : null}
       {notice ? <p className="notice" role="status">{notice}</p> : null}
+      {draftWarning ? <p className="notice is-error" role="alert">{draftWarning}</p> : null}
+      {conflictingDraft && <details>
+        <summary>Lokalen Trainingsentwurf zur Sicherung anzeigen</summary>
+        <textarea readOnly aria-label="Lokaler Trainingsentwurf"
+          value={typeof conflictingDraft === "string" ? conflictingDraft : JSON.stringify(conflictingDraft, null, 2)} />
+        <button type="button" onClick={() => {
+          if (!window.confirm("Lokalen Trainingsentwurf endgültig verwerfen?")) return;
+          const warning = writeSessionDraft(draftOwner, date, null, null);
+          setDraftWarning(warning);
+          if (!warning) setConflictingDraft(null);
+        }}>Lokalen Entwurf verwerfen</button>
+      </details>}
       {movementError ? <p className="notice is-error" role="alert">{movementError}</p> : null}
       {entryMode && errors.plans ? <p className="notice">Der Tagesplan konnte nicht geladen werden: {errors.plans}</p> : null}
       {(entryMode ? ["actuals"] : planOnly ? ["plans"] : kinds).map((kind) => (
@@ -936,16 +1019,17 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                           change(target);
                         })} /> : null}
                       <button type="button" onClick={() => {
-                        if (loggingSession && loggerDrafts.current.has(loggingSession) &&
-                            !window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return;
+                        if (!discardLoggerDraft(loggingSession)) return;
                         setLoggingSession(loggingSession === session.session_id ? null : session.session_id);
                       }}>
                         {loggingSession === session.session_id ? "Satzlogger schließen" : "Sätze protokollieren"}
                       </button>
                       {loggingSession === session.session_id ? (
-                        <SessionSetLogger key={session.session_id} session={session} date={date}
+                        <SessionSetLogger key={session.session_id} session={session} date={date} draftOwner={draftOwner}
+                          getRevision={() => daysRef.current.actuals.revision}
                           plannedSession={planSessions.find((item) => item.session_id === session.planned_session_id)}
                           getJson={getJson} postJson={postJson} putJson={putJson}
+                          busy={busy || actualBlocked || Boolean(conflictingDraft)} saveError={errors.actuals} draftWarning={draftWarning}
                           onDraftChange={(changed) => {
                             if (changed) loggerDrafts.current.add(session.session_id);
                             else loggerDrafts.current.delete(session.session_id);
@@ -1091,10 +1175,13 @@ export default function SessionV2Editor({ date, getJson, putJson, postJson, onDi
                       }} />
                   ) : null}
                   <button type="button" disabled={Boolean(session.workout_link || session.provider_activity ||
+                      (kind === "actuals" && conflictingDraft) ||
                       (kind === "plans" && (linked.has(session.session_id) || linkDrafts.current.has(session.session_id))) ||
                       (pickerDraft && picker?.kind === kind && picker.sessionId === session.session_id))}
                     onClick={() => {
+                      if (busyRef.current || (kind === "actuals" && conflictingDraft)) return;
                       if (window.confirm("Diese Einheit und ihre enthaltenen Angaben entfernen?")) {
+                        if (kind === "actuals" && !removeLoggerDraft(session.session_id)) return;
                         update(kind, (day) => { day.sessions.splice(index, 1); });
                       }
                     }}>
