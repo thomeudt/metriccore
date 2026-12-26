@@ -102,6 +102,10 @@ same exercise and session, the previous set's load takes precedence even if
 its load convention is absent. Cross-session history remains subject to its
 stricter load-convention checks.
 
+Local v2 set drafts are tied to the actual-day server revision. If the
+revision differs or an older draft has no revision, the draft is shown for
+safekeeping rather than applied to the current session.
+
 Preview and active set share [`tempo.js`](../daily-tracker/src/movement/tempo.js)
 and a monotonic playback clock. `tempoAt` reports phase, phase and cycle
 progress, guided repetition, elapsed set time and hold duration;
