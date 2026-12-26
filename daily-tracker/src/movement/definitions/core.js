@@ -4,7 +4,7 @@ const HOLD = "Halteübung: Position 0 ist die Ablage, Position 1 die Haltepositi
 
 export const core = [
   {
-    id: "back-extension", view: "side", muscles: ["lower_back", "glutes"], shownWith: "45-Grad-Rückenstrecker",
+    id: "back-extension", voiceCues: "lift", view: "side", muscles: ["lower_back", "glutes"], shownWith: "45-Grad-Rückenstrecker",
     rig: {
       start: { ankle: [112, 260], leg: { upper: 137, lower: 137 }, foot: 47, torso: 52, arm: { relative: true, upper: 150, lower: 40 } },
       end: { torso: -42 },

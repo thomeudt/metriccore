@@ -3,7 +3,7 @@ const CABLE_TOWER = [["line", [330, 14], [330, 282], 5]];
 
 export const push = [
   {
-    id: "bench-press", view: "side", muscles: ["chest"], shownWith: "Langhantel",
+    id: "bench-press", voiceCues: "lift", view: "side", muscles: ["chest"], shownWith: "Langhantel",
     rig: {
       start: { hip: [206, 190], torso: 180, ankle: [262, 275], arm: { target: [148, 166] } },
       end: { arm: { target: [135, 107] } },
@@ -15,7 +15,7 @@ export const push = [
     openPoints: ["Ellbogenwinkel zum Rumpf ist in der Seitenansicht nicht sichtbar."],
   },
   {
-    id: "incline-dumbbell-press", view: "side", muscles: ["chest"], shownWith: "Kurzhanteln",
+    id: "incline-dumbbell-press", voiceCues: "lift", view: "side", muscles: ["chest"], shownWith: "Kurzhanteln",
     rig: {
       start: { hip: [184, 226], torso: -142, ankle: [252, 275], arm: { target: [154, 160] } },
       end: { arm: { target: [134, 98] } },
@@ -55,7 +55,7 @@ export const push = [
     openPoints: ["Drehpunkt und Griffweg sind geschätzt."],
   },
   {
-    id: "push-up", view: "side", muscles: ["chest"], shownWith: "Körpergewicht",
+    id: "push-up", voiceCues: "lift", view: "side", muscles: ["chest"], shownWith: "Körpergewicht",
     rig: {
       start: { toe: [92, 278], foot: 80, leg: { upper: 179, lower: 179 }, torso: -1, arm: { target: [286, 276] } },
       end: { leg: { upper: 161, lower: 161 }, torso: -19 },
@@ -78,7 +78,7 @@ export const push = [
     openPoints: ["Höhe der Rollen ist in der Ansicht von oben nicht erkennbar."],
   },
   {
-    id: "overhead-press", view: "side", muscles: ["shoulders"], shownWith: "Langhantel, stehend",
+    id: "overhead-press", voiceCues: "lift", view: "side", muscles: ["shoulders"], shownWith: "Langhantel, stehend",
     rig: {
       scale: 0.68,
       start: { ankle: [196, 276], leg: { upper: 90, lower: 90 }, torso: -92, arm: { target: ["shoulder", 20, -6] } },
@@ -90,7 +90,7 @@ export const push = [
     openPoints: ["Mit Kurzhanteln unterscheidet sich der Weg der Hände, das ist nicht dargestellt.", "Das Ausweichen des Kopfes ist vereinfacht."],
   },
   {
-    id: "shoulder-press-machine", view: "side", muscles: ["shoulders"], shownWith: "Maschine",
+    id: "shoulder-press-machine", voiceCues: "lift", view: "side", muscles: ["shoulders"], shownWith: "Maschine",
     rig: {
       scale: 0.75,
       start: { hip: [164, 222], torso: -94, ankle: [236, 276], arm: { target: { center: [62, 126], radius: 118, angle: 8 } } },
@@ -104,7 +104,7 @@ export const push = [
     openPoints: ["Drehpunkt hinter dem Sitz und Griffweg sind geschätzt."],
   },
   {
-    id: "lateral-raise", view: "front", muscles: ["shoulders"], shownWith: "Kurzhanteln, Ansicht von vorn",
+    id: "lateral-raise", voiceCues: "lift", view: "front", muscles: ["shoulders"], shownWith: "Kurzhanteln, Ansicht von vorn",
     rig: {
       start: { center: [200, 153], leg: { upper: 87, lower: 89 }, arm: { upper: 80, lower: 84 } },
       end: { arm: { upper: 4, lower: 0 } },
@@ -115,7 +115,7 @@ export const push = [
     openPoints: ["Am Kabel verläuft der Widerstand anders, die Kabelversion ist nicht dargestellt."],
   },
   {
-    id: "dip", view: "side", muscles: ["triceps", "chest"], shownWith: "Körpergewicht",
+    id: "dip", voiceCues: "lift", view: "side", muscles: ["triceps", "chest"], shownWith: "Körpergewicht",
     rig: {
       scale: 0.7,
       start: { shoulder: [206, 126], torso: -70, head: -80, leg: { upper: 96, lower: 172 }, foot: 120, arm: { target: [194, 150] } },
@@ -151,7 +151,7 @@ export const push = [
     openPoints: ["Das Auseinanderführen der Seilenden geschieht seitlich und ist hier nur angedeutet."],
   },
   {
-    id: "overhead-triceps-extension", view: "side", muscles: ["triceps"], shownWith: "Kurzhantel, stehend",
+    id: "overhead-triceps-extension", voiceCues: "lift", view: "side", muscles: ["triceps"], shownWith: "Kurzhantel, stehend",
     rig: {
       scale: 0.68,
       start: { ankle: [200, 276], leg: { upper: 90, lower: 90 }, torso: -90, arm: { upper: -84, lower: -222 } },

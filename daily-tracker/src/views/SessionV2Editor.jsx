@@ -96,6 +96,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
   const [picker, setPicker] = useState(null);
   const [pickerDraft, setPickerDraft] = useState(false);
   const [rest, setRest] = useState(null);
+  const [activeSetOpen, setActiveSetOpen] = useState(false);
   const [movement, setMovement] = useState(null);
   const [movementError, setMovementError] = useState("");
   const [movementLoading, setMovementLoading] = useState(false);
@@ -1008,7 +1009,13 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                           }}
                           onNewId={() => newId("actuals")}
                           restSince={rest?.sessionId === session.session_id ? rest.since : null}
-                          onRestStart={(seconds) => setRest({ sessionId: session.session_id, since: Date.now(), seconds })}
+                          restSeconds={rest?.sessionId === session.session_id ? rest.seconds : null}
+                          restAnnouncements={rest?.sessionId === session.session_id && rest.announce}
+                          onActiveSetChange={setActiveSetOpen}
+                          onRestStart={(seconds, { announce }) => setRest({ sessionId: session.session_id, since: Date.now(), seconds, announce })}
+                          onRestExtend={({ since, seconds }) => setRest((previous) =>
+                            previous?.sessionId === session.session_id ? { ...previous, since, seconds } : previous)}
+                          onRestCancel={() => setRest((previous) => previous?.sessionId === session.session_id ? { ...previous, announce: false } : previous)}
                           onUpdate={(change) => update("actuals", (day) => {
                             const target = day.sessions.find((item) => item.session_id === session.session_id);
                             change(target.sets);
@@ -1110,12 +1117,14 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                               });
                             });
                           }}>Weiterer Satz dieser Übung</button>
-                          <button type="button" onClick={() => setRest({ sessionId: session.session_id, since: Date.now() })}>
+                          <button type="button" onClick={() => setRest({ sessionId: session.session_id, since: Date.now(), seconds: set.rest_seconds, announce: true })}>
                             Satz abgeschlossen · Pause starten
                           </button>
                         </div>
                       ))}
-                      {rest?.sessionId === session.session_id ? <RestTimer since={rest.since} /> : null}
+                      {rest?.sessionId === session.session_id ? <RestTimer since={rest.since} plannedSeconds={rest.seconds}
+                        announcementsEnabled={rest.announce && !activeSetOpen && loggingSession !== session.session_id &&
+                          session.sets.some((item) => !(Number(item.reps) > 0 && item.load?.value != null))} /> : null}
                       <p className="quiet">Erfasste Sätze bleiben ein Entwurf, bis der Ist-Tag gespeichert wird.</p>
                       <button type="button" onClick={() => {
                         const id = newId(kind);

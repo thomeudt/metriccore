@@ -106,4 +106,22 @@ Preview and active set share [`tempo.js`](../daily-tracker/src/movement/tempo.js
 and a monotonic playback clock. `tempoAt` reports phase, phase and cycle
 progress, guided repetition, elapsed set time and hold duration;
 `tempoEventsBetween` returns ordered phase-transition and repetition-boundary
-events for future consumers. No audio or separate audio timer is implemented.
+events for voice prompts. No separate tempo timer is used.
+
+The optional German voice setting is stored locally and defaults to off.
+“Satz und Pause” announces preparation, set completion and planned rest
+boundaries; “Mit Tempo” also announces the first two guided repetitions.
+The optional `voiceCues: "lift"` on a movement marks a visibly upward
+concentric motion and changes its displayed labels to “Heben” and “Absenken”.
+Other or unknown movements only receive hold cues during the guided tempo.
+The first concentric cue is suppressed to avoid cutting off “Satz beginnen”.
+Late or hidden-page prompts are discarded, not queued.
+
+Rest cues use only `rest_seconds` from the uniquely matched planned v2 set.
+An unknown planned rest counts up without cues. In the full-screen rest view,
+“+30 s” shifts the cue times; starting another set or undoing cancels them.
+The ten-second cue requires at least 20 seconds of planned rest; there are no
+rest cues while the active-set dialog is open or the session is finished.
+Audio errors do not prevent recording. Browser and device audio policies may
+still prevent playback; test iPhone home-screen audio, music, silent mode and
+Bluetooth on a real device.

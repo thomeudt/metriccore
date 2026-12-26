@@ -5,7 +5,7 @@ const MovementView = lazy(() => import("./MovementView.jsx"));
 const ActiveSetView = lazy(() => import("./ActiveSetView.jsx"));
 const RestSetView = lazy(() => import("./RestSetView.jsx"));
 
-export default function MovementDialog({ mode = "preview", id, name, tempo, prescription, startImmediately, alreadyRecorded, canComplete, draft, onDraftChange, rest, next, busy, saveError, draftWarning, onExtend, onNext, onUndo, onComplete, onClose, returnFocusRef }) {
+export default function MovementDialog({ mode = "preview", id, name, tempo, prescription, startImmediately, alreadyRecorded, canComplete, draft, onDraftChange, rest, next, busy, saveError, draftWarning, onExtend, onNext, onUndo, onComplete, onClose, onFinish = onClose, returnFocusRef }) {
   const dialogRef = useRef(null);
   useEffect(() => {
     if (mode === "finished") dialogRef.current?.querySelector("button")?.focus();
@@ -68,7 +68,7 @@ export default function MovementDialog({ mode = "preview", id, name, tempo, pres
                     : busy ? "Der letzte Satz wird gespeichert." : "Alle Sätze sind erfasst."}</p>
                   {saveError && <p className="notice is-error" role="alert">{saveError}</p>}
                   {draftWarning && <p className="notice is-error" role="alert">{draftWarning}</p>}
-                  <button type="button" className="gym-action" onClick={onClose}>Fertig</button>
+                  <button type="button" className="gym-action" onClick={onFinish}>Fertig</button>
                 </div>
             : <MovementView id={id} tempo={tempo} onClose={onClose} />}
         </Suspense>

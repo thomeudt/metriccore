@@ -89,3 +89,5 @@ identity provider; starting the app alone does not bypass sign-in.
 
 [MIT](LICENSE). Bundled Inter Tight fonts retain their separate
 [OFL license](daily-tracker/src/assets/fonts/OFL-InterTight.txt).
+Voice prompts are machine-generated with Supertonic 3 (Supertone Inc.).
+See the [voice manifest](daily-tracker/audio-masters/de-f4/manifest.json).

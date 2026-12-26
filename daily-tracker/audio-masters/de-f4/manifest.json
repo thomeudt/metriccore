@@ -13,12 +13,12 @@
     "model": "Supertonic 3 (Supertone Inc.), via sherpa-onnx 2.0.4, int8 model of 2026-05-11, run offline",
     "code_licence": "MIT",
     "model_licence": "BigScience Open RAIL-M (use-based restrictions; not an OSI open-source licence)",
-    "output": "Per a mirror's summary of the licence, the licensor claims no rights in generated output; publishing it requires disclosing that it is machine-generated. Original licence text not read; check before publishing.",
+    "output": "The original licence states that the licensor claims no rights in generated output, subject to its terms and use restrictions. See https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE.",
     "suggested_notice": "Voice prompts are machine-generated with Supertonic 3 (Supertone Inc.)."
   },
   "clips": [
     {
-      "file": "ready.mp3",
+      "file": "../../src/assets/audio/de/ready.mp3",
       "transcript": "Bereit.",
       "duration_s": 0.6,
       "loudness_lufs": -18.4,
@@ -27,7 +27,7 @@
       "master": "ready.wav"
     },
     {
-      "file": "set-start.mp3",
+      "file": "../../src/assets/audio/de/set-start.mp3",
       "transcript": "Satz beginnen.",
       "duration_s": 0.95,
       "loudness_lufs": -18.7,
@@ -36,7 +36,7 @@
       "master": "set-start.wav"
     },
     {
-      "file": "concentric.mp3",
+      "file": "../../src/assets/audio/de/concentric.mp3",
       "transcript": "Heben.",
       "duration_s": 0.53,
       "loudness_lufs": -18.5,
@@ -45,7 +45,7 @@
       "master": "concentric.wav"
     },
     {
-      "file": "hold.mp3",
+      "file": "../../src/assets/audio/de/hold.mp3",
       "transcript": "Halten.",
       "duration_s": 0.56,
       "loudness_lufs": -18.5,
@@ -54,7 +54,7 @@
       "master": "hold.wav"
     },
     {
-      "file": "eccentric.mp3",
+      "file": "../../src/assets/audio/de/eccentric.mp3",
       "transcript": "Absenken.",
       "duration_s": 0.97,
       "loudness_lufs": -18.6,
@@ -63,7 +63,7 @@
       "master": "eccentric.wav"
     },
     {
-      "file": "set-complete.mp3",
+      "file": "../../src/assets/audio/de/set-complete.mp3",
       "transcript": "Satz beendet.",
       "duration_s": 1.13,
       "loudness_lufs": -18.5,
@@ -72,7 +72,7 @@
       "master": "set-complete.wav"
     },
     {
-      "file": "rest-ten-seconds.mp3",
+      "file": "../../src/assets/audio/de/rest-ten-seconds.mp3",
       "transcript": "Noch zehn Sekunden.",
       "duration_s": 1.48,
       "loudness_lufs": -18.4,
@@ -81,7 +81,7 @@
       "master": "rest-ten-seconds.wav"
     },
     {
-      "file": "next-set.mp3",
+      "file": "../../src/assets/audio/de/next-set.mp3",
       "transcript": "Nächster Satz.",
       "duration_s": 1.02,
       "loudness_lufs": -18.4,
@@ -90,7 +90,7 @@
       "master": "next-set.wav"
     },
     {
-      "file": "workout-complete.mp3",
+      "file": "../../src/assets/audio/de/workout-complete.mp3",
       "transcript": "Training abgeschlossen.",
       "duration_s": 1.32,
       "loudness_lufs": -18.4,

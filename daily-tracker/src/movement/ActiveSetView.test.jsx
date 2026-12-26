@@ -1,10 +1,18 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import ActiveSetView from "./ActiveSetView.jsx";
+import { getVoiceMode, playVoice, stopVoice } from "../audio/voice.js";
 
-vi.mock("./exercises.js", () => ({ exercises: [{ id: "reviewed", review: { status: "approved" } }] }));
+vi.mock("./exercises.js", () => ({ exercises: [
+  { id: "reviewed", review: { status: "approved" } },
+  { id: "lift", voiceCues: "lift", review: { status: "approved" } },
+] }));
 vi.mock("./MovementFigure.jsx", () => ({ default: () => <svg role="img" aria-label="Bewegung" /> }));
+vi.mock("../audio/voice.js", () => ({
+  getVoiceMode: vi.fn(() => "off"), playVoice: vi.fn(), stopVoice: vi.fn(),
+  setVoiceMode: vi.fn(), unlockVoice: vi.fn(),
+}));
 
 it("keeps approved animations off for reduced motion until explicitly enabled", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
@@ -15,4 +23,51 @@ it("keeps approved animations off for reduced motion until explicitly enabled", 
   fireEvent.click(screen.getByRole("button", { name: "Animation anzeigen" }));
   expect(screen.getByRole("img", { name: "Bewegung" })).toBeInTheDocument();
   vi.unstubAllGlobals();
+});
+
+it("announces one-second tempo phases only in the first two repetitions", () => {
+  getVoiceMode.mockReturnValue("tempo");
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const frames = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+  const { unmount } = render(<ActiveSetView id="lift" name="Übung" tempo="1111" prescription={{}}
+    startImmediately onClose={() => {}} onComplete={() => {}} canComplete />);
+  const tick = (time) => {
+    now.mockReturnValue(time);
+    act(() => frames.at(-1)(time));
+  };
+  for (const time of [1800, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000]) tick(time);
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual([
+    "set-start", "hold", "eccentric", "hold", "concentric", "hold", "eccentric", "hold",
+  ]);
+  expect(screen.getByText("Heben")).toBeInTheDocument();
+  unmount();
+  playVoice.mockClear();
+  getVoiceMode.mockReturnValue("off");
+  vi.restoreAllMocks();
+});
+
+it("stops audio on pause and does not repeat preparation cues on resume", () => {
+  getVoiceMode.mockReturnValue("tempo");
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const frames = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+  const { unmount } = render(<ActiveSetView id="reviewed" name="Übung" tempo="1111" prescription={{}}
+    startImmediately onClose={() => {}} onComplete={() => {}} canComplete />);
+  now.mockReturnValue(1800);
+  act(() => frames.at(-1)(1800));
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  expect(stopVoice).toHaveBeenCalled();
+  now.mockReturnValue(100000);
+  fireEvent.click(screen.getByRole("button", { name: "Fortsetzen" }));
+  now.mockReturnValue(102200);
+  act(() => frames.at(-1)(102200));
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-start", "hold"]);
+  unmount();
+  playVoice.mockClear();
+  stopVoice.mockClear();
+  getVoiceMode.mockReturnValue("off");
+  vi.restoreAllMocks();
 });

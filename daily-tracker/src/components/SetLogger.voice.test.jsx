@@ -1,0 +1,128 @@
+import React, { useState } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import SetLogger from "./SetLogger.jsx";
+import { playVoice, stopVoice } from "../audio/voice.js";
+
+vi.mock("../audio/voice.js", () => ({
+  getVoiceMode: vi.fn(() => "sets"), playVoice: vi.fn(), stopVoice: vi.fn(),
+  setVoiceMode: vi.fn(), unlockVoice: vi.fn(),
+}));
+
+function Harness({ sets, continuous = false, onRestStart = () => {}, onRestCancel = () => {}, onActiveSetChange = () => {} }) {
+  const [gym, setGym] = useState({ done: true, sets });
+  const [restSince] = useState(() => Date.now());
+  return <div className="App"><SetLogger gym={gym} date="2026-12-24" history={[]} continuous={continuous}
+    onSetSaved={() => Promise.resolve(true)}
+    restSince={restSince} restSeconds={20} restAnnouncements onRestStart={onRestStart} onRestCancel={onRestCancel} onActiveSetChange={onActiveSetChange}
+    onNestedChange={() => {}} onActualsChange={(_, __, patch, index) => {
+      setGym((previous) => ({ ...previous, sets: previous.sets.map((set, i) => i === index ? { ...set, ...patch } : set) }));
+    }} /></div>;
+}
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
+it("announces new sets and the last set, but not corrections or undo", () => {
+  const rest = vi.fn();
+  const cancel = vi.fn();
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "", rest_seconds: 30 };
+  render(<Harness sets={[set, { ...set }]} onRestStart={rest} onRestCancel={cancel} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete"]);
+  expect(rest).toHaveBeenLastCalledWith(30, { announce: true });
+  fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete", "workout-complete"]);
+  fireEvent.click(screen.getByRole("button", { name: /Übung.*2 von 2 Sätzen/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Satz ändern" }));
+  expect(rest).toHaveBeenLastCalledWith(30, { announce: false });
+  fireEvent.click(screen.getByRole("button", { name: "Letzten Satz zurücknehmen" }));
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete", "workout-complete"]);
+});
+
+it("keeps the completion prompt playing after the active dialog closes", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  render(<Harness sets={[set, { ...set }]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByRole("button", { name: "Satz fertig" });
+  expect(playVoice).toHaveBeenCalledWith("ready");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(playVoice).toHaveBeenCalledWith("set-complete");
+  const completion = playVoice.mock.calls.findIndex(([name]) => name === "set-complete");
+  expect(Math.max(...stopVoice.mock.invocationCallOrder)).toBeLessThan(playVoice.mock.invocationCallOrder[completion]);
+});
+
+it("keeps the final workout prompt playing after closing the v2 completion view", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  render(<Harness sets={[set]} continuous />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Satz fertig" }));
+  expect(await within(dialog).findByRole("heading", { name: "Einheit abgeschlossen" })).toBeInTheDocument();
+  const completion = playVoice.mock.calls.findIndex(([name]) => name === "workout-complete");
+  expect(completion).toBeGreaterThanOrEqual(0);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Fertig" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(Math.max(0, ...stopVoice.mock.invocationCallOrder)).toBeLessThan(playVoice.mock.invocationCallOrder[completion]);
+});
+
+it("suppresses planned rest prompts while an active set is open", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  const active = vi.fn();
+  render(<Harness sets={[set, { ...set }]} onActiveSetChange={active} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByRole("button", { name: "Anleitung stoppen" });
+  expect(active).toHaveBeenLastCalledWith(true);
+  playVoice.mockClear();
+  vi.useFakeTimers();
+  await vi.advanceTimersByTimeAsync(21000);
+  expect(playVoice.mock.calls.map(([name]) => name)).not.toContain("rest-ten-seconds");
+  expect(playVoice.mock.calls.map(([name]) => name)).not.toContain("next-set");
+  vi.useRealTimers();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Anleitung stoppen" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(active).toHaveBeenLastCalledWith(false);
+});
+
+it("shifts full-screen v2 rest cues when the athlete adds thirty seconds", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "", rest_seconds: 20 };
+  function Flow() {
+    const [gym, setGym] = useState({ done: true, sets: [set, { ...set }] });
+    const [rest, setRest] = useState(null);
+    return <div className="App"><SetLogger gym={gym} date="2026-12-24" history={[]} continuous
+      restSince={rest?.since} restSeconds={rest?.seconds} restAnnouncements={rest?.announce}
+      onRestStart={(seconds, { announce }) => setRest({ since: Date.now(), seconds, announce })}
+      onRestExtend={({ since, seconds }) => setRest((previous) => ({ ...previous, since, seconds }))}
+      onRestCancel={() => setRest((previous) => previous ? { ...previous, announce: false } : previous)}
+      onNestedChange={() => {}} onSetSaved={() => Promise.resolve(true)}
+      onActualsChange={(_, __, patch, index) => {
+        setGym((previous) => ({ ...previous, sets: previous.sets.map((item, i) => i === index ? { ...item, ...patch } : item) }));
+      }} /></div>;
+  }
+  render(<Flow />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByRole("button", { name: "Satz fertig" });
+  await import("../movement/RestSetView.jsx");
+  vi.useFakeTimers();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+  await act(async () => { await import("../movement/RestSetView.jsx"); });
+  fireEvent.click(within(dialog).getByRole("button", { name: "+30 s" }));
+  playVoice.mockClear();
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  expect(playVoice).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["rest-ten-seconds"]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["rest-ten-seconds", "next-set"]);
+});
