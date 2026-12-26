@@ -549,7 +549,7 @@ describe("versioned session editor", () => {
     expect(props.putJson).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
-    expect((await within(dialog).findByText("Tempo:")).parentElement).toHaveTextContent("3110");
+    expect(await within(dialog).findByText(/Tempo: 3-1-1-0/)).toBeInTheDocument();
     expect(within(dialog).getByText("150 s")).toBeInTheDocument();
     expect(within(dialog).getByText("6-8")).toBeInTheDocument();
     expect(props.putJson).not.toHaveBeenCalled();
@@ -563,6 +563,31 @@ describe("versioned session editor", () => {
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Weiter" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Weiter" }));
     expect(await within(dialog).findByLabelText("Gewicht")).toHaveValue(80);
+  });
+
+  it.each([true, false])("shows the linked plan tempo when the actual tempo is empty (IDs: %s)", async (withId) => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    const planned = structuredClone(plan);
+    const identity = withId ? { exercise_id: "squat" } : {};
+    planned.sessions[0].exercises = [{ ...identity, recorded_name: "Kniebeuge", sets: [
+      { type: "working", count: 1, tempo: "Tempo 3-0-1 kontrolliert" },
+    ] }];
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets = [{ ...identity, set_id: "set", recorded_name: "Kniebeuge", type: "working", tempo: "" }];
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(planned), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
+    expect(await within(await screen.findByRole("dialog")).findByText(/Tempo: 3-0-1-0/)).toBeInTheDocument();
+    expect(props.putJson).not.toHaveBeenCalled();
+    expect(stored.sessions[0].sets[0].tempo).toBe("");
   });
 
   it("edits in the active set, extends the rest, undoes and completes the session", async () => {
@@ -1071,11 +1096,15 @@ describe("versioned session editor", () => {
     fireEvent.change(within(firstPlan).getByLabelText("Wiederholungen min 1.1.1"), { target: { value: "8" } });
     fireEvent.change(within(firstPlan).getByLabelText("Lastkonvention 1.1.1"), { target: { value: "machine" } });
     fireEvent.change(within(firstPlan).getByLabelText("RIR 1.1.1"), { target: { value: "2" } });
+    const tempo = within(firstPlan).getByLabelText("Tempo 1.1.1");
+    expect(within(firstPlan).getByText("Ablassen, Halten, Heben, Halten, z. B. 3010")).toBeInTheDocument();
+    fireEvent.change(tempo, { target: { value: "kontrolliert" } });
+    expect(tempo).toHaveAttribute("aria-invalid", "true");
     fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1].sessions[0].exercises[0]).toEqual({
       recorded_name: "Presse",
-      sets: [{ type: null, count: 1, reps: { min: 8, max: null }, load: { convention: "machine" }, rir: 2 }],
+      sets: [{ type: null, count: 1, reps: { min: 8, max: null }, load: { convention: "machine" }, rir: 2, tempo: "kontrolliert" }],
     });
     fireEvent.click(within(firstPlan).getByRole("button", { name: "Satzvorgabe entfernen" }));
     expect(within(firstPlan).queryByLabelText("RIR 1.1.1")).not.toBeInTheDocument();

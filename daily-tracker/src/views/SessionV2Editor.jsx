@@ -16,6 +16,8 @@ import { movementFor } from "../movement/movementFor.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
 import { discardDayDrafts, listDayDraftKeys, readSessionDraft, writeSessionDraft } from "../helpers/sessionDraftStorage.js";
 import { sessionPlanSuggestions } from "../helpers/sessionPlanSuggestions.js";
+import TempoHint from "../components/TempoHint.jsx";
+import { unreadableTempo } from "../movement/tempo.js";
 
 const kinds = ["plans", "actuals"];
 const movementOverlay = "session-v2-movement";
@@ -965,11 +967,16 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                                 </label>
                               ))}
                               {["tempo", "notes", "legacy_text"].map((field) => (
-                                <label key={field}>{field === "tempo" ? "Tempo" : field === "notes" ? "Satznotiz" : "Ursprünglicher Vorgabetext"} {index + 1}.{exerciseIndex + 1}.{setIndex + 1}
-                                  <input value={set[field] ?? ""} onChange={(event) => update(kind, (day) => {
+                                <React.Fragment key={field}>
+                                <label>{field === "tempo" ? "Tempo" : field === "notes" ? "Satznotiz" : "Ursprünglicher Vorgabetext"} {index + 1}.{exerciseIndex + 1}.{setIndex + 1}
+                                  <input value={set[field] ?? ""} aria-invalid={field === "tempo" && unreadableTempo(set.tempo) || undefined}
+                                    aria-describedby={field === "tempo" ? `tempo-hint-${index}-${exerciseIndex}-${setIndex}` : undefined}
+                                    onChange={(event) => update(kind, (day) => {
                                     day.sessions[index].exercises[exerciseIndex].sets[setIndex][field] = event.target.value || null;
                                   })} />
                                 </label>
+                                {field === "tempo" && <TempoHint value={set.tempo} id={`tempo-hint-${index}-${exerciseIndex}-${setIndex}`} />}
+                                </React.Fragment>
                               ))}
                               <label>Lastbezeichnung {index + 1}.{exerciseIndex + 1}.{setIndex + 1}
                                 <input value={set.load?.label ?? ""} onChange={(event) => update(kind, (day) => {

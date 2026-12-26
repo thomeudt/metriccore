@@ -69,10 +69,27 @@ describe("tempo playback", () => {
   });
   it("interprets X as one second and uses a labelled fallback for invalid movement durations", () => {
     expect(parseTempo("X01X")).toMatchObject({ label: "X01X", fallback: false, total: 3 });
-    for (const value of ["", null, "abcd", "0010", "2000", "201", "  "]) {
+    for (const value of ["", null, "abcd", "0010", "2000", "  "]) {
       expect(parseTempo(value)).toMatchObject({ label: "2010", fallback: true, total: 3 });
     }
     expect(parseTempo("3011").phases.map((phase) => phase.seconds)).toEqual([1, 1, 3]);
+  });
+  it.each([
+    ["3010", "3-0-1-0"], ["Tempo 3010 kontrolliert", "3-0-1-0"],
+    ["Tempo: 3-0-1-0", "3-0-1-0"], ["3–0–1–0", "3-0-1-0"],
+    ["3/0/1/0", "3-0-1-0"], ["3:0:1:0", "3-0-1-0"],
+    ["3.0.1.0", "3-0-1-0"], ["3 0 1 0", "3-0-1-0"],
+    ["301", "3-0-1-0"], ["3-0-1", "3-0-1-0"],
+    ["10-2-X-12", "10-2-X-12"],
+  ])("reads %s as %s", (value, label) => {
+    expect(parseTempo(value)).toMatchObject({ fallback: false, displayLabel: label });
+  });
+  it.each(["kontrolliert", "3010 oder 4010", "3-0-1-0 / 4-0-1-0", "30102", "3-0-1-0-2", "0-0-1-0", "3-0-0-0"])(
+    "does not guess from %s", (value) => {
+      expect(parseTempo(value)).toMatchObject({ fallback: true, displayLabel: "2-0-1-0" });
+    });
+  it("uses whole separated seconds in playback", () => {
+    expect(parseTempo("10-2-X-12")).toMatchObject({ total: 25 });
   });
   it("reports exact phase and repetition boundaries for future consumers", () => {
     const tempo = parseTempo("3011");

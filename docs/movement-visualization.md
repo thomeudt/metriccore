@@ -68,9 +68,10 @@ To add a catalog entry's movement, add its index entry, definition,
 `visualization_id` and a row in the coverage table. Tests check references,
 names, limb lengths, canvas bounds, smooth motion and the coverage table.
 
-Tempo digits specify eccentric, starting hold, concentric and target hold.
+Tempo values specify eccentric, starting hold, concentric and target hold.
 Playback begins with the concentric movement. `X` lasts one second; invalid,
-missing or zero-duration movement phases use the labelled example `2010`.
+missing, ambiguous or zero-duration movement phases use the guided fallback `2-0-1-0`.
+The active set shows unreadable original plan text without changing stored data.
 The preview starts paused for reduced-motion users.
 
 ## Tempo-guided active sets

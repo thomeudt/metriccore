@@ -41,6 +41,18 @@ function show() {
 }
 
 describe("daily plan editor", () => {
+  it("explains tempo and allows saving unreadable input unchanged", async () => {
+    show();
+    const input = await screen.findByLabelText("Tempo");
+    expect(screen.getByText("Ablassen, Halten, Heben, Halten, z. B. 3010")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "langsam" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(/Tempo nicht lesbar/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    await waitFor(() => expect(putJson).toHaveBeenCalledTimes(1));
+    expect(putJson.mock.calls[0][1].plan.gym.targets[0].tempo).toBe("langsam");
+  });
+
   it.each([["2026-03-01", false], [date, true]])(
     "loads mixed history and guards a recorded v2 session on %s", async (actualDate, blocked) => {
       const initialGet = getJson.getMockImplementation();

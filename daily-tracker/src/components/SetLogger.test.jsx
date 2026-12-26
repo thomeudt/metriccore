@@ -3,6 +3,7 @@ import { act, render, screen, fireEvent, waitFor, within } from "@testing-librar
 import { expect, it, vi } from "vitest";
 import SetLogger from "./SetLogger.jsx";
 import { useViewHistory } from "../hooks/useViewHistory.js";
+import { initializeActualsFromPlan } from "../utils.js";
 
 const open = (exercise, planned_load = "") => ({ exercise, planned_reps: "8-10", planned_load, reps: "", load: "", RIR: "", tempo: "" });
 const history = [{ id: 1, date: "2026-12-18", data: { date: "2026-12-18", gym: { sets: [{ exercise: "Rudern", reps: 12, load: 54, RIR: 2 }] } } }];
@@ -28,6 +29,19 @@ function Harness({ sets, onState, onBack, restSince, onRestStart, getJson, postJ
     /></div>
   );
 }
+
+it("carries a v1 plan tempo through the set logger into the active set", async () => {
+  const plan = { date: "2026-12-24", gym: { planned: true, targets: [
+    { exercise: "Rudern", sets: "1x8", load: "40", RIR: "2", tempo: "Tempo 3/0/1 kontrolliert" },
+  ] } };
+  const actuals = initializeActualsFromPlan(plan);
+  actuals.gym.sets[0].load = "";
+  render(<Harness onState={record} sets={actuals.gym.sets} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText(/Tempo: 3-0-1-0/)).toBeInTheDocument();
+  expect(plan.gym.targets[0].tempo).toBe("Tempo 3/0/1 kontrolliert");
+});
 
 it("schlaegt Planwerte vor, uebernimmt den vorherigen Satz und nimmt Saetze zurueck", () => {
   render(<Harness onState={record} sets={[open("Beinpresse", "148.5kg"), open("Beinpresse", "148.5kg"), open("Rudern")]} />);
@@ -166,16 +180,16 @@ it("guides an unsupported exercise without recording repetitions until the athle
   expect(within(dialog).getByText("Vorbereitung")).toBeInTheDocument();
   expect(within(dialog).getByText("Tempoanleitung · Wiederholungen manuell erfassen")).toBeInTheDocument();
   expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
-  expect(within(dialog).getByText("Beispieltempo:")).toBeInTheDocument();
+  expect(within(dialog).getByText(/Kein Tempo im Plan. Geführter Takt: 2-0-1-0/)).toBeInTheDocument();
   expect(within(dialog).getByText("8-10")).toBeInTheDocument();
   expect(within(dialog).getByText("40")).toBeInTheDocument();
   await waitFor(() => expect(frames.length).toBeGreaterThan(0));
   now.mockReturnValue(3100);
   act(() => frames.shift()(3100));
-  expect(within(dialog).getByText("Geführter Takt:")).toBeInTheDocument();
+  expect(within(dialog).getByText("Wiederholung:")).toBeInTheDocument();
   now.mockReturnValue(6200);
   act(() => frames.shift()(6200));
-  expect(within(dialog).getByText("Geführter Takt:").parentElement).toHaveTextContent("2");
+  expect(within(dialog).getByText("Wiederholung:").parentElement).toHaveTextContent("2");
   expect(current.sets[0]).toMatchObject({ reps: "", load: "" });
   expect(onRestStart).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));

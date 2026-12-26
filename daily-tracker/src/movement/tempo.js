@@ -2,18 +2,28 @@ const DEFAULT_TEMPO = "2010";
 
 export function parseTempo(value) {
   const input = typeof value === "string" ? value.trim().toUpperCase() : "";
-  const valid = /^[0-9X]{4}$/.test(input);
-  const durations = valid ? [...input].map((part) => part === "X" ? 1 : Number(part)) : [];
-  const fallback = !valid || durations[0] === 0 || durations[2] === 0;
-  const label = fallback ? DEFAULT_TEMPO : input;
-  const [eccentric, startHold, concentric, targetHold] = [...label].map((part) => part === "X" ? 1 : Number(part));
+  const match = /^(?:TEMPO\b\s*[:.]?\s*)?((?:[0-9]{1,2}|X)(?:\s*[-–/:.]\s*|\s+)(?:[0-9]{1,2}|X)(?:(?:\s*[-–/:.]\s*|\s+)(?:[0-9]{1,2}|X)){1,2}|[0-9X]{3,4})(?=$|[\s,;().:–/-])/u.exec(input);
+  const suffix = match ? input.slice(match[0].length) : "";
+  const unambiguous = match && !/\d|(?<![A-Z])X(?![A-Z])/u.test(suffix);
+  const parts = unambiguous ? match[1].split(/\s*[-–/:.]\s*|\s+/u) : [];
+  if (parts.length === 1) parts.splice(0, 1, ...parts[0]);
+  if (parts.length === 3) parts.push("0");
+  const durations = parts.map((part) => part === "X" ? 1 : Number(part));
+  const fallback = parts.length !== 4 || durations[0] === 0 || durations[2] === 0;
+  const selected = fallback ? [...DEFAULT_TEMPO] : parts;
+  const label = selected.every((part) => part.length === 1) ? selected.join("") : selected.join("-");
+  const [eccentric, startHold, concentric, targetHold] = selected.map((part) => part === "X" ? 1 : Number(part));
   const phases = [
     { key: "concentric", label: "Bewegen", seconds: concentric },
     { key: "target", label: "Ziel halten", seconds: targetHold },
     { key: "eccentric", label: "Ablassen", seconds: eccentric },
     { key: "start", label: "Start halten", seconds: startHold },
   ].filter((phase) => phase.seconds > 0);
-  return { label, fallback, phases, total: phases.reduce((sum, phase) => sum + phase.seconds, 0) };
+  return { label, displayLabel: selected.join("-"), fallback, phases, total: phases.reduce((sum, phase) => sum + phase.seconds, 0) };
+}
+
+export function unreadableTempo(value) {
+  return typeof value === "string" && value.trim() !== "" && parseTempo(value).fallback;
 }
 
 export function tempoAt(tempo, elapsedMs, playing = false) {
