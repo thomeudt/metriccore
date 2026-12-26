@@ -169,6 +169,26 @@ describe("versioned session editor", () => {
     expect(screen.getByText(/konnte nicht gespeichert werden; beim Neuladen/)).toBeInTheDocument();
   });
 
+  it("removes a session's stored logger draft when deleting that session", async () => {
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets[0].load = null;
+    props.getJson.mockImplementation(async (path) => {
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    const key = `metriccore:v2-draft:test-user:${date}:session:done`;
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+    const section = screen.getByRole("button", { name: "Satzlogger schließen" }).closest("section");
+    fireEvent.click(within(section).getByRole("button", { name: "Einheit entfernen" }));
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Satzlogger schließen" })).not.toBeInTheDocument();
+  });
+
   it("clears persisted day and session drafts on confirmed reload without touching other users", async () => {
     const stored = structuredClone(actual);
     stored.sessions[0].sets[0].load = null;

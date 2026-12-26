@@ -18,6 +18,7 @@ import AppHeader from "./components/AppHeader.jsx";
 import AppViewRouter from "./views/AppViewRouter.jsx";
 import { todayIso } from "./helpers/todayIso.js";
 import { validateTimelinePage } from "./helpers/sessionTimeline.js";
+import { discardDayDrafts, listDayDraftKeys } from "./helpers/sessionDraftStorage.js";
 
 function App() {
   const [view, setView] = useState("home"); // "home" | "plan" | "form" | "progress" | "admin" | "checkin"
@@ -106,7 +107,17 @@ function App() {
       window.alert("Bitte warte, bis die Aktion abgeschlossen ist.");
       return false;
     }
-    return !editorDirtyRef.current || window.confirm("Der Tag enthält ungespeicherte Änderungen. Verwerfen?");
+    if (!editorDirtyRef.current) return true;
+    if (!window.confirm("Der Tag enthält ungespeicherte Änderungen. Verwerfen?")) return false;
+    if (view === "form" && formFormat === "session") {
+      const { keys, error } = listDayDraftKeys(googleUser?.userId, editorDate);
+      const warning = error || discardDayDrafts(keys);
+      if (warning) {
+        window.alert(warning);
+        return false;
+      }
+    }
+    return true;
   };
 
   useEffect(() => {

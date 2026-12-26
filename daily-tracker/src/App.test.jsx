@@ -272,6 +272,53 @@ it("opens the v2 day from the normal recording navigation", async () => {
   expect(window.alert).not.toHaveBeenCalled();
 });
 
+it("discards persisted v2 drafts only after confirmed navigation", async () => {
+  localStorage.setItem("repify_google_user", JSON.stringify({ userId: "test-user", name: "Test", exp: Date.now() / 1000 + 7200 }));
+  sessionStorage.clear();
+  const fetchDefault = fetch.getMockImplementation();
+  const v2Plan = { version: "DAY_PLAN v2", date: today, sessions: [] };
+  const v2Actual = { version: "DAILY_ACTUALS v2", date: today, sessions: [{
+    session_id: "one", sport: "strength", sets: [{ set_id: "s", recorded_name: "Presse" }],
+  }] };
+  fetch.mockImplementation((url, options) => {
+    const path = String(url).replace(/.*\/api/, "");
+    if (path.startsWith("/actuals")) return Promise.resolve({
+      ok: false, status: 409, headers: { get: () => "application/json" },
+      json: async () => ({ error: "upgrade", code: "SESSION_V2_UPGRADE_REQUIRED" }),
+    });
+    if (path === `/v2/sessions/plans/${today}`) return Promise.resolve({ ok: true, json: async () => ({ day: v2Plan, revision: 1 }) });
+    if (path === `/v2/sessions/actuals/${today}`) return Promise.resolve({ ok: true, json: async () => ({ day: v2Actual, revision: 1 }) });
+    return fetchDefault(url, options);
+  });
+  window.history.replaceState(null, "");
+  render(<App />);
+  tap("Erfassen");
+  fireEvent.change(await screen.findByLabelText("Erfasst · Schlaf (h)"), { target: { value: "7" } });
+  fireEvent.click(screen.getByRole("button", { name: "Gym" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+  fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+  const dayKey = `metriccore:v2-draft:test-user:${today}:day`;
+  const setKey = `metriccore:v2-draft:test-user:${today}:session:one`;
+  const otherKey = `metriccore:v2-draft:other:${today}:day`;
+  sessionStorage.setItem(otherKey, "other");
+  expect(sessionStorage.getItem(dayKey)).not.toBeNull();
+  expect(sessionStorage.getItem(setKey)).not.toBeNull();
+  window.confirm.mockReturnValue(false);
+  tap("Plan");
+  expect(sessionStorage.getItem(setKey)).not.toBeNull();
+  window.confirm.mockReturnValue(true);
+  const remove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("storage"); });
+  tap("Plan");
+  expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("nicht vollständig verworfen"));
+  expect(screen.getByLabelText("Gewicht")).toHaveValue(45);
+  remove.mockRestore();
+  tap("Plan");
+  expect(sessionStorage.getItem(dayKey)).toBeNull();
+  expect(sessionStorage.getItem(setKey)).toBeNull();
+  expect(sessionStorage.getItem(otherKey)).toBe("other");
+  sessionStorage.clear();
+});
+
 async function openGym() {
   render(<StrictMode><App /></StrictMode>);
   tap("Erfassen");
