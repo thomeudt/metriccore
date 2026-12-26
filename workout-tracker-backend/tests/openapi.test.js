@@ -247,6 +247,30 @@ describe("v2 day schemas", () => {
   });
 });
 
+describe("v2 move request schemas", () => {
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  ajv.addFormat("date", validDate);
+  ajv.addSchema({ $id: "urn:metriccore:openapi", components: spec.components });
+  const body = { destination: "2026-12-27", targetRevision: 0, swap: false };
+  const affectedLinks = [{ session_id: "planned", from: "2026-12-26", to: body.destination }];
+
+  test.each([
+    ["move-preview", body, true],
+    ["move-preview", { ...body, unexpected: true }, false],
+    ["move-preview", { ...body, affectedLinks }, false],
+    ["move", { ...body, affectedLinks }, true],
+    ["move", { ...body, affectedLinks: [] }, true],
+    ["move", { ...body, affectedLinks, unexpected: true }, false],
+    ["move", body, false],
+    ["move", { ...body, affectedLinks: null }, false],
+  ])("%s validates %j as %s", (action, value, expected) => {
+    const schema = spec.paths[`/api/v2/sessions/plans/{date}/${action}`]
+      .post.requestBody.content["application/json"].schema;
+    const validate = ajv.compile({ $ref: `urn:metriccore:openapi${schema.$ref}` });
+    expect(validate(value)).toBe(expected);
+  });
+});
+
 describe("registered Express routes", () => {
   let app;
   let db;

@@ -585,17 +585,7 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/SessionV2Move'
-                - type: object
-                  required:
-                    - affectedLinks
-                  properties:
-                    affectedLinks:
-                      type: array
-                      items:
-                        type: object
-                      description: Exact links returned by the reviewed preview
+              $ref: '#/components/schemas/SessionV2MoveRequest'
       responses:
         '200':
           description: 'Moved day, revision, optional swapped day and affectedLinks'
@@ -4021,6 +4011,7 @@ components:
                 - released
     SessionV2Move:
       type: object
+      additionalProperties: false
       required:
         - destination
         - targetRevision
@@ -4034,6 +4025,28 @@ components:
           minimum: 0
         swap:
           type: boolean
+    SessionV2MoveRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - destination
+        - targetRevision
+        - swap
+        - affectedLinks
+      properties:
+        destination:
+          type: string
+          format: date
+        targetRevision:
+          type: integer
+          minimum: 0
+        swap:
+          type: boolean
+        affectedLinks:
+          type: array
+          items:
+            type: object
+          description: Exact links returned by the reviewed preview
     PersonalExerciseInput:
       type: object
       additionalProperties: false
