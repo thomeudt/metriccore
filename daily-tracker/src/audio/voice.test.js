@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 let listeners = [];
 
-async function setup({ stored = null, stuckFirst = false, stuckFirstDecode = false, fetchAudio } = {}) {
+async function setup({ stored = null, stuckFirst = false, stuckFirstDecode = false, fetchAudio, audioSession = { type: "auto" } } = {}) {
   vi.resetModules();
   localStorage.clear();
   if (stored) localStorage.setItem("metriccore.voice", stored);
@@ -13,18 +13,19 @@ async function setup({ stored = null, stuckFirst = false, stuckFirstDecode = fal
   });
   const contexts = [];
   const started = [];
+  const stopSource = vi.fn();
   class FakeAudioContext {
     state = "suspended";
     currentTime = 0;
     sampleRate = 44100;
     destination = {};
-    constructor() { contexts.push(this); }
+    constructor() { this.sessionTypeAtCreation = navigator.audioSession?.type; contexts.push(this); }
     createBuffer() { return { silent: true }; }
     createBufferSource() {
       return {
         connect: vi.fn(),
         start() { started.push(this.buffer); },
-        stop: vi.fn(),
+        stop: stopSource,
       };
     }
     createGain() {
@@ -43,9 +44,10 @@ async function setup({ stored = null, stuckFirst = false, stuckFirstDecode = fal
   const fetchMock = fetchAudio || vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
   vi.stubGlobal("AudioContext", FakeAudioContext);
   vi.stubGlobal("fetch", fetchMock);
-  Object.defineProperty(navigator, "audioSession", { configurable: true, value: { type: "auto" } });
+  if (audioSession) Object.defineProperty(navigator, "audioSession", { configurable: true, value: audioSession });
+  else delete navigator.audioSession;
   const voice = await import("./voice.js");
-  return { voice, contexts, started, fetchMock };
+  return { voice, contexts, started, fetchMock, stopSource };
 }
 
 afterEach(async () => {
@@ -87,7 +89,8 @@ it.each(["touchend", "click"])("unlocks saved voice mode on %s but not pointerdo
   expect(contexts).toHaveLength(0);
   document.dispatchEvent(new Event(gesture));
   expect(contexts).toHaveLength(1);
-  expect(navigator.audioSession.type).toBe("ambient");
+  expect(contexts[0].sessionTypeAtCreation).toBe("playback");
+  expect(navigator.audioSession.type).toBe("playback");
   expect(started[0]).toEqual({ silent: true });
   expect(contexts[0].resume).toHaveBeenCalledOnce();
   await voice.playVoice("hold");
@@ -101,11 +104,87 @@ it("closes a stuck context after one second and never waits on its resume promis
   expect(contexts[0].state).toBe("suspended");
   await vi.advanceTimersByTimeAsync(1000);
   expect(contexts[0].close).toHaveBeenCalledOnce();
+  navigator.audioSession.type = "auto";
   document.dispatchEvent(new Event("click"));
   expect(contexts).toHaveLength(2);
+  expect(contexts[1].sessionTypeAtCreation).toBe("playback");
   expect(contexts[1].state).toBe("running");
   await voice.playVoice("hold");
   expect(started).toContainEqual({ decoded: true });
+});
+
+it("leaves audio session untouched when voice starts and remains off", async () => {
+  const session = { type: "playback" };
+  const { voice, contexts } = await setup({ audioSession: session });
+  voice.setVoiceMode("off");
+  document.dispatchEvent(new Event("click"));
+  expect(session.type).toBe("playback");
+  expect(contexts).toHaveLength(0);
+});
+
+it("stops and closes before restoring auto, and can be enabled again", async () => {
+  const { voice, contexts, stopSource } = await setup({ stored: "sets" });
+  document.dispatchEvent(new Event("click"));
+  await voice.playVoice("hold");
+  let finishClose;
+  contexts[0].close.mockImplementation(() => new Promise((resolve) => { finishClose = resolve; }));
+  voice.setVoiceMode("off");
+  expect(contexts[0].close).toHaveBeenCalledOnce();
+  expect(stopSource).toHaveBeenCalledOnce();
+  expect(stopSource.mock.invocationCallOrder[0]).toBeLessThan(contexts[0].close.mock.invocationCallOrder[0]);
+  expect(navigator.audioSession.type).toBe("playback");
+  voice.setVoiceMode("off");
+  finishClose();
+  await vi.waitFor(() => expect(navigator.audioSession.type).toBe("auto"));
+  voice.setVoiceMode("tempo");
+  document.dispatchEvent(new Event("click"));
+  expect(contexts[1].sessionTypeAtCreation).toBe("playback");
+  await expect(voice.playVoiceSample()).resolves.toBeUndefined();
+});
+
+it("does not reset a newly enabled session when an earlier close finishes", async () => {
+  const { voice, contexts } = await setup({ stored: "sets" });
+  document.dispatchEvent(new Event("click"));
+  let finishClose;
+  contexts[0].close.mockImplementation(() => new Promise((resolve) => { finishClose = resolve; }));
+  voice.setVoiceMode("off");
+  voice.setVoiceMode("tempo");
+  document.dispatchEvent(new Event("click"));
+  expect(contexts[1].sessionTypeAtCreation).toBe("playback");
+  finishClose();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(navigator.audioSession.type).toBe("playback");
+  await expect(voice.playVoiceSample()).resolves.toBeUndefined();
+});
+
+it("waits for a recovery close before restoring auto when switched off", async () => {
+  const { voice, contexts } = await setup({ stored: "sets", stuckFirst: true });
+  vi.useFakeTimers();
+  document.dispatchEvent(new Event("touchend"));
+  let finishClose;
+  contexts[0].close.mockImplementation(() => new Promise((resolve) => { finishClose = resolve; }));
+  await vi.advanceTimersByTimeAsync(1000);
+  voice.setVoiceMode("off");
+  expect(navigator.audioSession.type).toBe("playback");
+  finishClose();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(navigator.audioSession.type).toBe("auto");
+});
+
+it.each([
+  { title: "missing", session: null },
+  { title: "throwing", session: { get type() { return "auto"; }, set type(_value) { throw new Error("not supported"); } } },
+])("plays normally when audioSession is $title", async ({ session }) => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { voice, started } = await setup({ stored: "sets", audioSession: session });
+  document.dispatchEvent(new Event("click"));
+  await expect(voice.playVoiceSample()).resolves.toBeUndefined();
+  expect(started).toContainEqual({ decoded: true });
+  voice.setVoiceMode("off");
+  voice.setVoiceMode("sets");
+  document.dispatchEvent(new Event("click"));
+  await expect(voice.playVoiceSample()).resolves.toBeUndefined();
+  if (session) expect(warning).toHaveBeenCalled();
 });
 
 it("reuses decoded clips after a suspended context is replaced", async () => {

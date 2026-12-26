@@ -123,7 +123,9 @@ Late or hidden-page prompts are discarded, not queued.
 Audio is unlocked on a tap, click or key press; a suspended context is replaced
 after one second and retried on the next gesture. “Ansage testen” reports
 playback or an error, waiting at most five seconds for audio and loading.
-The iPhone silent switch can mute ambient audio without interrupting music.
+When supported, the audio session uses `playback` so prompts can be heard in
+iPhone silent mode; other music on the device may pause. Turning prompts off
+closes the audio context and restores the session type to `auto`.
 The v2 workout-complete prompt requires a confirmed save. The legacy logger
 omits that prompt because its asynchronous autosave has no confirmation.
 
