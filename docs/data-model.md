@@ -20,8 +20,7 @@ the API, and
 - Two day formats coexist. Historical days stay in **v1**; new days use **v2**
   from the configured cutover date, or from the start on a new installation.
   Days are never converted automatically.
-- The schema is created by the application at startup or on first use. There is
-  no migration tool and no central schema version yet.
+The schema is created by application startup or first use, with a few one-off migration scripts; there is no central schema version.
 
 ## Overview
 
