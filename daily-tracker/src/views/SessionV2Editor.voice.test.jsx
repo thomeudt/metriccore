@@ -6,7 +6,7 @@ import { playVoice } from "../audio/voice.js";
 
 vi.mock("../audio/voice.js", () => ({
   getVoiceMode: vi.fn(() => "sets"), playVoice: vi.fn(), stopVoice: vi.fn(),
-  setVoiceMode: vi.fn(), unlockVoice: vi.fn(),
+  setVoiceMode: vi.fn(), unlockVoice: vi.fn(), preloadVoice: vi.fn(), playVoiceSample: vi.fn(),
 }));
 
 afterEach(() => {

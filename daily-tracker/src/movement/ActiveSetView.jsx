@@ -5,7 +5,7 @@ import { parseTempo } from "./tempo.js";
 import { useTempoPlayback } from "./useTempoPlayback.js";
 import { useScreenWakeLock } from "./useScreenWakeLock.js";
 import SetInputFields from "../components/SetInputFields.jsx";
-import { getVoiceMode, playVoice, setVoiceMode, stopVoice, unlockVoice } from "../audio/voice.js";
+import { getVoiceMode, playVoice, playVoiceSample, preloadVoice, setVoiceMode, stopVoice, unlockVoice } from "../audio/voice.js";
 
 const PREPARATION_MS = 3000;
 const display = (value) => value == null || value === "" || value === "N/A" ? "Nicht angegeben" : String(value);
@@ -14,6 +14,8 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
   const exercise = exercises.find((item) => item.id === id && item.review.status === "approved");
   const tempo = useMemo(() => parseTempo(inputTempo), [inputTempo]);
   const [voiceMode, changeVoiceMode] = useState(getVoiceMode);
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const sampleRef = useRef(0);
   const playback = useTempoPlayback(tempo, {
     autoplay: startImmediately, preparationMs: PREPARATION_MS,
     onProgress: (from, current) => {
@@ -24,7 +26,7 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
     onEvents: (events, current) => {
       if (voiceMode !== "tempo") return;
       for (const event of events) {
-        if (event.type !== "phase-transition" || event.repetition > 2 || event.atMs === 0) continue;
+        if (event.type !== "phase-transition" || event.atMs === 0) continue;
         const name = event.phase === "target" || event.phase === "start" ? "hold" :
           exercise?.voiceCues === "lift" ? event.phase : null;
         if (name) void playVoice(name, performance.now() - (current - event.atMs));
@@ -35,6 +37,21 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
   const closeRef = useRef(null);
   useScreenWakeLock(playback.playing);
   useEffect(() => { closeRef.current?.focus(); }, []);
+  useEffect(() => {
+    if (voiceMode !== "off") preloadVoice();
+  }, [voiceMode]);
+  useEffect(() => () => { sampleRef.current++; }, []);
+
+  async function testVoice() {
+    const request = ++sampleRef.current;
+    setVoiceStatus("Wird geladen");
+    try {
+      await playVoiceSample();
+      if (request === sampleRef.current) setVoiceStatus("Abgespielt");
+    } catch (error) {
+      if (request === sampleRef.current) setVoiceStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   const progress = playback.preparing ? 1 + playback.elapsed / PREPARATION_MS : playback.phaseProgress;
   const label = exercise?.voiceCues === "lift"
@@ -50,16 +67,29 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
       <p id="movement-description" className="quiet">Tempoanleitung · Wiederholungen manuell erfassen</p>
       {saveError && <p className="notice is-error" role="alert">{saveError}</p>}
       {draftWarning && <p className="notice is-error" role="alert">{draftWarning}</p>}
-      <label className="field">Ansagen
-        <select value={voiceMode} onChange={(event) => {
-          changeVoiceMode(event.target.value);
-          setVoiceMode(event.target.value);
-        }}>
-          <option value="off">Aus</option>
-          <option value="sets">Satz und Pause</option>
-          <option value="tempo">Mit Tempo</option>
-        </select>
-      </label>
+      <div className="field">
+        <span id="voice-label">Ansagen</span>
+        <div className="segmented" role="group" aria-labelledby="voice-label">
+          {[["off", "Aus"], ["sets", "Satz und Pause"], ["tempo", "Mit Tempo"]].map(([value, label]) =>
+            <button key={value} type="button" aria-pressed={voiceMode === value} onClickCapture={() => {
+              if (value === voiceMode) return;
+              changeVoiceMode(value);
+              setVoiceMode(value);
+              if (value === "off") {
+                sampleRef.current++;
+                setVoiceStatus("");
+              } else {
+                unlockVoice();
+                if (voiceMode === "off") void testVoice();
+              }
+            }}>{label}</button>)}
+        </div>
+        {voiceMode !== "off" && <>
+          <button type="button" className="secondary" onClick={() => void testVoice()}>Ansage testen</button>
+          {voiceStatus && <span role="status">{voiceStatus}</span>}
+          <p className="quiet">Nichts zu hören? Lautlos-Modus am iPhone ausschalten.</p>
+        </>}
+      </div>
       <div className={`active-set-main${exercise && showAnimation ? " has-figure" : ""}`}>
         {exercise && showAnimation ? (
           <div className="movement-figure"><MovementFigure exercise={exercise} position={playback.preparing ? 0 : playback.position} /></div>
@@ -89,7 +119,6 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
             playback.pause();
             stopVoice();
           } else {
-            unlockVoice();
             if (playback.elapsed === -PREPARATION_MS) void playVoice("ready");
             playback.play();
           }

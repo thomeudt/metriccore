@@ -114,12 +114,16 @@ events for voice prompts. No separate tempo timer is used.
 
 The optional German voice setting is stored locally and defaults to off.
 “Satz und Pause” announces preparation, set completion and planned rest
-boundaries; “Mit Tempo” also announces the first two guided repetitions.
+boundaries; “Mit Tempo” also announces phases throughout the guided set.
 The optional `voiceCues: "lift"` on a movement marks a visibly upward
 concentric motion and changes its displayed labels to “Heben” and “Absenken”.
 Other or unknown movements only receive hold cues during the guided tempo.
 The first concentric cue is suppressed to avoid cutting off “Satz beginnen”.
 Late or hidden-page prompts are discarded, not queued.
+Audio is unlocked on a tap, click or key press; a suspended context is replaced
+after one second and retried on the next gesture. “Ansage testen” reports
+playback or an error, waiting at most five seconds for audio and loading.
+The iPhone silent switch can mute ambient audio without interrupting music.
 The v2 workout-complete prompt requires a confirmed save. The legacy logger
 omits that prompt because its asynchronous autosave has no confirmation.
 
