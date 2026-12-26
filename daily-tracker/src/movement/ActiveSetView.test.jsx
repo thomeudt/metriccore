@@ -58,16 +58,18 @@ it("enables voice from a button and reports sample playback or errors", async ()
   const { unmount } = render(<ActiveSetView id="lift" name="Übung" tempo="1111" prescription={{}}
     startImmediately={false} onClose={() => {}} onComplete={() => {}} canComplete />);
   expect(preloadVoice).not.toHaveBeenCalled();
-  expect(screen.getByText("Auch im Lautlos-Modus hörbar. Musik auf diesem iPhone kann dabei anhalten.")).toBeInTheDocument();
+  expect(screen.queryByText("Auch im Lautlos-Modus hörbar. Musik auf diesem iPhone kann dabei anhalten.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Mit Tempo" }));
-  expect(screen.queryByText("Nichts zu hören? Lautlos-Modus am iPhone ausschalten.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Ansage testen" })).not.toBeInTheDocument();
   expect(setVoiceMode).toHaveBeenCalledWith("tempo");
   expect(unlockVoice).toHaveBeenCalled();
   expect(screen.getByRole("status")).toHaveTextContent("Wird geladen");
   await act(async () => resolveSample());
   expect(await screen.findByRole("status")).toHaveTextContent("Abgespielt");
   expect(preloadVoice).toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Ansage testen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Aus" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Mit Tempo" }));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Audiofehler"));
   fireEvent.click(screen.getByRole("button", { name: "Aus" }));
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
