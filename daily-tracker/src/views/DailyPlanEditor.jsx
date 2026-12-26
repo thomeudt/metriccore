@@ -5,6 +5,8 @@ import { lastMatchingTargets, newDayPlan } from "../helpers/dayPlanEditor.js";
 import { Shapes } from "../components/Shape.jsx";
 import { loadTimelineRange } from "../helpers/sessionTimeline.js";
 import { getTrainingDashboard } from "../helpers/trainingDashboard.js";
+import TempoHint from "../components/TempoHint.jsx";
+import { unreadableTempo } from "../movement/tempo.js";
 
 const emptyTarget = () => ({ exercise: "", sets: "", load: "", RIR: "", tempo: "" });
 const rideFields = [
@@ -247,7 +249,9 @@ export default function DailyPlanEditor({ date, getJson, putJson, postJson, dele
                 <label>Sätze<input value={target.sets} placeholder="3x8-10" onChange={(e) => updateTarget(index, "sets", e.target.value)} /></label>
                 <label>Gewicht<input value={target.load} onChange={(e) => updateTarget(index, "load", e.target.value)} /></label>
                 <label>RIR<input value={target.RIR} inputMode="decimal" onChange={(e) => updateTarget(index, "RIR", e.target.value)} /></label>
-                <label>Tempo<input value={target.tempo} inputMode="numeric" onChange={(e) => updateTarget(index, "tempo", e.target.value)} /></label>
+                <label>Tempo<input value={target.tempo} aria-invalid={unreadableTempo(target.tempo) || undefined}
+                  aria-describedby={`plan-tempo-hint-${index}`} onChange={(e) => updateTarget(index, "tempo", e.target.value)} /></label>
+                <TempoHint value={target.tempo} id={`plan-tempo-hint-${index}`} />
                 <div className="button-row">
                   <button type="button" disabled={index === 0} onClick={() => changeTargets((targets) => {
                     [targets[index - 1], targets[index]] = [targets[index], targets[index - 1]];

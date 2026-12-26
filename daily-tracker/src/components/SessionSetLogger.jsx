@@ -31,7 +31,7 @@ function loggerSet(set, planned) {
     load_convention: set.load?.convention,
     load_label: set.load?.label,
     RIR: set.rir ?? "",
-    tempo: set.tempo ?? planned?.tempo ?? "",
+    tempo: typeof set.tempo === "string" && set.tempo.trim() ? set.tempo : planned?.tempo ?? "",
     rest_seconds: planned?.rest_seconds,
   };
 }

@@ -14,6 +14,16 @@ vi.mock("../audio/voice.js", () => ({
   setVoiceMode: vi.fn(), unlockVoice: vi.fn(), preloadVoice: vi.fn(), playVoiceSample: vi.fn(),
 }));
 
+it.each([
+  ["Tempo 3010 kontrolliert", "Tempo: 3-0-1-0"],
+  ["langsam und kontrolliert", "Im Plan: langsam und kontrolliert. Geführter Takt: 2-0-1-0"],
+  ["  ", "Kein Tempo im Plan. Geführter Takt: 2-0-1-0"],
+])("shows the plan tempo or fallback for %s", (tempo, expected) => {
+  render(<ActiveSetView id="reviewed" name="Übung" tempo={tempo} prescription={{}}
+    startImmediately={false} onClose={() => {}} onComplete={() => {}} canComplete />);
+  expect(screen.getByText((_, element) => element.tagName === "P" && element.textContent.includes(expected))).toBeInTheDocument();
+});
+
 it("keeps approved animations off for reduced motion until explicitly enabled", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   render(<ActiveSetView id="reviewed" name="Übung" tempo="3011" prescription={{ reps: "8-10", load: "40 kg", rir: 2 }}

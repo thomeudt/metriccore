@@ -100,7 +100,10 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
         {exercise && <button type="button" className="text-button" onClick={() => setShowAnimation((value) => !value)}>
           {showAnimation ? "Animation ausblenden" : "Animation anzeigen"}
         </button>}
-        <p><strong>{tempo.fallback ? "Beispieltempo" : "Tempo"}:</strong> {tempo.label} · <strong>Geführter Takt:</strong> {playback.preparing ? "–" : playback.guidedRepetition}</p>
+        <p>{!tempo.fallback ? <>Tempo: {tempo.displayLabel}</> : typeof inputTempo === "string" && inputTempo.trim()
+          ? <>Im Plan: {inputTempo}. Geführter Takt: {tempo.displayLabel}</>
+          : <>Kein Tempo im Plan. Geführter Takt: {tempo.displayLabel}</>}
+          {" "}· <strong>Wiederholung:</strong> {playback.preparing ? "–" : playback.guidedRepetition}</p>
         {alreadyRecorded && <p>„Satz fertig“ aktualisiert den bereits erfassten Satz.</p>}
         <dl className="active-prescription">
           <div><dt>Wdh. (Plan)</dt><dd>{display(prescription.reps)}</dd></div>
