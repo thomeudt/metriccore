@@ -9,6 +9,7 @@ import { movementFor } from "../movement/movementFor.js";
 import { closeHistoryOverlay, openHistoryOverlay } from "../hooks/useViewHistory.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
 import ExercisePicker from "./ExercisePicker.jsx";
+import { playVoice, stopVoice, unlockVoice } from "../audio/voice.js";
 
 const MovementPreview = lazy(() => import("../movement/MovementPreview.jsx"));
 const MOVEMENT_OVERLAY = "movement";
@@ -28,13 +29,14 @@ prescription: { reps: set.planned_reps, load: set.planned_load, rir: isSetDone(s
   };
 }
 
-export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, v2Suggestions = false, continuous = false, busy = false, saveError = "", draftWarning = "", initialDrafts = {}, onDraftsChange, historicalLoadCompatible = () => true, currentLoadCompatible = historicalLoadCompatible }) {
+export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, restSeconds, restAnnouncements = false, onRestStart, onRestExtend, onRestCancel, onActiveSetChange, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, v2Suggestions = false, continuous = false, busy = false, saveError = "", draftWarning = "", initialDrafts = {}, onDraftsChange, historicalLoadCompatible = () => true, currentLoadCompatible = historicalLoadCompatible }) {
   const sets = gym.sets;
   const firstOpen = sets.findIndex((s) => !isSetDone(s));
   const [picked, setPicked] = useState(null);
   const [drafts, setDrafts] = useState(initialDrafts);
   const draftsRef = useRef(initialDrafts);
   const savingRef = useRef(false);
+  const [savePending, setSavePending] = useState(false);
   const pendingUndoRef = useRef(null);
   const [undoPending, setUndoPending] = useState(false);
   const [localError, setLocalError] = useState("");
@@ -44,11 +46,13 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const [movement, setMovement] = useState(null);
   const movementTrigger = useRef(null);
   const activeTrigger = useRef(null);
+  const completingRef = useRef(false);
   const index = picked != null && picked < sets.length ? picked : Math.max(0, firstOpen);
   const set = sets[index];
   const navigationRef = useRef({ sets, index, catalog });
   const draftChangeRef = useRef(onDraftChange);
   const draftKey = (item, itemIndex) => item?.set_id ?? itemIndex;
+  const activeSetOpen = movement?.mode === "active";
 
   function updateDrafts(next) {
     draftsRef.current = next;
@@ -58,6 +62,10 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
 
   useEffect(() => { navigationRef.current = { sets, index, catalog }; }, [sets, index, catalog]);
   useEffect(() => { draftChangeRef.current = onDraftChange; }, [onDraftChange]);
+  useEffect(() => {
+    onActiveSetChange?.(activeSetOpen);
+    return () => onActiveSetChange?.(false);
+  }, [activeSetOpen, onActiveSetChange]);
   useEffect(() => {
     draftChangeRef.current?.(pickerDirty || Object.values(drafts).some((draft) => draft && Object.keys(draft).length));
   }, [drafts, pickerDirty]);
@@ -89,6 +97,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       } else if (event.state?.overlay === MOVEMENT_OVERLAY && findExercise({ id: data?.id })) {
         setMovement({ mode: "preview", id: data.id, tempo: data.tempo });
       } else {
+        if (!completingRef.current) stopVoice();
+        completingRef.current = false;
         setMovement(null);
       }
     };
@@ -96,8 +106,15 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     return () => window.removeEventListener("popstate", onPopState);
   }, [continuous]);
   const closeMovement = useCallback(() => {
+    stopVoice();
     if (window.history.state?.overlay === MOVEMENT_OVERLAY) closeHistoryOverlay(MOVEMENT_OVERLAY);
     else setMovement(null);
+  }, []);
+  const closeCompletedMovement = useCallback(() => {
+    if (window.history.state?.overlay === MOVEMENT_OVERLAY) {
+      completingRef.current = true;
+      closeHistoryOverlay(MOVEMENT_OVERLAY);
+    } else setMovement(null);
   }, []);
 
   // Alles erledigt und kein Satz zum Aendern ausgewaehlt
@@ -177,14 +194,16 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     }
   }
 
-  function saveSet() {
+  function saveSet(scheduledAt) {
     if (!canSave || savingRef.current) return null;
+    const alreadyDone = isSetDone(set);
     if (continuous) updateDrafts({ ...draftsRef.current, [key]: { ...draft } });
     if (onActualsChange("gym", "sets", { reps: draft.reps, load: draft.load, RIR: draft.RIR ?? "" }, index) === false) return null;
     if (!gym.done) onNestedChange(["gym", "done"], true);
     let confirmation;
     if (continuous) {
       savingRef.current = true;
+      setSavePending(true);
       setLocalError("");
       confirmation = confirmSave().then((confirmed) => {
         if (confirmed === true) {
@@ -193,48 +212,62 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
           updateDrafts(nextDrafts);
           return true;
         }
+        onRestCancel?.();
         setLocalError("Der Satz wurde nicht bestätigt. Prüfe den Speicherstand.");
         return false;
       }).catch((error) => {
         console.warn("Satz konnte nicht bestätigt werden:", error);
+        onRestCancel?.();
         setLocalError("Satz konnte nicht gespeichert werden. Die Eingaben bleiben als Entwurf erhalten.");
         return false;
-      }).finally(() => { savingRef.current = false; });
+      }).finally(() => { savingRef.current = false; setSavePending(false); });
     } else {
       onSetSaved?.();
       const nextDrafts = { ...draftsRef.current };
       delete nextDrafts[key];
       updateDrafts(nextDrafts);
     }
-    onRestStart?.(set.rest_seconds);
     setUndoStack((u) => [...u, { index, key, draft: { ...draft }, before: { reps: set.reps, load: set.load, RIR: set.RIR } }]);
     // Weiter zum naechsten offenen Satz, zuerst innerhalb der Uebung
     const open = (i) => i !== index && !isSetDone(sets[i]);
     const rest = sets.map((_, i) => i).filter(open);
+    onRestStart?.(set.rest_seconds, { announce: !alreadyDone && rest.length > 0 });
+    if (!alreadyDone && !continuous && rest.length) void playVoice("set-complete");
+    if (!alreadyDone && continuous && rest.length) {
+      void confirmation.then((confirmed) => {
+        const state = window.history.state;
+        if (confirmed && state?.overlay === MOVEMENT_OVERLAY && state.overlayData?.mode === "rest" &&
+            state.overlayData.finishedIndex === index) void playVoice("set-complete", scheduledAt);
+      });
+    }
     const nextIndex = group.idx.find(open) ?? rest.find((i) => i > index) ?? rest[0] ?? null;
     setPicked(continuous && nextIndex == null ? index : nextIndex);
-    return { nextIndex, confirmation };
+    return { nextIndex, confirmation, announceWorkout: !alreadyDone };
   }
 
   function startActiveSet() {
     if (window.history.state?.overlay === MOVEMENT_OVERLAY) return;
+    onRestCancel?.();
+    unlockVoice();
+    void playVoice("ready");
     openHistoryOverlay(MOVEMENT_OVERLAY, { mode: "active", setIndex: index });
     setMovement(activeMovement(set, index, true, catalog));
   }
 
-  const completeActiveSet = (now) => {
+  const completeActiveSet = (now, scheduledAt) => {
     if (movement?.mode !== "active" || movement.setIndex !== index || !canSave) return;
     const state = window.history.state;
     if (state?.overlayData?.completed) return;
     if (!continuous) {
       if (state?.overlay === MOVEMENT_OVERLAY && state.overlayData?.mode === "active") {
         window.history.replaceState({ ...state, overlayData: { ...state.overlayData, completed: true } }, "");
-      };
+      }
+      completingRef.current = true;
       closeMovement();
       saveSet();
       return;
     }
-    const result = saveSet();
+    const result = saveSet(scheduledAt);
     if (!result) return;
     if (result.nextIndex == null) {
       finishAfterConfirmation(result);
@@ -248,8 +281,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     };
   }
 
-  function completeFromLogger(now) {
-    const result = saveSet();
+  function completeFromLogger(now, scheduledAt) {
+    const result = saveSet(scheduledAt);
     if (!result) return;
     const next = result.nextIndex == null ? activeMovement(set, index, false, catalog) : completedMovement(result, now);
     openHistoryOverlay(MOVEMENT_OVERLAY, next);
@@ -263,7 +296,10 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       setPicked(null);
       const state = window.history.state;
       if (state?.overlay === MOVEMENT_OVERLAY && state.overlayData?.mode === "active" &&
-          state.overlayData.setIndex === index) updateMovement({ mode: "finished" });
+          state.overlayData.setIndex === index) {
+        if (result.announceWorkout) void playVoice("workout-complete");
+        updateMovement({ mode: "finished" });
+      }
     });
   }
 
@@ -272,6 +308,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     if (!step || busy || savingRef.current) return false;
     if (!continuous) {
       if (onActualsChange("gym", "sets", step.before, step.index, { action: "undo" }) === false) return false;
+      stopVoice();
+      onRestCancel?.();
       onSetSaved?.();
       setUndoStack((u) => u.slice(0, -1));
       setPicked(step.index);
@@ -283,7 +321,10 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       pendingUndoRef.current = step;
       setUndoPending(true);
     }
+    stopVoice();
+    onRestCancel?.();
     savingRef.current = true;
+    setSavePending(true);
     setLocalError("");
     return confirmSave().then((confirmed) => {
       if (confirmed !== true) {
@@ -299,7 +340,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       console.warn("Rückgängig konnte nicht bestätigt werden:", error);
       setLocalError("Rückgängig konnte nicht gespeichert werden. Die Eingaben bleiben erhalten.");
       return false;
-    }).finally(() => { savingRef.current = false; });
+    }).finally(() => { savingRef.current = false; setSavePending(false); });
   }
 
   function updateMovement(next) {
@@ -312,6 +353,9 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     if (busy || saveError || savingRef.current || movement?.mode !== "rest") return;
     const target = sets[movement.nextIndex];
     if (!target || isSetDone(target)) return;
+    onRestCancel?.();
+    unlockVoice();
+    void playVoice("ready");
     setPicked(movement.nextIndex);
     updateMovement(activeMovement(target, movement.nextIndex, true, catalog));
   }
@@ -327,7 +371,9 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function extendRest(now) {
     if (movement?.mode !== "rest" || movement.seconds == null) return;
     const elapsed = Math.max(0, (now - movement.since) / 1000);
-    updateMovement({ ...movement, seconds: Math.max(movement.seconds, elapsed) + 30 });
+    const seconds = Math.max(movement.seconds, elapsed) + 30;
+    onRestExtend?.({ since: movement.since, seconds });
+    updateMovement({ ...movement, seconds });
   }
 
   const nextSet = movement?.mode === "rest" ? sets[movement.nextIndex] : null;
@@ -337,7 +383,9 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     <div className="logger">
       <div className="logger-progress">
         <div aria-hidden="true">{sets.map((s, i) => <i key={i} className={isSetDone(s) ? "is-done" : ""} />)}</div>
-        <p><span>{doneCount} von {sets.length} Sätzen</span>{restSince && !isFinished ? <RestTimer key={restSince} since={restSince} /> : null}</p>
+        <p><span>{doneCount} von {sets.length} Sätzen</span>{restSince && !isFinished ? <RestTimer key={restSince} since={restSince} plannedSeconds={restSeconds}
+          announcementsEnabled={restAnnouncements && !busy && !savePending && !saveError && !localError &&
+            !undoPending && firstOpen >= 0 && movement?.mode !== "active"} /> : null}</p>
       </div>
 
       {isFinished ? (
@@ -379,7 +427,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         </button>
         {isFinished
           ? <button type="button" className="gym-action" onClick={onClose}>Einheit abschließen</button>
-          : <button type="button" className="gym-action" onClick={() => continuous ? completeFromLogger(Date.now()) : saveSet()} disabled={!canSave}>{isSetDone(set) ? "Satz ändern" : "Satz fertig"}</button>}
+          : <button type="button" className="gym-action" onClick={() => continuous ? completeFromLogger(Date.now(), performance.now()) : saveSet()} disabled={!canSave}>{isSetDone(set) ? "Satz ändern" : "Satz fertig"}</button>}
       </div>
 
       <ul className="logger-list">
@@ -405,7 +453,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         busy={busy} saveError={saveError || localError} draftWarning={draftWarning}
         onExtend={() => extendRest(Date.now())} onNext={startNextSet} onUndo={undoRest}
         canComplete={movement.mode === "active" && movement.setIndex === index && canSave}
-        onComplete={() => completeActiveSet(Date.now())} onClose={closeMovement}
+        onComplete={() => completeActiveSet(Date.now(), performance.now())} onClose={closeMovement} onFinish={closeCompletedMovement}
         returnFocusRef={movement.mode === "active" ? activeTrigger : movementTrigger} />}
     </div>
   );

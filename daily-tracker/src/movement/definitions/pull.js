@@ -27,7 +27,7 @@ export const pull = [
     openPoints: ["Lat-Prayer wird oft mit stärker bewegtem Oberkörper ausgeführt. Dargestellt ist die ruhige Variante."],
   },
   {
-    id: "pull-up", view: "back", muscles: ["lats", "upper_back"], shownWith: "Körpergewicht, Ansicht von hinten",
+    id: "pull-up", voiceCues: "lift", view: "back", muscles: ["lats", "upper_back"], shownWith: "Körpergewicht, Ansicht von hinten",
     rig: {
       scale: 0.7,
       start: { center: [200, 160], leg: { upper: 88, lower: 92 }, arm: { target: [244, 28] } },
@@ -39,7 +39,7 @@ export const pull = [
     openPoints: ["Griffbreite ist geschätzt."],
   },
   {
-    id: "chin-up", view: "side", muscles: ["lats", "biceps"], shownWith: "Körpergewicht",
+    id: "chin-up", voiceCues: "lift", view: "side", muscles: ["lats", "biceps"], shownWith: "Körpergewicht",
     rig: {
       scale: 0.72,
       start: { shoulder: [192, 102], torso: -90, leg: { upper: 88, lower: 142 }, foot: 80, arm: { target: [204, 28] } },
@@ -126,7 +126,7 @@ export const pull = [
     openPoints: ["Lage der Drehachsen ist geschätzt. Der Hebel ändert deshalb in der Darstellung leicht seine Länge."],
   },
   {
-    id: "biceps-curl", view: "side", muscles: ["biceps"], shownWith: "Kurzhanteln, stehend",
+    id: "biceps-curl", voiceCues: "lift", view: "side", muscles: ["biceps"], shownWith: "Kurzhanteln, stehend",
     rig: {
       start: { ankle: [196, 275], leg: { upper: 89, lower: 91 }, torso: -90, arm: { upper: 92, lower: 82 } },
       end: { arm: { upper: 86, lower: -52 } },
@@ -137,7 +137,7 @@ export const pull = [
     openPoints: ["Mit Langhantel ist die Seitenansicht gleich, die Griffbreite aber nicht sichtbar."],
   },
   {
-    id: "incline-dumbbell-curl", view: "side", muscles: ["biceps"], shownWith: "Kurzhanteln auf der Schrägbank",
+    id: "incline-dumbbell-curl", voiceCues: "lift", view: "side", muscles: ["biceps"], shownWith: "Kurzhanteln auf der Schrägbank",
     rig: {
       scale: 0.85,
       start: { hip: [188, 218], torso: -124, ankle: [262, 274], arm: { upper: 94, lower: 86 } },
@@ -150,7 +150,7 @@ export const pull = [
     openPoints: ["Bankneigung ist geschätzt."],
   },
   {
-    id: "hammer-curl", view: "side", muscles: ["biceps", "forearms"], shownWith: "Kurzhanteln, stehend",
+    id: "hammer-curl", voiceCues: "lift", view: "side", muscles: ["biceps", "forearms"], shownWith: "Kurzhanteln, stehend",
     rig: {
       start: { ankle: [196, 275], leg: { upper: 89, lower: 91 }, torso: -90, arm: { upper: 92, lower: 82 } },
       end: { arm: { upper: 86, lower: -52 } },
@@ -161,7 +161,7 @@ export const pull = [
     openPoints: [],
   },
   {
-    id: "cable-curl", view: "side", muscles: ["biceps"], shownWith: "Kabelzug mit Griffstange",
+    id: "cable-curl", voiceCues: "lift", view: "side", muscles: ["biceps"], shownWith: "Kabelzug mit Griffstange",
     rig: {
       start: { ankle: [176, 275], leg: { upper: 89, lower: 91 }, torso: -92, arm: { upper: 92, lower: 72 } },
       end: { arm: { upper: 88, lower: -52 } },

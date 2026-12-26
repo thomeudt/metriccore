@@ -5,7 +5,7 @@ const MovementView = lazy(() => import("./MovementView.jsx"));
 const ActiveSetView = lazy(() => import("./ActiveSetView.jsx"));
 const RestSetView = lazy(() => import("./RestSetView.jsx"));
 
-export default function MovementDialog({ mode = "preview", id, name, tempo, prescription, startImmediately, alreadyRecorded, canComplete, draft, onDraftChange, rest, next, busy, saveError, draftWarning, onExtend, onNext, onUndo, onComplete, onClose, returnFocusRef }) {
+export default function MovementDialog({ mode = "preview", id, name, tempo, prescription, startImmediately, alreadyRecorded, canComplete, draft, onDraftChange, rest, next, busy, saveError, draftWarning, onExtend, onNext, onUndo, onComplete, onClose, onFinish = onClose, returnFocusRef }) {
   const dialogRef = useRef(null);
   useEffect(() => {
     if (mode === "finished") dialogRef.current?.querySelector("button")?.focus();
@@ -19,7 +19,8 @@ export default function MovementDialog({ mode = "preview", id, name, tempo, pres
     const keydown = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        if (mode === "finished") onFinish();
+        else onClose();
       } else if (event.key === "Tab") {
         const elements = [...dialogRef.current.querySelectorAll("*")].filter((element) =>
           element.matches("button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex='-1'])"));
@@ -39,7 +40,7 @@ export default function MovementDialog({ mode = "preview", id, name, tempo, pres
       if (!wasInert) app?.removeAttribute("inert");
       if (previousFocus?.isConnected) previousFocus.focus();
     };
-  }, [onClose, returnFocusRef]);
+  }, [mode, onClose, onFinish, returnFocusRef]);
 
   return createPortal(
     <div className="movement-overlay">
@@ -68,7 +69,7 @@ export default function MovementDialog({ mode = "preview", id, name, tempo, pres
                     : busy ? "Der letzte Satz wird gespeichert." : "Alle Sätze sind erfasst."}</p>
                   {saveError && <p className="notice is-error" role="alert">{saveError}</p>}
                   {draftWarning && <p className="notice is-error" role="alert">{draftWarning}</p>}
-                  <button type="button" className="gym-action" onClick={onClose}>Fertig</button>
+                  <button type="button" className="gym-action" onClick={onFinish}>Fertig</button>
                 </div>
             : <MovementView id={id} tempo={tempo} onClose={onClose} />}
         </Suspense>

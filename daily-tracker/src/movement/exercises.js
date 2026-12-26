@@ -14,6 +14,7 @@ const indexed = (id) => {
 export const exercises = [
   {
     ...indexed("leg-extension"),
+    voiceCues: "lift",
     targetMuscles: "Vorderer Oberschenkel",
     view: "side",
     equipment: "leg-extension",

@@ -4,7 +4,7 @@ const FLOOR_BENCH = [["box", [70, 208], 74, 12], ["line", [82, 220], [82, 282], 
 
 export const lowerBody = [
   {
-    id: "back-squat", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Langhantel",
+    id: "back-squat", voiceCues: "lift", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Langhantel",
     rig: {
       start: { ankle: [195, 275], leg: { upper: 5, lower: 115 }, torso: -57, arm: { target: ["shoulder", 8, 2] } },
       end: { leg: { upper: 88, lower: 92 }, torso: -87 },
@@ -15,7 +15,7 @@ export const lowerBody = [
     openPoints: ["Tiefe und Oberkörperneigung hängen von Körperbau und Hantelposition ab."],
   },
   {
-    id: "front-squat", view: "side", muscles: ["quadriceps"], shownWith: "Langhantel",
+    id: "front-squat", voiceCues: "lift", view: "side", muscles: ["quadriceps"], shownWith: "Langhantel",
     rig: {
       start: { ankle: [195, 275], leg: { upper: 6, lower: 121 }, torso: -72, arm: { target: ["shoulder", 9, -12] } },
       end: { leg: { upper: 88, lower: 92 }, torso: -89 },
@@ -26,7 +26,7 @@ export const lowerBody = [
     openPoints: ["Griffart (Zuggriff oder gekreuzte Arme) ist in der Seitenansicht nicht unterscheidbar."],
   },
   {
-    id: "goblet-squat", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhantel",
+    id: "goblet-squat", voiceCues: "lift", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhantel",
     rig: {
       start: { ankle: [195, 275], leg: { upper: 6, lower: 118 }, torso: -68, arm: { target: ["shoulder", 27, 14] } },
       end: { leg: { upper: 88, lower: 92 }, torso: -88 },
@@ -71,7 +71,7 @@ export const lowerBody = [
     openPoints: ["Startwinkel und Polsterlage unterscheiden sich je nach Maschine."],
   },
   {
-    id: "romanian-deadlift", view: "side", muscles: ["hamstrings", "glutes"], shownWith: "Langhantel",
+    id: "romanian-deadlift", voiceCues: "lift", view: "side", muscles: ["hamstrings", "glutes"], shownWith: "Langhantel",
     rig: {
       start: { ankle: [190, 275], leg: { upper: 62, lower: 92 }, torso: -14, arm: { upper: 108, lower: 108 } },
       end: { leg: { upper: 89, lower: 91 }, torso: -88, arm: { upper: 82, lower: 82 } },
@@ -82,7 +82,7 @@ export const lowerBody = [
     openPoints: ["Tiefe richtet sich nach der Beweglichkeit und ist hier geschätzt."],
   },
   {
-    id: "romanian-deadlift-dumbbell", view: "side", muscles: ["hamstrings", "glutes"], shownWith: "zwei Kurzhanteln",
+    id: "romanian-deadlift-dumbbell", voiceCues: "lift", view: "side", muscles: ["hamstrings", "glutes"], shownWith: "zwei Kurzhanteln",
     rig: {
       start: { ankle: [190, 275], leg: { upper: 62, lower: 92 }, torso: -14, arm: { upper: 104, lower: 104 } },
       end: { leg: { upper: 89, lower: 91 }, torso: -88, arm: { upper: 86, lower: 86 } },
@@ -93,7 +93,7 @@ export const lowerBody = [
     openPoints: ["Hanteln vor oder neben dem Bein: dargestellt ist die Führung neben dem Bein."],
   },
   {
-    id: "deadlift", view: "side", muscles: ["glutes", "hamstrings"], shownWith: "Langhantel",
+    id: "deadlift", voiceCues: "lift", view: "side", muscles: ["glutes", "hamstrings"], shownWith: "Langhantel",
     rig: {
       start: { ankle: [190, 275], leg: { upper: 20, lower: 105 }, torso: -26, arm: { upper: 94, lower: 94 } },
       end: { leg: { upper: 89, lower: 91 }, torso: -88, arm: { upper: 83, lower: 83 } },
@@ -104,7 +104,7 @@ export const lowerBody = [
     openPoints: ["Hüfthöhe im Start ist geschätzt und hängt von den Körperproportionen ab."],
   },
   {
-    id: "hip-thrust", view: "side", muscles: ["glutes"], shownWith: "Langhantel",
+    id: "hip-thrust", voiceCues: "lift", view: "side", muscles: ["glutes"], shownWith: "Langhantel",
     rig: {
       scale: 0.85,
       start: { shoulder: [120, 190], torso: 215, head: 225, leg: { target: [268, 272] }, arm: { target: ["hip", -10, -12] } },
@@ -116,7 +116,7 @@ export const lowerBody = [
     openPoints: ["An Hip-Thrust-Maschinen verläuft die Last anders, sie sind nicht dargestellt."],
   },
   {
-    id: "glute-bridge", view: "side", muscles: ["glutes"], shownWith: "Körpergewicht",
+    id: "glute-bridge", voiceCues: "lift", view: "side", muscles: ["glutes"], shownWith: "Körpergewicht",
     rig: {
       scale: 0.9,
       start: { shoulder: [104, 262], torso: 180, head: 180, leg: { target: [262, 270] }, arm: { upper: 4, lower: 2 } },
@@ -127,7 +127,7 @@ export const lowerBody = [
     openPoints: ["Zusatzlast mit Langhantel ist nicht dargestellt."],
   },
   {
-    id: "bulgarian-split-squat", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhanteln",
+    id: "bulgarian-split-squat", voiceCues: "lift", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhanteln",
     rig: {
       start: { ankle: [220, 275], leg: { upper: 8, lower: 102 }, torso: -76, arm: HANG, farLeg: { target: [122, 226], foot: 165 } },
       end: { leg: { upper: 78, lower: 94 }, torso: -84 },
@@ -140,7 +140,7 @@ export const lowerBody = [
     openPoints: ["Schrittweite und Oberkörperneigung verschieben den Schwerpunkt zwischen Oberschenkel und Gesäß."],
   },
   {
-    id: "walking-lunge", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhanteln",
+    id: "walking-lunge", voiceCues: "lift", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhanteln",
     rig: {
       start: { ankle: [235, 275], leg: { upper: 4, lower: 94 }, torso: -86, arm: HANG, farLeg: { target: [112, 260], foot: 60 } },
       end: { leg: { upper: 89, lower: 91 }, torso: -89, farLeg: { target: [222, 270], foot: 10 } },
@@ -151,7 +151,7 @@ export const lowerBody = [
     openPoints: ["Gezeigt wird ein Schritt einer Seite. Der Wechsel zur anderen Seite ist nicht animiert."],
   },
   {
-    id: "step-up", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhanteln",
+    id: "step-up", voiceCues: "lift", view: "side", muscles: ["quadriceps", "glutes"], shownWith: "Kurzhanteln",
     rig: {
       scale: 0.68,
       start: { hip: [184, 175], ankle: [232, 238], torso: -76, arm: HANG, farLeg: { target: [172, 276], foot: 4 } },
@@ -164,7 +164,7 @@ export const lowerBody = [
     openPoints: ["Stufenhöhe ist geschätzt."],
   },
   {
-    id: "standing-calf-raise", view: "side", muscles: ["calves"], shownWith: "Maschine mit Schulterpolster",
+    id: "standing-calf-raise", voiceCues: "lift", view: "side", muscles: ["calves"], shownWith: "Maschine mit Schulterpolster",
     rig: {
       scale: 0.74,
       start: { toe: [212, 254], foot: -22, leg: { upper: 90, lower: 90 }, torso: -90, arm: { target: ["shoulder", 26, -8] } },

@@ -37,7 +37,7 @@ function loggerSet(set, planned) {
 }
 
 export default function SessionSetLogger({ session, plannedSession, date, draftOwner, getRevision, busy, saveError, draftWarning, onUpdate, onSave, onNewId, onDraftChange,
-  restSince, onRestStart, getJson, postJson, putJson }) {
+  restSince, restSeconds, restAnnouncements, onRestStart, onRestExtend, onRestCancel, onActiveSetChange, getJson, postJson, putJson }) {
   const undo = useRef([]);
   const [error, setError] = useState("");
   const [stored, setStored] = useState(() => readSessionDraft(draftOwner, date, session.session_id));
@@ -123,7 +123,9 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
         (set.load_label ?? null) === (recent?.load_label ?? null)}
       currentLoadCompatible={() => true}
       getJson={getJson} postJson={postJson} putJson={putJson}
-      restSince={restSince} onRestStart={onRestStart} onClose={onSave} onSetSaved={onSave}
+      restSince={restSince} restSeconds={restSeconds} restAnnouncements={restAnnouncements}
+      onRestStart={onRestStart} onRestExtend={onRestExtend} onRestCancel={onRestCancel}
+      onActiveSetChange={onActiveSetChange} onClose={onSave} onSetSaved={onSave}
       onNestedChange={(_path, _sets, operation) => {
         if (operation?.op !== "insert") return false;
         const id = onNewId();

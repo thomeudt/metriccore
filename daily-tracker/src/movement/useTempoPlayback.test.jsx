@@ -29,7 +29,7 @@ it("pauses and resumes countdown without drift and stops when the page is hidden
   expect(result.current.guidedRepetition).toBe(1);
   expect(onEvents).toHaveBeenCalledWith(expect.arrayContaining([
     expect.objectContaining({ type: "phase-transition", phase: "concentric", atMs: 0 }),
-  ]));
+  ]), 100);
   hidden.mockReturnValue(true);
   fireEvent(document, new Event("visibilitychange"));
   expect(result.current.playing).toBe(false);
