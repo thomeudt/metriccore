@@ -279,8 +279,8 @@ describe("versioned session editor", () => {
 
     render(<SessionV2Editor {...props} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Training starten" }))[0]);
-    expect(await screen.findByLabelText("Gewicht")).toHaveValue(null);
-    expect(screen.getByLabelText("Wiederholungen")).toHaveValue(null);
+    expect(await screen.findByLabelText("Gewicht")).toHaveValue(40);
+    expect(screen.getByLabelText("Wiederholungen")).toHaveValue(8);
     fireEvent.click(screen.getByText("Aktuellen Plan für diese Einheit ansehen"));
     expect(screen.getByText(/2 × working · Wdh.: 8–10 · Last: 40 kg/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
@@ -409,6 +409,73 @@ describe("versioned session editor", () => {
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(expectedLoad);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(8);
     expect(props.putJson).not.toHaveBeenCalled();
+  });
+
+  it("suggests the linked v2 prescription and reuses the previous set's load without a convention", async () => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    const planned = structuredClone(plan);
+    planned.sessions[0].exercises = [{
+      exercise_id: "squat", recorded_name: "Kniebeuge", sets: [
+        { type: "working", count: 1, reps: { min: 6, max: 8 }, load: { value: 80, unit: "kg" },
+          rir: 2, tempo: "3110", rest_seconds: 150 },
+        { type: "working", count: 1, reps: { min: 6, max: 8 }, load: { value: 90, unit: "kg" },
+          rir: 2, tempo: "3110", rest_seconds: 150 },
+      ],
+    }];
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets = [1, 2].map((number) => ({
+      set_id: `set-${number}`, exercise_id: "squat", recorded_name: "Kniebeuge", type: "working",
+    }));
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(planned), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    props.putJson.mockImplementation(async (_path, day) => ({ day, revision: 5 }));
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
+    expect(screen.getByLabelText("Wiederholungen")).toHaveValue(6);
+    expect(screen.getByRole("button", { name: "2" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Satz fertig" })).toBeEnabled();
+    expect(props.putJson).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+    const dialog = await screen.findByRole("dialog");
+    expect((await within(dialog).findByText("Tempo:")).parentElement).toHaveTextContent("3110");
+    expect(within(dialog).getByText("150 s")).toBeInTheDocument();
+    expect(within(dialog).getByText("6-8")).toBeInTheDocument();
+    expect(props.putJson).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+    await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
+    expect(props.putJson.mock.calls[0][1].sessions[0].sets[0]).toMatchObject({
+      reps: 6, load: { value: 80, unit: "kg" }, rir: 2,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText(/Plan 6-8 Wdh\., 90/)).toBeInTheDocument();
+    expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
+  });
+
+  it("finds the previous load by identity across other sets and recorded names", async () => {
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets = [
+      { set_id: "one", exercise_id: "squat", recorded_name: "Kniebeuge", reps: 8, load: { value: 80, unit: "kg" } },
+      { set_id: "two", exercise_id: "press", recorded_name: "Presse", reps: 8, load: { value: 40, unit: "kg" } },
+      { set_id: "three", exercise_id: "squat", recorded_name: "Kniebeuge umbenannt" },
+    ];
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
   });
 
   it("uses the shared set logger for v2 and restores the original values on undo", async () => {

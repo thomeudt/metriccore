@@ -94,7 +94,13 @@ updates that entry.
 
 The existing model shares one `RIR` field between the original plan value and
 an actual entry. The view therefore labels it “Plan/Eintrag”; it cannot always
-recover a separate prescribed RIR. Missing targets stay unspecified.
+recover a separate prescribed RIR. In v2, uniquely matched exercises in the
+linked saved plan supply per-set targets in order, including RIR, tempo and
+rest. Duplicate or missing exercise identities are not guessed. Targets are
+suggestions until “Satz fertig”; missing targets stay unspecified. Within the
+same exercise and session, the previous set's load takes precedence even if
+its load convention is absent. Cross-session history remains subject to its
+stricter load-convention checks.
 
 Preview and active set share [`tempo.js`](../daily-tracker/src/movement/tempo.js)
 and a monotonic playback clock. `tempoAt` reports phase, phase and cycle
