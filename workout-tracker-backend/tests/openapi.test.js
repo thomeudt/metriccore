@@ -108,6 +108,32 @@ test("every operation has an ID, summary, one known tag, and a response; paths f
 describe("v2 day schemas", () => {
   const ajv = new Ajv({ allErrors: true, strict: false });
   ajv.addFormat("date", validDate);
+  const objects = (value) => Array.isArray(value)
+    ? value.filter((item) => item && typeof item === "object" && !Array.isArray(item)) : [];
+  const sessions = (day) => objects(day.sessions);
+  const unique = (values) => new Set(values).size === values.length;
+  const invariants = {
+    "x-metriccore-unique-session-ids": (day) =>
+      unique(sessions(day).map((session) => session.session_id).filter((id) => typeof id === "string")),
+    "x-metriccore-unique-set-ids": (day) =>
+      unique(sessions(day).flatMap((session) => objects(session.sets))
+        .map((set) => set.set_id).filter((id) => typeof id === "string")),
+    "x-metriccore-unique-provider-identities": (day) =>
+      unique(sessions(day).map((session) => session.provider_activity)
+        .filter((provider) => provider && typeof provider === "object" &&
+          [provider.provider, provider.account_id, provider.external_id].every((id) => typeof id === "string"))
+        .map((provider) => JSON.stringify([provider.provider, provider.account_id, provider.external_id]))),
+    "x-metriccore-ordered-repetition-range": (day) =>
+      sessions(day).flatMap((session) => objects(session.exercises))
+        .flatMap((exercise) => objects(exercise.sets)).every((set) => {
+          const reps = set.reps;
+          return !reps || typeof reps.min !== "number" || typeof reps.max !== "number" || reps.min <= reps.max;
+        }),
+  };
+  for (const [keyword, validate] of Object.entries(invariants)) {
+    ajv.addKeyword({ keyword, type: "object", schemaType: "boolean", errors: false,
+      validate: (enabled, day) => !enabled || validate(day) });
+  }
   ajv.addSchema({ $id: "urn:metriccore:openapi", components: spec.components });
   const validators = {
     plan: ajv.compile({ $ref: "urn:metriccore:openapi#/components/schemas/DayPlanV2" }),
@@ -143,6 +169,19 @@ describe("v2 day schemas", () => {
     ["nullable and open fields", "actual", {
       ...actual, observations: { arbitrary: 1 }, sessions: [{ ...actual.sessions[0], measured: { custom: 2 },
         provider_activity: null }],
+    }, true],
+    ["provider IDs can be reused across accounts", "actual", {
+      ...actual, sessions: [
+        { ...actual.sessions[0], provider_activity: { provider: "intervals", account_id: "a", external_id: "1" } },
+        { ...actual.sessions[0], session_id: "another", sets: [],
+          provider_activity: { provider: "intervals", account_id: "b", external_id: "1" } },
+      ],
+    }, true],
+    ["nullable repetition bound", "plan", {
+      ...plan, sessions: [{ ...plan.sessions[0], exercises: [{
+        ...plan.sessions[0].exercises[0],
+        sets: [{ ...plan.sessions[0].exercises[0].sets[0], reps: { min: null, max: 6 } }],
+      }] }],
     }, true],
     ["unknown provider field", "actual", {
       ...actual, sessions: [{ ...actual.sessions[0], provider_activity: {
@@ -182,6 +221,9 @@ describe("v2 day schemas", () => {
 
   test.each([
     ["duplicate session IDs", "plan", () => ({ ...plan, sessions: [plan.sessions[0], clone(plan.sessions[0])] })],
+    ["duplicate actual session IDs", "actual", () => ({
+      ...actual, sessions: [actual.sessions[0], { ...clone(actual.sessions[0]), sets: [] }],
+    })],
     ["inverted repetition range", "plan", () => {
       const value = clone(plan);
       value.sessions[0].exercises[0].sets[0].reps = { min: 8, max: 6 };
@@ -189,7 +231,7 @@ describe("v2 day schemas", () => {
     }],
     ["duplicate set IDs", "actual", () => {
       const value = clone(actual);
-      value.sessions[0].sets.push(clone(value.sessions[0].sets[0]));
+      value.sessions.push({ ...clone(value.sessions[0]), session_id: "another" });
       return value;
     }],
     ["duplicate provider identities", "actual", () => {
@@ -198,9 +240,9 @@ describe("v2 day schemas", () => {
       value.sessions.push({ ...clone(value.sessions[0]), session_id: "another", sets: [] });
       return value;
     }],
-  ])("%s is an additional documented runtime constraint", (_name, kind, makeValue) => {
+  ])("%s is rejected by the extended schema and runtime", (_name, kind, makeValue) => {
     const value = makeValue();
-    expect(validators[kind](value)).toBe(true);
+    expect(validators[kind](value)).toBe(false);
     expect(validateSessionDay(kind, value)).toBe(false);
   });
 });

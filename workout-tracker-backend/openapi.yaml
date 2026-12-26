@@ -5583,6 +5583,8 @@ components:
     DayPlanV2:
       type: object
       additionalProperties: false
+      x-metriccore-unique-session-ids: true
+      x-metriccore-ordered-repetition-range: true
       required:
         - version
         - date
@@ -5619,11 +5621,15 @@ components:
             - 'null'
           maxLength: 4000
       description: >-
-        For plans. The server additionally requires unique session IDs and each non-null minimum repetition
-        count to be no greater than its maximum.
+        For plans. Session IDs must be unique and each non-null minimum repetition count must not exceed its
+        maximum. The x-metriccore validation extensions express these rules; ordinary JSON Schema validators
+        ignore them. Use the server's validateSessionDay for complete validation.
     DailyActualsV2:
       type: object
       additionalProperties: false
+      x-metriccore-unique-session-ids: true
+      x-metriccore-unique-set-ids: true
+      x-metriccore-unique-provider-identities: true
       required:
         - version
         - date
@@ -5657,8 +5663,9 @@ components:
             - 'null'
           maxLength: 4000
       description: >-
-        For recorded days. The server additionally requires unique session IDs, set IDs, and
-        provider/account/external ID combinations.
+        For recorded days. Session IDs, set IDs, and provider/account/external ID combinations must be unique.
+        The x-metriccore validation extensions express these rules; ordinary JSON Schema validators ignore
+        them. Use the server's validateSessionDay for complete validation.
     PlannedSession:
       type: object
       additionalProperties: false
