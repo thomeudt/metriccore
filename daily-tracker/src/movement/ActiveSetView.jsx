@@ -84,11 +84,7 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
               }
             }}>{label}</button>)}
         </div>
-        <p className="quiet">Auch im Lautlos-Modus hörbar. Musik auf diesem iPhone kann dabei anhalten.</p>
-        {voiceMode !== "off" && <>
-          <button type="button" className="secondary" onClick={() => void testVoice()}>Ansage testen</button>
-          {voiceStatus && <span role="status">{voiceStatus}</span>}
-        </>}
+        {voiceMode !== "off" && voiceStatus && <span role="status">{voiceStatus}</span>}
       </div>
       <div className={`active-set-main${exercise && showAnimation ? " has-figure" : ""}`}>
         {exercise && showAnimation ? (
