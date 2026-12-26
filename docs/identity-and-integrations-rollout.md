@@ -392,14 +392,18 @@ npm --prefix /path/to/zwift-mcp test -- test/backupRestore.test.ts
 ```
 
 For the coordinated synthetic contracts, build Zwift-MCP first and provide
-its checkout path. The Pocket ID contract also requires Docker and the two
-locally available image digests named in the test; it does not pull images.
+its checkout path. The Docker-only Pocket ID contract is separate from the
+standard CI contracts; it requires Docker and the two locally available image
+digests named in the test, and it does not pull images.
 
 ```sh
 npm --prefix /path/to/zwift-mcp run build
 MCP_REPO=/path/to/zwift-mcp npm --prefix workout-tracker-backend test -- \
   --testMatch '**/tests/*.contract.js' --runTestsByPath \
-  tests/mcpBackupRestore.contract.js tests/pocketIdBackupRestore.contract.js
+  tests/mcpBackupRestore.contract.js
+MCP_REPO=/path/to/zwift-mcp npm --prefix workout-tracker-backend test -- \
+  --testMatch '**/tests/*.docker.js' --runTestsByPath \
+  tests/pocketIdBackupRestore.docker.js
 ```
 
 They exercise SQLite's backup API with committed WAL data, restore a snapshot,
