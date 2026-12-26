@@ -16,8 +16,9 @@ const actual = { version: "DAILY_ACTUALS v2", date, observations: { sleep_h: 7 }
 let props;
 
 beforeEach(() => {
+  sessionStorage.clear();
   props = {
-    date,
+    date, draftOwner: "test-user",
     getJson: vi.fn(async (path) => path.includes("/plans/")
       ? { day: structuredClone(plan), revision: 3 } : { day: structuredClone(actual), revision: 4 }),
     putJson: vi.fn(async (_path, day) => ({ day, revision: 5 })),
@@ -453,9 +454,134 @@ describe("versioned session editor", () => {
     expect(props.putJson.mock.calls[0][1].sessions[0].sets[0]).toMatchObject({
       reps: 6, load: { value: 80, unit: "kg" }, rir: 2,
     });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByText(/Plan 6-8 Wdh\., 90/)).toBeInTheDocument();
-    expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
+    expect(await within(dialog).findByRole("heading", { name: "Satzpause" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/80 kg/)).toHaveTextContent("6 Wdh.");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Weiter" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Weiter" }));
+    expect(await within(dialog).findByLabelText("Gewicht")).toHaveValue(80);
+  });
+
+  it("edits in the active set, extends the rest, undoes and completes the session", async () => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    const planned = structuredClone(plan);
+    planned.sessions[0].exercises = [{ exercise_id: "squat", sets: [
+      { type: "working", count: 2, reps: { min: 6, max: 8 }, load: { value: 80, unit: "kg" }, rest_seconds: 150 },
+    ] }];
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets = [1, 2].map((number) => ({
+      set_id: `set-${number}`, exercise_id: "squat", recorded_name: "Kniebeuge", type: "working",
+    }));
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(planned), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    let revision = 4;
+    props.putJson.mockImplementation(async (_path, day) => ({ day, revision: ++revision }));
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(await within(dialog).findByLabelText("Gewicht"), { target: { value: "82" } });
+    fireEvent.change(within(dialog).getByLabelText("Wiederholungen"), { target: { value: "7" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "3" }));
+    expect(props.putJson).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+    expect(await within(dialog).findByRole("heading", { name: "Satzpause" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("timer")).toHaveTextContent("2:30");
+    fireEvent.click(within(dialog).getByRole("button", { name: "+30 s" }));
+    expect(within(dialog).getByRole("timer")).toHaveTextContent("3:00");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Rückgängig" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rückgängig" }));
+    expect(await within(dialog).findByLabelText("Gewicht")).toHaveValue(82);
+    expect(within(dialog).getByLabelText("Wiederholungen")).toHaveValue(7);
+    expect(within(dialog).getByRole("button", { name: "3" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Satz fertig" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Weiter" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Weiter" }));
+    expect(await within(dialog).findByLabelText("Gewicht")).toHaveValue(82);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+    expect(await within(dialog).findByRole("heading", { name: "Einheit abgeschlossen" })).toBeInTheDocument();
+    await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(4));
+  });
+
+  it("restores a locally started session and its unfinished input after reload", async () => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    const savedPlan = structuredClone(plan);
+    savedPlan.sessions[0].exercises = [{ exercise_id: "press", recorded_name: "Presse",
+      sets: [{ count: 1, type: "working", reps: { min: 8, max: 10 }, load: { value: 40, unit: "kg" } }] }];
+    const emptyActual = { version: "DAILY_ACTUALS v2", date, sessions: [] };
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(savedPlan), revision: 3 }
+        : { day: structuredClone(emptyActual), revision: 4 };
+    });
+    const mounted = render(<SessionV2Editor {...props} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Training starten" }))[0]);
+    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "43" } });
+    fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "9" } });
+    expect(props.putJson).not.toHaveBeenCalled();
+    mounted.unmount();
+    render(<SessionV2Editor {...props} />);
+    expect(await screen.findByText("Lokaler Trainingsentwurf wiederhergestellt.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    expect(await screen.findByLabelText("Gewicht")).toHaveValue(43);
+    expect(screen.getByLabelText("Wiederholungen")).toHaveValue(9);
+    expect(props.putJson).not.toHaveBeenCalled();
+  });
+
+  it("preserves a conflicting or corrupted local day without overwriting it", async () => {
+    const key = `metriccore:v2-draft:test-user:${date}:day`;
+    const localDay = structuredClone(actual);
+    localDay.sessions[0].notes = "Lokale Notiz";
+    const raw = JSON.stringify({ revision: 3, day: localDay });
+    sessionStorage.setItem(key, raw);
+    const mounted = render(<SessionV2Editor {...props} />);
+    expect(await screen.findByText(/passt nicht zur aktuellen Serverrevision/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Lokaler Trainingsentwurf").value).toContain("Lokale Notiz");
+    fireEvent.change(screen.getByLabelText("Einheitsnotiz 1"), { target: { value: "Anderer Wert" } });
+    expect(sessionStorage.getItem(key)).toBe(raw);
+    expect(props.putJson).not.toHaveBeenCalled();
+    mounted.unmount();
+    sessionStorage.setItem(key, "{invalid");
+    render(<SessionV2Editor {...props} />);
+    expect(await screen.findByText(/konnte nicht gelesen werden/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Lokaler Trainingsentwurf").value).toContain("{invalid");
+    fireEvent.change(screen.getByLabelText("Einheitsnotiz 1"), { target: { value: "Anderer Wert" } });
+    expect(sessionStorage.getItem(key)).toBe("{invalid");
+  });
+
+  it("retains inputs and does not report completion when the final save fails", async () => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets[0].load = { value: null, unit: "kg" };
+    props.getJson.mockImplementation(async (path) => {
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    let rejectSave;
+    props.putJson.mockImplementation(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(await within(dialog).findByLabelText("Gewicht"), { target: { value: "45" } });
+    fireEvent.change(within(dialog).getByLabelText("Wiederholungen"), { target: { value: "8" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
+    expect(await within(dialog).findByRole("heading", { name: "Speichern läuft …" })).toBeInTheDocument();
+    await act(async () => rejectSave(new TypeError("network")));
+    expect(await within(dialog).findByRole("heading", { name: "Speichern nicht bestätigt" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/Speicherstand unklar/)).toBeInTheDocument();
+    expect(sessionStorage.getItem(`metriccore:v2-draft:test-user:${date}:session:done`)).toContain('"load":45');
+    expect(sessionStorage.getItem(`metriccore:v2-draft:test-user:${date}:day`)).toContain('"reps":8');
   });
 
   it("finds the previous load by identity across other sets and recorded names", async () => {

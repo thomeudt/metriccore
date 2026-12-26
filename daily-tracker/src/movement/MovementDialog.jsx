@@ -3,9 +3,13 @@ import { createPortal } from "react-dom";
 
 const MovementView = lazy(() => import("./MovementView.jsx"));
 const ActiveSetView = lazy(() => import("./ActiveSetView.jsx"));
+const RestSetView = lazy(() => import("./RestSetView.jsx"));
 
-export default function MovementDialog({ mode = "preview", id, name, tempo, prescription, startImmediately, alreadyRecorded, canComplete, onComplete, onClose, returnFocusRef }) {
+export default function MovementDialog({ mode = "preview", id, name, tempo, prescription, startImmediately, alreadyRecorded, canComplete, draft, onDraftChange, rest, next, busy, saveError, draftWarning, onExtend, onNext, onUndo, onComplete, onClose, returnFocusRef }) {
   const dialogRef = useRef(null);
+  useEffect(() => {
+    if (mode === "finished") dialogRef.current?.querySelector("button")?.focus();
+  }, [mode]);
   useEffect(() => {
     const app = document.querySelector(".App");
     const wasInert = app?.hasAttribute("inert");
@@ -49,7 +53,23 @@ export default function MovementDialog({ mode = "preview", id, name, tempo, pres
         </>}>
           {mode === "active"
             ? <ActiveSetView id={id} name={name} tempo={tempo} prescription={prescription} startImmediately={startImmediately} alreadyRecorded={alreadyRecorded}
+              draft={draft} onDraftChange={onDraftChange} busy={busy} saveError={saveError} draftWarning={draftWarning}
               onClose={onClose} onComplete={onComplete} canComplete={canComplete} />
+            : mode === "rest"
+              ? <RestSetView rest={rest} next={next} busy={busy} saveError={saveError} draftWarning={draftWarning}
+                onExtend={onExtend} onNext={onNext} onUndo={onUndo} onClose={onClose} />
+              : mode === "finished"
+                ? <div className="active-set">
+                  <header className="movement-header"><h2 id="movement-title">
+                    {saveError ? "Speichern nicht bestätigt" : busy ? "Speichern läuft …" : "Einheit abgeschlossen"}
+                  </h2></header>
+                  <p id="movement-description">{saveError
+                    ? "Prüfe den Speicherstand, bevor du die Einheit abschließt."
+                    : busy ? "Der letzte Satz wird gespeichert." : "Alle Sätze sind erfasst."}</p>
+                  {saveError && <p className="notice is-error" role="alert">{saveError}</p>}
+                  {draftWarning && <p className="notice is-error" role="alert">{draftWarning}</p>}
+                  <button type="button" className="gym-action" onClick={onClose}>Fertig</button>
+                </div>
             : <MovementView id={id} tempo={tempo} onClose={onClose} />}
         </Suspense>
       </section>
