@@ -5,6 +5,7 @@ import SessionSummary from "../components/SessionSummary.jsx";
 import LegacySessionSummary from "../components/LegacySessionSummary.jsx";
 import WeekStrip, { WeekArrow } from "../components/WeekStrip.jsx";
 import { countSessions, sessionCountText } from "../helpers/sessionCounts.js";
+import { sportLabel, sportTab } from "../helpers/sessionSport.js";
 
 function sportPresent(items, sport, kind) {
   const names = sport === "gym" ? ["gym", "strength", "kraft"] : ["ride", "cycling", "bike", "rad"];
@@ -36,6 +37,10 @@ function SelectedDay({ day, today, plans, actuals, onOpenV2, onOpenHistory, onOp
   const legacyActual = actuals.some((item) => item.source === "legacy");
   const sessionPlan = plans.some((item) => item.source === "v2");
   const sessionActual = actuals.some((item) => item.source === "v2");
+  const actualSessions = actuals.filter((item) => item.source === "v2").flatMap((item) => item.data.sessions);
+  const plannedSessions = plans.filter((item) => item.source === "v2").flatMap((item) => item.data.sessions)
+    .filter((session) => !actualSessions.some((actual) => actual.planned_session_id === session.session_id));
+  const sessions = [...actualSessions, ...plannedSessions];
   return (
     <section className="block" key={day}>
       <h2>{day}{day === today ? " · Heute" : ""}</h2>
@@ -78,7 +83,13 @@ function SelectedDay({ day, today, plans, actuals, onOpenV2, onOpenHistory, onOp
         Für diesen Tag liegen mehrere Trainingseinträge vor; bitte die Daten zuerst prüfen.
       </p> : null}
       {!legacyActual && (sessionActual || sessionPlan) && onStartEntry ? (
-        <button type="button" onClick={() => onStartEntry(day)}>Training für {day} erfassen</button>
+        sessions.length ? sessions.map((session, index) => (
+          <button type="button" className="secondary" key={session.session_id}
+            aria-label={sessions.length > 1 ? `${sportLabel(session.sport)} öffnen, Einheit ${index + 1}` : undefined}
+            onClick={() => onStartEntry(day, sportTab(session.sport), session.session_id)}>
+            {sessions.length > 1 ? `${session.objective || sportLabel(session.sport)} öffnen` : `Training für ${day} erfassen`}
+          </button>
+        )) : <button type="button" className="secondary" onClick={() => onStartEntry(day, "other")}>Training erfassen</button>
       ) : null}
       {!plans.length && !actuals.length && onOpenV2 ? (
         <button type="button" onClick={() => onOpenV2(day)}>Einheiten für {day} öffnen</button>

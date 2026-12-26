@@ -32,7 +32,7 @@ describe("PlanView", () => {
     render(<PlanView date={date} getJson={getJson} onStartEntry={onStartEntry} onOpenHistory={vi.fn()} />);
     expect(screen.getByText("Aufbau")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: `Training für ${date} erfassen` }));
-    expect(onStartEntry).toHaveBeenCalledWith(date);
+    expect(onStartEntry).toHaveBeenCalledWith(date, "gym", "p");
   });
 
   it("shows the FTP target in the existing phase panel", () => {

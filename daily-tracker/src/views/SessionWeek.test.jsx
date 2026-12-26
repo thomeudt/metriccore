@@ -48,8 +48,10 @@ it("shows mixed weeks, loads all pages and opens the correct editor", async () =
   fireEvent.click(within(day).getByText("Trainingseinträge anzeigen"));
   expect(within(day).getAllByRole("heading", { name: "strength" })).toHaveLength(3);
   expect(within(day).getByText(/Wdh. unbekannt/)).toBeInTheDocument();
-  fireEvent.click(within(day).getByRole("button", { name: `Training für ${date} erfassen` }));
-  expect(onStartEntry).toHaveBeenCalledWith(date);
+  fireEvent.click(within(day).getByRole("button", { name: "Kraft öffnen, Einheit 1" }));
+  expect(onStartEntry).toHaveBeenLastCalledWith(date, "gym", "a1");
+  fireEvent.click(within(day).getByRole("button", { name: "Kraft öffnen, Einheit 3" }));
+  expect(onStartEntry).toHaveBeenLastCalledWith(date, "gym", "p2");
   fireEvent.click(within(day).getByRole("button", { name: `Tagesplan für ${date} öffnen` }));
   expect(onOpenDailyPlan).toHaveBeenCalledWith(date);
   fireEvent.click(within(screen.getByRole("group", { name: "Woche" })).getByRole("button", { name: /Dienstag, 3\. März/ }));
@@ -81,7 +83,7 @@ it("shows a v1 plan and a v2 actual on the same day", async () => {
   fireEvent.click(within(day).getByRole("button", { name: `Tagesplan für ${date} öffnen` }));
   fireEvent.click(within(day).getByRole("button", { name: `Training für ${date} erfassen` }));
   expect(onOpenDailyPlan).toHaveBeenCalledWith(date);
-  expect(onStartEntry).toHaveBeenCalledWith(date);
+  expect(onStartEntry).toHaveBeenCalledWith(date, "gym", "a1");
 });
 
 it("does not display empty days when the week cannot be loaded", async () => {
@@ -141,8 +143,8 @@ it("opens the versioned overview on the explicit legacy compatibility conflict",
   const onStartEntry = vi.fn();
   render(<HomeDashboard getJson={getJson} date={date} onStartEntry={onStartEntry} onOpenHistory={vi.fn()} />);
   const day = (await screen.findByRole("heading", { name: `${date} · Heute` })).closest("section");
-  fireEvent.click(within(day).getByRole("button", { name: `Training für ${date} erfassen` }));
-  expect(onStartEntry).toHaveBeenCalledWith(date);
+  fireEvent.click(within(day).getByRole("button", { name: "Kraft öffnen, Einheit 1" }));
+  expect(onStartEntry).toHaveBeenCalledWith(date, "gym", "a1");
   expect(await screen.findByText("Nicht erfasst")).toBeInTheDocument();
   expect(screen.getByText(/100 g Protein \(2 Tage\)/)).toBeInTheDocument();
   expect(screen.getAllByText("200 W (1/2)")).toHaveLength(2);

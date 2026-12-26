@@ -46,6 +46,7 @@ export default function AppViewRouter(props) {
     isEstimatingMacros,
     nutritionEstimateAvailable,
     formFocus,
+    formSessionId,
     formFormat,
     onFormFocusChange,
     onStartEntry,
@@ -156,6 +157,7 @@ export default function AppViewRouter(props) {
   if (view === "form") {
     if (formFormat === "session") {
       return <SessionV2Editor entryMode date={editorDate} draftOwner={user?.userId} focus={formFocus} onFocusChange={onFormFocusChange}
+        initialSessionId={formSessionId}
         getJson={getJson} putJson={putJson} postJson={postJson} nutritionEstimateAvailable={nutritionEstimateAvailable}
         onOpenCheckin={onOpenCheckin} onDirtyChange={onDailyPlanDirtyChange} onBusyChange={onDailyPlanBusyChange}
         onClose={onCloseForm} />;

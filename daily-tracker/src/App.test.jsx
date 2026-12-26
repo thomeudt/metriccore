@@ -166,12 +166,12 @@ it("protects a v2 editor draft during navigation and browser back", async () => 
   expect(screen.getByTitle("Näherungsweise 2 in 14 Tagen")).toHaveTextContent("~2");
   expect(screen.getByText(/1 v2-Sätze in 14 Tagen konnten/)).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: `Tagesplan für ${today} öffnen` }));
-  fireEvent.change(await screen.findByLabelText("Ziel 1"), { target: { value: "Entwurf" } });
+  fireEvent.change(await screen.findByLabelText("Ziel, Einheit 1"), { target: { value: "Entwurf" } });
   fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
   expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
-  expect(screen.getByLabelText("Ziel 1")).toHaveValue("Entwurf");
+  expect(screen.getByLabelText("Ziel, Einheit 1")).toHaveValue("Entwurf");
   fireEvent.popState(window, { state: { view: "home", depth: 0 } });
-  expect(screen.getByLabelText("Ziel 1")).toHaveValue("Entwurf");
+  expect(screen.getByLabelText("Ziel, Einheit 1")).toHaveValue("Entwurf");
   expect(window.history.state.view).toBe("sessions-v2");
 });
 
@@ -211,7 +211,7 @@ it("uses the server cutover for a new v2 actual alongside an existing v1 plan", 
   });
   render(<App />);
   tap("Erfassen");
-  expect(await screen.findByLabelText("Erfasst · Schlaf (h)")).toBeInTheDocument();
+  expect(await screen.findByLabelText("Schlaf (h)")).toBeInTheDocument();
   expect(writes).toHaveLength(0);
 });
 
@@ -233,7 +233,7 @@ it("opens a v2 day without a cutover on a new installation", async () => {
   });
   render(<App />);
   tap("Erfassen");
-  expect(await screen.findByLabelText("Erfasst · Schlaf (h)")).toBeInTheDocument();
+  expect(await screen.findByLabelText("Schlaf (h)")).toBeInTheDocument();
   expect(writes).toHaveLength(0);
 });
 
@@ -257,18 +257,18 @@ it("opens the v2 day from the normal recording navigation", async () => {
   window.confirm.mockReturnValue(false);
   render(<App />);
   tap("Erfassen");
-  fireEvent.change(await screen.findByLabelText("Erfasst · Schlaf (h)"), { target: { value: "7" } });
+  fireEvent.change(await screen.findByLabelText("Schlaf (h)"), { target: { value: "7" } });
   fireEvent.click(await screen.findByRole("button", { name: "Gym" }));
-  expect(await screen.findByRole("button", { name: "Sätze protokollieren" })).toBeInTheDocument();
+  expect(await screen.findByText(/Für diesen Tag sind keine Übungen geplant/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
   expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
   fireEvent.click(screen.getByRole("button", { name: "Morgen" }));
-  expect(screen.getByLabelText("Erfasst · Schlaf (h)")).toHaveValue(7);
+  expect(screen.getByLabelText("Schlaf (h)")).toHaveValue(7);
   fireEvent.popState(window, { state: { view: "home", depth: 0 } });
-  expect(screen.getByLabelText("Erfasst · Schlaf (h)")).toHaveValue(7);
+  expect(screen.getByLabelText("Schlaf (h)")).toHaveValue(7);
   expect(window.history.state.view).toBe("form");
   fireEvent.click(screen.getByRole("button", { name: "Check-in mit Maßen und Fotos öffnen" }));
-  expect(screen.getByLabelText("Erfasst · Schlaf (h)")).toHaveValue(7);
+  expect(screen.getByLabelText("Schlaf (h)")).toHaveValue(7);
   expect(window.alert).not.toHaveBeenCalled();
 });
 
@@ -293,9 +293,8 @@ it("discards persisted v2 drafts only after confirmed navigation", async () => {
   window.history.replaceState(null, "");
   render(<App />);
   tap("Erfassen");
-  fireEvent.change(await screen.findByLabelText("Erfasst · Schlaf (h)"), { target: { value: "7" } });
+  fireEvent.change(await screen.findByLabelText("Schlaf (h)"), { target: { value: "7" } });
   fireEvent.click(screen.getByRole("button", { name: "Gym" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
   fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
   const dayKey = `metriccore:v2-draft:test-user:${today}:day`;
   const setKey = `metriccore:v2-draft:test-user:${today}:session:one`;
@@ -689,11 +688,10 @@ it("opens the experimental editor from the app and saves a synthetic session", a
   tap("Daten und Import");
   fireEvent.change(screen.getByLabelText("Datum für Sitzungstest"), { target: { value: "2026-03-10" } });
   tap("Experimentellen Sitzungseditor öffnen");
-  const planSection = (await screen.findByRole("heading", { name: "Plan", level: 2 })).closest("section");
+  const planSection = (await screen.findByRole("heading", { name: "Training", level: 2 })).closest("section");
   await within(planSection).findByText("Keine Einheiten.");
-  fireEvent.click(within(planSection).getByRole("button", { name: "Einheit hinzufügen" }));
-  fireEvent.change(within(planSection).getByLabelText("Sportart 1"), { target: { value: "cycling" } });
-  fireEvent.click(within(planSection).getByRole("button", { name: "Plan speichern" }));
+  fireEvent.click(within(planSection).getByRole("button", { name: "Rad" }));
+  fireEvent.click(within(planSection).getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(syntheticWrites).toHaveLength(1));
   expect(syntheticWrites[0]).toMatchObject({
     path: "/v2/sessions/plans/2026-03-10",

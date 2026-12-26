@@ -13,6 +13,7 @@ export default function Stepper({ label, unit, value, onChange, step = 1, inputS
           step={inputStep}
           min={min}
           value={value ?? ""}
+          placeholder="–"
           onChange={(e) => onChange(e.target.value === "" ? "" : e.target.valueAsNumber)}
           onFocus={(e) => e.target.select()}
           aria-label={label}

@@ -36,6 +36,7 @@ function App() {
   const [nutritionEstimateAvailable, setNutritionEstimateAvailable] = useState(false);
   const [checkinDate, setCheckinDate] = useState(todayIso());
   const [formFocus, setFormFocus] = useState("morning"); // "morning" | "gym" | "ride" | "food"
+  const [formSessionId, setFormSessionId] = useState(null);
   const [formFormat, setFormFormat] = useState("legacy");
   const [homeKey, setHomeKey] = useState(0);
   const [editorDate, setEditorDate] = useState(null);
@@ -355,10 +356,21 @@ function App() {
     }
   }
 
-  const handleStartEntry = async (dateIso, focus = "morning") => {
+  const handleStartEntry = async (dateIso, focus = "morning", sessionId = null) => {
     if (!confirmPlanExit()) return;
     const date = dateIso || todayIso();
-    if (await finishDraft()) await openDay(date, focus);
+    if (await finishDraft()) {
+      setFormSessionId(sessionId);
+      if (sessionId) {
+        setEditorDate(date);
+        setHomeDate(date);
+        setFormFormat("session");
+        setFormFocus(focus);
+        navigate("form");
+        return;
+      }
+      await openDay(date, focus);
+    }
   };
 
   const handleNavigate = (nextView) => {
@@ -876,6 +888,7 @@ function App() {
           nutritionEstimateAvailable={nutritionEstimateAvailable}
           isEstimatingMacros={isEstimatingMacros}
           formFocus={formFocus}
+          formSessionId={formSessionId}
           formFormat={formFormat}
           onFormFocusChange={setFormFocus}
           onStartEntry={handleStartEntry}

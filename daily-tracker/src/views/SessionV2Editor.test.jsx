@@ -15,6 +15,13 @@ const actual = { version: "DAILY_ACTUALS v2", date, observations: { sleep_h: 7 }
 ] };
 let props;
 
+function saveButton(kind) {
+  const heading = screen.queryByRole("heading", {
+    name: kind === "plans" ? "Training" : "Trainingseinträge", level: 2,
+  });
+  return within(heading?.closest("section") ?? document.body).getByRole("button", { name: "Speichern" });
+}
+
 beforeEach(() => {
   sessionStorage.clear();
   props = {
@@ -90,11 +97,31 @@ describe("versioned session editor", () => {
     const onOpenEntry = vi.fn();
     render(<SessionV2Editor {...props} planOnly onOpenEntry={onOpenEntry} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Training erfassen" }))[0]);
-    expect(onOpenEntry).toHaveBeenCalledWith(date, "gym");
+    expect(onOpenEntry).toHaveBeenCalledWith(date, "gym", "one");
     expect(screen.queryByRole("heading", { name: "Erfasst", exact: true })).not.toBeInTheDocument();
   });
 
-  it("preserves and protects an unfinished logger draft when switching tabs or closing it", async () => {
+  it("opens the selected strength session directly in the set logger", async () => {
+    const stored = structuredClone(actual);
+    stored.sessions = [
+      { session_id: "first", sport: "strength", sets: [{ set_id: "s1", recorded_name: "Kniebeuge" }] },
+      { session_id: "second", sport: "strength", sets: [{ set_id: "s2", recorded_name: "Presse" }] },
+    ];
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    render(<SessionV2Editor {...props} entryMode focus="gym" initialSessionId="second" onFocusChange={vi.fn()} />);
+    expect(await screen.findByRole("heading", { name: "Presse" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Kniebeuge" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sätze protokollieren" })).not.toBeInTheDocument();
+  });
+
+  it("preserves and protects an unfinished logger draft when switching tabs or cancelling reload", async () => {
     const stored = structuredClone(actual);
     stored.sessions[0].sets[0].load = null;
     const original = props.getJson.getMockImplementation();
@@ -111,7 +138,7 @@ describe("versioned session editor", () => {
       return <SessionV2Editor {...props} entryMode focus={focus} onFocusChange={setFocus} />;
     }
     render(<Entry />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     await waitFor(() => expect(props.onDirtyChange).toHaveBeenLastCalledWith(true));
     fireEvent.click(screen.getByRole("button", { name: "Rad" }));
@@ -119,18 +146,18 @@ describe("versioned session editor", () => {
     expect(screen.getByLabelText("Gewicht")).toHaveValue(45);
     fireEvent.click(screen.getByRole("button", { name: "Satz für Presse hinzufügen" }));
     expect(screen.getByLabelText("Gewicht")).toHaveValue(45);
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     expect(props.putJson).not.toHaveBeenCalled();
     expect(screen.getByText(/zuerst die Eingaben im Satzlogger/)).toBeInTheDocument();
     const calls = props.getJson.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Erfasst neu laden" }));
     expect(props.getJson).toHaveBeenCalledTimes(calls);
-    fireEvent.click(screen.getByRole("button", { name: "Satzlogger schließen" }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
+    fireEvent.click(screen.getByRole("button", { name: "Erfasst neu laden" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Eingaben werden verworfen"));
     expect(screen.getByLabelText("Gewicht")).toHaveValue(45);
   });
 
-  it("removes a confirmed discarded logger draft before reopening", async () => {
+  it("removes a confirmed discarded logger draft on reload", async () => {
     const stored = structuredClone(actual);
     stored.sessions[0].sets[0].load = null;
     props.getJson.mockImplementation(async (path) => {
@@ -140,17 +167,17 @@ describe("versioned session editor", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     const key = `metriccore:v2-draft:test-user:${date}:session:done`;
     expect(sessionStorage.getItem(key)).toContain('"load":45');
-    fireEvent.click(screen.getByRole("button", { name: "Satzlogger schließen" }));
-    expect(sessionStorage.getItem(key)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Sätze protokollieren" }));
-    expect(await screen.findByLabelText("Gewicht")).toHaveValue(null);
+    fireEvent.click(saveButton("actuals"));
+    fireEvent.click(screen.getByRole("button", { name: "Erfasst neu laden" }));
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+    await waitFor(() => expect(screen.getByLabelText("Gewicht")).toHaveValue(null));
   });
 
-  it("keeps the logger open when the confirmed discard cannot be persisted", async () => {
+  it("keeps the logger draft when a confirmed reload cannot discard it", async () => {
     const stored = structuredClone(actual);
     stored.sessions[0].sets[0].load = null;
     props.getJson.mockImplementation(async (path) => {
@@ -161,12 +188,14 @@ describe("versioned session editor", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("storage"); });
-    fireEvent.click(screen.getByRole("button", { name: "Satzlogger schließen" }));
+    fireEvent.click(saveButton("actuals"));
+    fireEvent.click(screen.getByRole("button", { name: "Erfasst neu laden" }));
+    await screen.findByText(/konnten nicht vollständig verworfen werden/);
     expect(screen.getByLabelText("Gewicht")).toHaveValue(45);
-    expect(screen.getByText(/konnte nicht gespeichert werden; beim Neuladen/)).toBeInTheDocument();
+    expect(screen.getByText(/konnten nicht vollständig verworfen werden/)).toBeInTheDocument();
   });
 
   it("removes a session's stored logger draft when deleting that session", async () => {
@@ -179,14 +208,14 @@ describe("versioned session editor", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     const key = `metriccore:v2-draft:test-user:${date}:session:done`;
     expect(sessionStorage.getItem(key)).not.toBeNull();
-    const section = screen.getByRole("button", { name: "Satzlogger schließen" }).closest("section");
+    const section = screen.getByLabelText("Geplante Einheit, Einheit 1").closest("section");
     fireEvent.click(within(section).getByRole("button", { name: "Einheit entfernen" }));
     expect(sessionStorage.getItem(key)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Satzlogger schließen" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Gewicht")).not.toBeInTheDocument();
   });
 
   it("clears persisted day and session drafts on confirmed reload without touching other users", async () => {
@@ -199,13 +228,13 @@ describe("versioned session editor", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
-    fireEvent.change(screen.getByLabelText("Einheitsnotiz 1"), { target: { value: "Lokal" } });
+    fireEvent.change(screen.getByLabelText("Einheitsnotiz, Einheit 1"), { target: { value: "Lokal" } });
     const prefix = `metriccore:v2-draft:test-user:${date}`;
     const other = `metriccore:v2-draft:other:${date}:session:done`;
     sessionStorage.setItem(other, "keep");
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     fireEvent.click(screen.getByRole("button", { name: "Erfasst neu laden" }));
     await waitFor(() => expect(screen.getByText("Erfasst neu geladen.")).toBeInTheDocument());
     expect(sessionStorage.getItem(`${prefix}:day`)).toBeNull();
@@ -224,12 +253,12 @@ describe("versioned session editor", () => {
     render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
     expect(await screen.findByText("Volumen aus Lastangaben: 320 kg × Wdh.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Knie (0-10)"), { target: { value: "11" } });
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     expect(props.putJson).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Knie (0-10)"), { target: { value: "3" } });
     fireEvent.change(screen.getByLabelText("RPE (0-10)"), { target: { value: "7.5" } });
     fireEvent.change(screen.getByLabelText("Notizen zum Pump und zur Einheit"), { target: { value: "Gut" } });
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1].sessions[0].measured).toEqual({
       vendor: { keep: true }, feels: { other: "keep", knee_0_10: 3 }, RPE: 7.5, pump_notes: "Gut",
@@ -238,8 +267,8 @@ describe("versioned session editor", () => {
 
   it("automatically saves the normal day entry with its current revision", async () => {
     render(<SessionV2Editor {...props} entryMode focus="morning" onFocusChange={vi.fn()} />);
-    fireEvent.change(await screen.findByLabelText("Erfasst · Schlaf (h)"), { target: { value: "6.5" } });
-    fireEvent.change(screen.getByLabelText("Erfasst · Schlaf (h)"), { target: { value: "6" } });
+    fireEvent.change(await screen.findByLabelText("Schlaf (h)"), { target: { value: "6.5" } });
+    fireEvent.change(screen.getByLabelText("Schlaf (h)"), { target: { value: "6" } });
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(props.putJson).toHaveBeenCalledWith(
       `/v2/sessions/actuals/${date}`,
@@ -255,7 +284,7 @@ describe("versioned session editor", () => {
   ])("does not automatically retry after %s", async (_description, error) => {
     props.putJson.mockRejectedValue(error);
     render(<SessionV2Editor {...props} entryMode focus="morning" onFocusChange={vi.fn()} />);
-    const sleep = await screen.findByLabelText("Erfasst · Schlaf (h)");
+    const sleep = await screen.findByLabelText("Schlaf (h)");
     vi.useFakeTimers();
     try {
       fireEvent.change(sleep, { target: { value: "6" } });
@@ -283,7 +312,7 @@ describe("versioned session editor", () => {
       return path.includes("/actuals/") ? { day: structuredClone(stored), revision: 4 } : original(path);
     });
     render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     const weight = await screen.findByLabelText("Gewicht");
     vi.useFakeTimers();
     try {
@@ -322,7 +351,7 @@ describe("versioned session editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rad" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Training starten" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Training starten" }));
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     const sessions = props.putJson.mock.calls[0][1].sessions;
     expect(sessions.map((session) => session.planned_session_id)).toEqual(["gym1", "gym2", "ride1", "ride2"]);
@@ -337,17 +366,24 @@ describe("versioned session editor", () => {
     })) };
     const emptyActual = { version: "DAILY_ACTUALS v2", date, sessions: [] };
     props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
       if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
       return path.includes("/plans/") ? { day: structuredClone(savedPlan), revision: 3 }
         : { day: structuredClone(emptyActual), revision: 4 };
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={() => {}} />);
-    fireEvent.click((await screen.findAllByRole("button", { name: "Training starten" }))[0]);
+    const buttons = await screen.findAllByRole("button", { name: "Training starten" });
+    await act(async () => fireEvent.click(buttons[0]));
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     const key = Object.keys(sessionStorage).find((item) => item.includes(`test-user:${date}:session:`));
     expect(key).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Training starten" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Training starten" })));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte Eingaben"));
+    expect(sessionStorage.getItem(key)).toContain('"load":45');
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Training starten" })));
     expect(sessionStorage.getItem(key)).toBeNull();
   });
 
@@ -358,10 +394,10 @@ describe("versioned session editor", () => {
       : original(path));
     render(<SessionV2Editor {...props} />);
     fireEvent.click(await screen.findByRole("button", { name: "Aktuellen Masterplan auswählen" }));
-    expect(await screen.findByText(/master · Revision 7 · Basis/)).toBeInTheDocument();
+    expect(await screen.findByText("Basis")).toBeInTheDocument();
     expect(props.putJson).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Diesen Masterplan verknüpfen" }));
-    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    fireEvent.click(saveButton("plans"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1].strategy_ref).toEqual({ plan_id: "master", revision: 7, phase_id: "base" });
   });
@@ -388,7 +424,7 @@ describe("versioned session editor", () => {
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(8);
     fireEvent.click(screen.getByText("Aktuellen Plan für diese Einheit ansehen"));
     expect(screen.getByText(/2 × working · Wdh.: 8–10 · Last: 40 kg/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     const session = props.putJson.mock.calls[0][1].sessions[0];
     expect(session).toMatchObject({ sport: "strength", planned_session_id: "one" });
@@ -411,7 +447,7 @@ describe("versioned session editor", () => {
       ? { day: savedPlan, revision: 3 } : original(path));
     render(<SessionV2Editor {...props} />);
     fireEvent.click(await screen.findByRole("button", { name: "Übung 1.2 nach oben" }));
-    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    fireEvent.click(saveButton("plans"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1].sessions[0].exercises).toEqual([
       savedPlan.sessions[0].exercises[1], savedPlan.sessions[0].exercises[0],
@@ -427,12 +463,12 @@ describe("versioned session editor", () => {
     props.getJson.mockImplementation(async (path) => path.includes("/actuals/")
       ? { day: structuredClone(stored), revision: 4 } : original(path));
     render(<SessionV2Editor {...props} />);
-    const session = (await screen.findByRole("heading", { name: "Erfasst 1" })).closest("section");
+    const session = (await screen.findByLabelText("Geplante Einheit, Einheit 1")).closest("section");
     const control = (label) => within(session).getByText(label).closest(".form-group").querySelector("input");
     fireEvent.change(control("NP (W)"), { target: { value: "180" } });
     fireEvent.change(control("Distanz (km)"), { target: { value: "" } });
     fireEvent.click(within(session).getByRole("button", { name: "RPE 6" }));
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1].sessions[0].measured).toEqual({
       NP_W: 180, distance_km: null, HF_drift_pct: 2.5, RPE: 6, vendor: { keep: true },
@@ -456,7 +492,7 @@ describe("versioned session editor", () => {
     } });
     expect(props.putJson).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Schätzung übernehmen" }));
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1].nutrition).toMatchObject({
       breakfast_desc: "Brot", vendor: { keep: true }, totals_P_g: 30, estimate_source: "llm",
@@ -482,7 +518,7 @@ describe("versioned session editor", () => {
     render(<SessionV2Editor {...props} nutritionEstimateAvailable />);
     fireEvent.click(await screen.findByRole("button", { name: "Makros schätzen" }));
     expect(await screen.findByRole("button", { name: "Schätzung übernehmen" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Erfasst · Frühstück"), { target: { value: "Anderes Brot" } });
+    fireEvent.change(screen.getByLabelText("Frühstück"), { target: { value: "Anderes Brot" } });
     expect(screen.queryByRole("button", { name: "Schätzung übernehmen" })).not.toBeInTheDocument();
     expect(props.putJson).not.toHaveBeenCalled();
   });
@@ -510,7 +546,7 @@ describe("versioned session editor", () => {
         : { day: structuredClone(stored), revision: 4 };
     });
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(expectedLoad);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(8);
     expect(props.putJson).not.toHaveBeenCalled();
@@ -541,7 +577,7 @@ describe("versioned session editor", () => {
     });
     props.putJson.mockImplementation(async (_path, day) => ({ day, revision: 5 }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(6);
     expect(screen.getByRole("button", { name: "2" })).toHaveAttribute("aria-pressed", "true");
@@ -583,7 +619,7 @@ describe("versioned session editor", () => {
         : { day: structuredClone(stored), revision: 4 };
     });
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
     expect(await within(await screen.findByRole("dialog")).findByText(/Tempo: 3-0-1-0/)).toBeInTheDocument();
     expect(props.putJson).not.toHaveBeenCalled();
@@ -611,7 +647,7 @@ describe("versioned session editor", () => {
     let revision = 4;
     props.putJson.mockImplementation(async (_path, day) => ({ day, revision: ++revision }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(await within(dialog).findByLabelText("Gewicht"), { target: { value: "82" } });
@@ -662,7 +698,7 @@ describe("versioned session editor", () => {
     mounted.unmount();
     render(<SessionV2Editor {...props} />);
     expect(await screen.findByText("Lokaler Trainingsentwurf wiederhergestellt.")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(43);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(9);
     expect(props.putJson).not.toHaveBeenCalled();
@@ -681,7 +717,6 @@ describe("versioned session editor", () => {
     sessionStorage.setItem(key, raw);
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
     expect(await screen.findByText(/lokale Satzentwurf passt nicht zur aktuellen Serverrevision/)).toBeInTheDocument();
     expect(screen.getByLabelText("Lokaler Satzentwurf").value).toContain('"load": 45');
     expect(screen.queryByLabelText("Gewicht")).not.toBeInTheDocument();
@@ -710,7 +745,7 @@ describe("versioned session editor", () => {
       return { day: server, revision };
     });
     const mounted = render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
@@ -724,7 +759,7 @@ describe("versioned session editor", () => {
     mounted.unmount();
     window.history.replaceState({ view: "form", depth: 0 }, "");
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(47);
   });
 
@@ -741,15 +776,17 @@ describe("versioned session editor", () => {
     props.putJson.mockImplementation(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
     expect(rejectSave).toBeTypeOf("function");
     const key = `metriccore:v2-draft:test-user:${date}:session:done`;
     expect(sessionStorage.getItem(key)).toContain('"load":45');
-    expect(screen.getByRole("button", { name: "Satzlogger schließen" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Satzlogger schließen" }));
+    const section = screen.getByLabelText("Geplante Einheit, Einheit 1").closest("section");
+    const remove = within(section).getByRole("button", { name: "Einheit entfernen" });
+    expect(remove).toBeDisabled();
+    fireEvent.click(remove);
     expect(confirm).not.toHaveBeenCalled();
     await act(async () => rejectSave(Object.assign(new Error("rejected"), { status: 400 })));
     expect(sessionStorage.getItem(key)).toContain('"load":45');
@@ -765,7 +802,7 @@ describe("versioned session editor", () => {
     sessionStorage.setItem(key, raw);
     render(<SessionV2Editor {...props} />);
     await screen.findByText(/passt nicht zur aktuellen Serverrevision/);
-    const section = screen.getByRole("button", { name: "Sätze protokollieren" }).closest("section");
+    const section = screen.getByLabelText("Geplante Einheit, Einheit 1").closest("section");
     expect(within(section).getByRole("button", { name: "Einheit entfernen" })).toBeDisabled();
     fireEvent.click(within(section).getByRole("button", { name: "Einheit entfernen" }));
     expect(sessionStorage.getItem(key)).toBe(raw);
@@ -773,6 +810,7 @@ describe("versioned session editor", () => {
   });
 
   it("preserves a conflicting or corrupted local day without overwriting it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const key = `metriccore:v2-draft:test-user:${date}:day`;
     const localDay = structuredClone(actual);
     localDay.sessions[0].notes = "Lokale Notiz";
@@ -781,15 +819,16 @@ describe("versioned session editor", () => {
     const mounted = render(<SessionV2Editor {...props} />);
     expect(await screen.findByText(/passt nicht zur aktuellen Serverrevision/)).toBeInTheDocument();
     expect(screen.getByLabelText("Lokaler Trainingsentwurf").value).toContain("Lokale Notiz");
-    fireEvent.change(screen.getByLabelText("Einheitsnotiz 1"), { target: { value: "Anderer Wert" } });
+    fireEvent.change(screen.getByLabelText("Einheitsnotiz, Einheit 1"), { target: { value: "Anderer Wert" } });
     expect(sessionStorage.getItem(key)).toBe(raw);
     expect(props.putJson).not.toHaveBeenCalled();
     mounted.unmount();
     sessionStorage.setItem(key, "{invalid");
     render(<SessionV2Editor {...props} />);
     expect(await screen.findByText(/konnte nicht gelesen werden/)).toBeInTheDocument();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("konnte nicht gelesen werden"), expect.any(SyntaxError));
     expect(screen.getByLabelText("Lokaler Trainingsentwurf").value).toContain("{invalid");
-    fireEvent.change(screen.getByLabelText("Einheitsnotiz 1"), { target: { value: "Anderer Wert" } });
+    fireEvent.change(screen.getByLabelText("Einheitsnotiz, Einheit 1"), { target: { value: "Anderer Wert" } });
     expect(sessionStorage.getItem(key)).toBe("{invalid");
   });
 
@@ -805,7 +844,7 @@ describe("versioned session editor", () => {
     let rejectSave;
     props.putJson.mockImplementation(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(await within(dialog).findByLabelText("Gewicht"), { target: { value: "45" } });
@@ -834,7 +873,7 @@ describe("versioned session editor", () => {
       confirmSave = () => resolve({ day, revision: 5 });
     }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
@@ -862,7 +901,7 @@ describe("versioned session editor", () => {
     props.putJson.mockImplementationOnce(async (_path, day) => ({ day, revision: 5 }))
       .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectUndo = reject; }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
@@ -895,7 +934,7 @@ describe("versioned session editor", () => {
       .mockRejectedValueOnce(Object.assign(new Error("rejected"), { status: 400 }))
       .mockImplementationOnce(async (_path, day) => ({ day, revision: 6 }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
@@ -926,7 +965,7 @@ describe("versioned session editor", () => {
         : { day: structuredClone(stored), revision: 4 };
     });
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    await screen.findByLabelText("Gewicht");
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
   });
 
@@ -945,7 +984,7 @@ describe("versioned session editor", () => {
     let revision = 4;
     props.putJson.mockImplementation(async (_path, day) => ({ day, revision: ++revision }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.click((await screen.findAllByRole("button", { name: "Sätze protokollieren" }))[0]);
+    await screen.findByLabelText("Gewicht");
     expect(await screen.findByRole("button", { name: "Satz beginnen" })).toBeInTheDocument();
     expect(screen.getByLabelText("Gewicht")).toHaveValue(null);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(null);
@@ -969,8 +1008,7 @@ describe("versioned session editor", () => {
 
   it("does not interpret a non-kg load as kilograms", async () => {
     render(<SessionV2Editor {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
-    expect(screen.getByText(/Satzlogger benötigt Übungsnamen und Lasten in kg/)).toBeInTheDocument();
+    expect(await screen.findByText(/Satzlogger benötigt Übungsnamen und Lasten in kg/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Satz beginnen" })).not.toBeInTheDocument();
     expect(props.putJson).not.toHaveBeenCalled();
   });
@@ -987,7 +1025,7 @@ describe("versioned session editor", () => {
           : { day: structuredClone(stored), revision: 4 };
       });
       render(<SessionV2Editor {...props} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+      await screen.findByLabelText("Gewicht");
       fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "30" } });
       fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "9" } });
       fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
@@ -1006,29 +1044,29 @@ describe("versioned session editor", () => {
   it("blocks another save after an uncertain v2 write until the day is reloaded", async () => {
     props.putJson.mockRejectedValueOnce(new TypeError("network"));
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Einheitsnotiz 1"), { target: { value: "Entwurf" } });
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.change(await screen.findByLabelText("Einheitsnotiz, Einheit 1"), { target: { value: "Entwurf" } });
+    fireEvent.click(saveButton("actuals"));
     expect(await screen.findByText(/Speicherstand unklar/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Erfasst speichern" })).toBeDisabled();
+    expect(saveButton("actuals")).toBeDisabled();
     expect(props.putJson).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the draft and blocks retries when the server omits saved data", async () => {
     props.putJson.mockImplementation(async (_path, day) => ({ day: { ...day, observations: {} }, revision: 5 }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Einheitsnotiz 1"), { target: { value: "Entwurf" } });
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.change(await screen.findByLabelText("Einheitsnotiz, Einheit 1"), { target: { value: "Entwurf" } });
+    fireEvent.click(saveButton("actuals"));
     expect(await screen.findByText(/Speicherstand unklar/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Einheitsnotiz 1")).toHaveValue("Entwurf");
-    expect(screen.getByLabelText("Erfasst · Schlaf (h)")).toHaveValue(7);
-    expect(screen.getByRole("button", { name: "Erfasst speichern" })).toBeDisabled();
+    expect(screen.getByLabelText("Einheitsnotiz, Einheit 1")).toHaveValue("Entwurf");
+    expect(screen.getByLabelText("Schlaf (h)")).toHaveValue(7);
+    expect(saveButton("actuals")).toBeDisabled();
   });
 
   it("preserves multiple sessions and day-level data while saving with the expected revision", async () => {
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Ziel 1"), { target: { value: "Technik" } });
+    fireEvent.change(await screen.findByLabelText("Ziel, Einheit 1"), { target: { value: "Technik" } });
     expect(props.onDirtyChange).toHaveBeenLastCalledWith(true);
-    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    fireEvent.click(saveButton("plans"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     const [path, saved, headers] = props.putJson.mock.calls[0];
     expect(path).toBe(`/v2/sessions/plans/${date}`);
@@ -1040,9 +1078,9 @@ describe("versioned session editor", () => {
 
   it("links actual sessions explicitly and retains unknown measurements and load conventions", async () => {
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Geplante Einheit 1"), { target: { value: "two" } });
-    const actualSection = screen.getByRole("heading", { name: "Erfasst", level: 2 }).closest("section");
-    fireEvent.click(within(actualSection).getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.change(await screen.findByLabelText("Geplante Einheit, Einheit 1"), { target: { value: "two" } });
+    const actualSection = screen.getByRole("heading", { name: "Trainingseinträge", level: 2 }).closest("section");
+    fireEvent.click(within(actualSection).getByRole("button", { name: "Speichern" }));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1]).toMatchObject({
       observations: { sleep_h: 7 },
@@ -1059,11 +1097,11 @@ describe("versioned session editor", () => {
       ? { day: structuredClone(plan), revision: 3 } : { day: result, revision: 4 });
     render(<SessionV2Editor {...props} />);
     fireEvent.click(await screen.findByText("Morgenwerte"));
-    fireEvent.change(screen.getByLabelText("Erfasst · Schlaf (h)"), { target: { value: "0" } });
-    fireEvent.click(within(screen.getByRole("group", { name: "Erfasst · Energie" })).getByRole("button", { name: "fit" }));
+    fireEvent.change(screen.getByLabelText("Schlaf (h)"), { target: { value: "0" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "Energie" })).getByRole("button", { name: "fit" }));
     fireEvent.click(screen.getByText("Ernährung"));
-    fireEvent.change(screen.getByLabelText("Erfasst · Protein (g)"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.change(screen.getByLabelText("Protein (g)"), { target: { value: "" } });
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1]).toMatchObject({
       observations: { sleep_h: 0, custom: "preserve", morning_check: { energy: "fit" } },
@@ -1080,34 +1118,34 @@ describe("versioned session editor", () => {
     fireEvent.click(await screen.findByText("Ernährungsplan"));
     expect(screen.getByText(/Protein-Ziel.*Gespeichertes Format/)).toBeInTheDocument();
     fireEvent.click(screen.getByText("Morgenwerte"));
-    fireEvent.change(screen.getByLabelText("Erfasst · Schlaf (h)"), { target: { value: "25" } });
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.change(screen.getByLabelText("Schlaf (h)"), { target: { value: "25" } });
+    fireEvent.click(saveButton("actuals"));
     expect(screen.getByText("Ungültiger Wert: Schlaf (h).")).toBeInTheDocument();
     expect(props.putJson).not.toHaveBeenCalled();
   });
 
   it("edits and removes prescriptions without inventing unknown values", async () => {
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Ziel 1");
-    const firstPlan = screen.getByRole("heading", { name: "Plan 1" }).closest("section");
+    await screen.findByLabelText("Ziel, Einheit 1");
+    const firstPlan = screen.getByLabelText("Ziel, Einheit 1").closest("section");
     fireEvent.click(within(firstPlan).getByRole("button", { name: "Übung hinzufügen" }));
-    fireEvent.change(within(firstPlan).getByLabelText("Übung 1.1"), { target: { value: "Presse" } });
+    fireEvent.change(within(firstPlan).getByLabelText("Übung 1, Einheit 1"), { target: { value: "Presse" } });
     fireEvent.click(within(firstPlan).getByRole("button", { name: "Satzvorgabe hinzufügen" }));
-    fireEvent.change(within(firstPlan).getByLabelText("Wiederholungen min 1.1.1"), { target: { value: "8" } });
-    fireEvent.change(within(firstPlan).getByLabelText("Lastkonvention 1.1.1"), { target: { value: "machine" } });
-    fireEvent.change(within(firstPlan).getByLabelText("RIR 1.1.1"), { target: { value: "2" } });
-    const tempo = within(firstPlan).getByLabelText("Tempo 1.1.1");
+    fireEvent.change(within(firstPlan).getByLabelText("Wiederholungen mindestens, Satz 1, Übung 1, Einheit 1"), { target: { value: "8" } });
+    fireEvent.change(within(firstPlan).getByLabelText("Lastkonvention, Satz 1, Übung 1, Training 1"), { target: { value: "machine" } });
+    fireEvent.change(within(firstPlan).getByLabelText("RIR, Satz 1, Übung 1, Einheit 1"), { target: { value: "2" } });
+    const tempo = within(firstPlan).getByLabelText("Tempo, Satz 1, Übung 1, Einheit 1");
     expect(within(firstPlan).getByText("Ablassen, Halten, Heben, Halten, z. B. 3010")).toBeInTheDocument();
     fireEvent.change(tempo, { target: { value: "kontrolliert" } });
     expect(tempo).toHaveAttribute("aria-invalid", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+    fireEvent.click(saveButton("plans"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     expect(props.putJson.mock.calls[0][1].sessions[0].exercises[0]).toEqual({
       recorded_name: "Presse",
       sets: [{ type: null, count: 1, reps: { min: 8, max: null }, load: { convention: "machine" }, rir: 2, tempo: "kontrolliert" }],
     });
     fireEvent.click(within(firstPlan).getByRole("button", { name: "Satzvorgabe entfernen" }));
-    expect(within(firstPlan).queryByLabelText("RIR 1.1.1")).not.toBeInTheDocument();
+    expect(within(firstPlan).queryByLabelText("RIR, Satz 1, Übung 1, Einheit 1")).not.toBeInTheDocument();
   });
 
   it("adds a planned exercise to an explicitly linked actual without guessing measurements", async () => {
@@ -1119,7 +1157,7 @@ describe("versioned session editor", () => {
       ? { day: savedPlan, revision: 3 } : { day: structuredClone(actual), revision: 4 });
     render(<SessionV2Editor {...props} />);
     fireEvent.click(await screen.findByRole("button", { name: "Satz aus Plan übernehmen: Latzug" }));
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     const added = props.putJson.mock.calls[0][1].sessions[0].sets[1];
     expect(added).toMatchObject({ exercise_id: "lat-pulldown", recorded_name: "Latzug" });
@@ -1141,14 +1179,14 @@ describe("versioned session editor", () => {
       return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 } : { day: savedActual, revision: 4 };
     });
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Wiederholungen 1.1"), { target: { value: "8" } });
+    fireEvent.change(await screen.findByLabelText("Wiederholungen, Satz 1, Einheit 1"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz abgeschlossen · Pause starten" }));
     fireEvent.click(screen.getByRole("button", { name: "Bewegung für Latzug neutral ansehen" }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByRole("heading", { name: "Latzug neutral" })).toBeInTheDocument();
     window.history.back();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByLabelText("Wiederholungen 1.1")).toHaveValue(8);
+    expect(screen.getByLabelText("Wiederholungen, Satz 1, Einheit 1")).toHaveValue(8);
     expect(screen.getByRole("timer")).toBeInTheDocument();
     expect(props.onClose).not.toHaveBeenCalled();
   });
@@ -1172,21 +1210,21 @@ describe("versioned session editor", () => {
       : { day: structuredClone(actual), revision: 4 });
     render(<SessionV2Editor {...props} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Ungültige Antwort vom Server");
-    expect(await screen.findByLabelText("Geplante Einheit 1")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Geplante Einheit, Einheit 1")).toBeInTheDocument();
   });
 
   it("retains the draft on conflict and does not submit twice", async () => {
     let reject;
     props.putJson.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Ziel 1"), { target: { value: "Entwurf" } });
-    const save = screen.getByRole("button", { name: "Plan speichern" });
+    fireEvent.change(await screen.findByLabelText("Ziel, Einheit 1"), { target: { value: "Entwurf" } });
+    const save = saveButton("plans");
     fireEvent.click(save);
     fireEvent.click(save);
     expect(props.putJson).toHaveBeenCalledTimes(1);
     reject(Object.assign(new Error("conflict"), { status: 409 }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Eingaben sind erhalten");
-    expect(screen.getByLabelText("Ziel 1")).toHaveValue("Entwurf");
+    expect(screen.getByLabelText("Ziel, Einheit 1")).toHaveValue("Entwurf");
     expect(props.onBusyChange).toHaveBeenLastCalledWith(false);
   });
 
@@ -1195,15 +1233,15 @@ describe("versioned session editor", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     try {
       render(<SessionV2Editor {...props} />);
-      fireEvent.change(await screen.findByLabelText("Ziel 1"), { target: { value: "Planentwurf" } });
-      fireEvent.change(await screen.findByLabelText("Geplante Einheit 1"), { target: { value: "two" } });
-      fireEvent.click(screen.getByRole("button", { name: "Plan speichern" }));
+      fireEvent.change(await screen.findByLabelText("Ziel, Einheit 1"), { target: { value: "Planentwurf" } });
+      fireEvent.change(await screen.findByLabelText("Geplante Einheit, Einheit 1"), { target: { value: "two" } });
+      fireEvent.click(saveButton("plans"));
       const reload = await screen.findByRole("button", { name: "Plan neu laden" });
       fireEvent.click(reload);
-      expect(screen.getByLabelText("Ziel 1")).toHaveValue("Planentwurf");
+      expect(screen.getByLabelText("Ziel, Einheit 1")).toHaveValue("Planentwurf");
       fireEvent.click(reload);
-      await waitFor(() => expect(screen.getByLabelText("Ziel 1")).toHaveValue("Kraft"));
-      expect(screen.getByLabelText("Geplante Einheit 1")).toHaveValue("two");
+      await waitFor(() => expect(screen.getByLabelText("Ziel, Einheit 1")).toHaveValue("Kraft"));
+      expect(screen.getByLabelText("Geplante Einheit, Einheit 1")).toHaveValue("two");
       expect(props.onDirtyChange).toHaveBeenLastCalledWith(true);
     } finally {
       confirm.mockRestore();
@@ -1214,7 +1252,7 @@ describe("versioned session editor", () => {
     props.getJson.mockImplementation((path) => path.includes("/plans/")
       ? new Promise(() => {}) : Promise.resolve({ day: structuredClone(actual), revision: 4 }));
     render(<SessionV2Editor {...props} />);
-    expect(await screen.findByLabelText("Geplante Einheit 1")).toHaveValue("one");
+    expect(await screen.findByLabelText("Geplante Einheit, Einheit 1")).toHaveValue("one");
     expect(screen.getByText("Wird geladen …")).toBeInTheDocument();
   });
 
@@ -1228,13 +1266,13 @@ describe("versioned session editor", () => {
       resolveSave = () => resolve({ day, revision: 5 });
     }));
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Geplante Einheit 1"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.change(await screen.findByLabelText("Geplante Einheit, Einheit 1"), { target: { value: "" } });
+    fireEvent.click(saveButton("actuals"));
     resolvePlan({ day: structuredClone(plan), revision: 3 });
-    expect(await screen.findByLabelText("Ziel 1")).toHaveValue("Kraft");
+    expect(await screen.findByLabelText("Ziel, Einheit 1")).toHaveValue("Kraft");
     resolveSave();
     await screen.findByText("Erfasst gespeichert.");
-    expect(screen.getByLabelText("Ziel 1")).toHaveValue("Kraft");
+    expect(screen.getByLabelText("Ziel, Einheit 1")).toHaveValue("Kraft");
   });
 
   it("shows a legacy conflict without preventing independent actual editing", async () => {
@@ -1244,9 +1282,10 @@ describe("versioned session editor", () => {
     });
     render(<SessionV2Editor {...props} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Legacy-Tag vorhanden");
-    expect(await screen.findByLabelText("Geplante Einheit 1")).toHaveValue("one");
-    expect(screen.queryByRole("button", { name: "Plan speichern" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Erfasst speichern" })).toBeEnabled();
+    expect(await screen.findByLabelText("Geplante Einheit, Einheit 1")).toHaveValue("one");
+    const planSection = screen.getByRole("heading", { name: "Training", level: 2 }).closest("section");
+    expect(within(planSection).queryByRole("button", { name: "Speichern" })).not.toBeInTheDocument();
+    expect(saveButton("actuals")).toBeEnabled();
   });
 
   it("shows affected links before explicitly confirming a revision-checked move", async () => {
@@ -1278,12 +1317,12 @@ describe("versioned session editor", () => {
     expect(props.postJson).toHaveBeenNthCalledWith(2, `/v2/sessions/plans/${date}/move`, {
       destination, targetRevision: 0, swap: false, affectedLinks,
     }, { "If-Match": "3" });
-    expect(screen.getByLabelText("Geplante Einheit 1")).toHaveValue("one");
+    expect(screen.getByLabelText("Geplante Einheit, Einheit 1")).toHaveValue("one");
   });
 
   it("does not preview a move while either day has unsaved edits", async () => {
     render(<SessionV2Editor {...props} />);
-    fireEvent.change(await screen.findByLabelText("Geplante Einheit 1"), { target: { value: "two" } });
+    fireEvent.change(await screen.findByLabelText("Geplante Einheit, Einheit 1"), { target: { value: "two" } });
     fireEvent.change(await screen.findByLabelText("Zieldatum"), { target: { value: "2026-03-03" } });
     fireEvent.click(screen.getByRole("button", { name: "Auswirkungen prüfen" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Speichere zuerst alle Änderungen");
@@ -1317,8 +1356,8 @@ describe("versioned session editor", () => {
     });
     try {
       render(<SessionV2Editor {...props} />);
-      fireEvent.change(await screen.findByLabelText("Geplante Einheit 1"), { target: { value: "two" } });
-      const session = screen.getByRole("heading", { name: "Plan 1" }).closest("section");
+      fireEvent.change(await screen.findByLabelText("Geplante Einheit, Einheit 1"), { target: { value: "two" } });
+      const session = screen.getByLabelText("Ziel, Einheit 1").closest("section");
       fireEvent.click(within(session).getByText("Workout-Verknüpfung bearbeiten"));
       fireEvent.change(within(session).getByLabelText("Workout-ID"), { target: { value: "workout" } });
       fireEvent.change(within(session).getByLabelText("Intervals-UID (optional)"), { target: { value: "u" } });
@@ -1329,7 +1368,7 @@ describe("versioned session editor", () => {
       expect(await screen.findByText(/Workout-Referenz gespeichert/)).toBeInTheDocument();
       expect(props.putJson).toHaveBeenCalledWith(
         `/v2/sessions/plans/${date}/sessions/one/workout-link`, { link }, { "If-Match": "3" });
-      expect(screen.getByLabelText("Geplante Einheit 1")).toHaveValue("two");
+      expect(screen.getByLabelText("Geplante Einheit, Einheit 1")).toHaveValue("two");
       expect(props.onDirtyChange).toHaveBeenLastCalledWith(true);
     } finally {
       confirm.mockRestore();
@@ -1338,7 +1377,7 @@ describe("versioned session editor", () => {
 
   it("tracks unsaved workout-reference edits and prevents moving until they are cleared", async () => {
     render(<SessionV2Editor {...props} />);
-    const session = (await screen.findByRole("heading", { name: "Plan 1" })).closest("section");
+    const session = (await screen.findByLabelText("Ziel, Einheit 1")).closest("section");
     fireEvent.click(within(session).getByText("Workout-Verknüpfung bearbeiten"));
     const input = within(session).getByLabelText("Workout-ID");
     fireEvent.change(input, { target: { value: "draft" } });
@@ -1362,17 +1401,17 @@ describe("versioned session editor", () => {
       }] },
     } : getDay(path));
     render(<SessionV2Editor {...props} />);
-    const session = (await screen.findByRole("heading", { name: "Erfasst 1" })).closest("section");
+    const session = (await screen.findByLabelText("Geplante Einheit, Einheit 1")).closest("section");
     fireEvent.click(within(session).getByRole("button", { name: "Übung aus Bibliothek wählen" }));
     fireEvent.change(within(session).getByLabelText("Weitere Übung"), { target: { value: "neutral" } });
     expect(props.onDirtyChange).toHaveBeenLastCalledWith(true);
     fireEvent.click(await within(session).findByRole("button", { name: /Latzug neutral/ }));
     fireEvent.click(within(session).getByRole("button", { name: "Hinzufügen" }));
-    expect(within(session).getByLabelText("Übung 1.2")).toHaveValue("Latzug neutral");
+    expect(within(session).getByLabelText("Übung, Satz 2, Einheit 1")).toHaveValue("Latzug neutral");
     fireEvent.click(within(session).getAllByRole("button", { name: "Satz abgeschlossen · Pause starten" })[1]);
     expect(within(session).getByRole("timer")).toHaveTextContent("Pause 0:00");
     fireEvent.click(within(session).getAllByRole("button", { name: "Weiterer Satz dieser Übung" })[1]);
-    fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+    fireEvent.click(saveButton("actuals"));
     await waitFor(() => expect(props.putJson).toHaveBeenCalledTimes(1));
     const sets = props.putJson.mock.calls[0][1].sessions[0].sets;
     expect(sets[1]).toMatchObject({ recorded_name: "Latzug neutral", exercise_id: "lat-pulldown", variant_id: "neutral" });
@@ -1389,12 +1428,12 @@ describe("versioned session editor", () => {
         : { day: structuredClone(actual), revision: 4 });
     try {
       render(<SessionV2Editor {...props} />);
-      const session = (await screen.findByRole("heading", { name: "Erfasst 1" })).closest("section");
+      const session = (await screen.findByLabelText("Geplante Einheit, Einheit 1")).closest("section");
       fireEvent.click(within(session).getByRole("button", { name: "Übung aus Bibliothek wählen" }));
       fireEvent.change(within(session).getByLabelText("Weitere Übung"), { target: { value: "Entwurf" } });
       fireEvent.click(within(session).getByRole("button", { name: "Übungsauswahl schließen" }));
       expect(within(session).getByLabelText("Weitere Übung")).toHaveValue("Entwurf");
-      fireEvent.click(screen.getByRole("button", { name: "Erfasst speichern" }));
+      fireEvent.click(saveButton("actuals"));
       expect(props.putJson).not.toHaveBeenCalled();
       expect(await screen.findByRole("alert")).toHaveTextContent("Übung zuerst hinzufügen");
     } finally {
@@ -1410,7 +1449,7 @@ describe("versioned session editor", () => {
     vi.stubGlobal("crypto", {});
     try {
       render(<SessionV2Editor {...props} />);
-      const session = (await screen.findByRole("heading", { name: "Erfasst 1" })).closest("section");
+      const session = (await screen.findByLabelText("Geplante Einheit, Einheit 1")).closest("section");
       fireEvent.click(within(session).getByRole("button", { name: "Übung aus Bibliothek wählen" }));
       fireEvent.change(within(session).getByLabelText("Weitere Übung"), { target: { value: "Mein Satz" } });
       fireEvent.click(within(session).getByRole("button", { name: "Hinzufügen" }));
@@ -1427,7 +1466,7 @@ describe("versioned session editor", () => {
     props.putJson.mockRejectedValue(new Error("offline"));
     try {
       render(<SessionV2Editor {...props} />);
-      const session = (await screen.findByRole("heading", { name: "Plan 1" })).closest("section");
+      const session = (await screen.findByLabelText("Ziel, Einheit 1")).closest("section");
       fireEvent.click(within(session).getByText("Workout-Verknüpfung bearbeiten"));
       fireEvent.change(within(session).getByLabelText("Workout-ID"), { target: { value: "workout" } });
       fireEvent.click(within(session).getByRole("button", { name: "Referenz speichern" }));

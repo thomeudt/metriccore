@@ -4,13 +4,10 @@ import ChoiceField from "./ChoiceField.jsx";
 
 export default function SessionDayFields({ kind, day, onChange, readOnly = false, visibleGroups, expanded = false }) {
   const groups = kind === "plans" ? planGroups : actualGroups;
-  const prefix = kind === "plans" ? "Plan" : "Erfasst";
-  return groups.map(([title, fields]) => (
-    <details key={title} defaultOpen={expanded} hidden={visibleGroups && !visibleGroups.includes(title)}>
-      <summary>{title}</summary>
-      {fields.map(([name, path, type, max]) => {
+  return groups.filter(([title]) => !visibleGroups || visibleGroups.includes(title)).map(([title, fields]) => {
+    const contents = fields.map(([name, path, type, max]) => {
         const { value, compatible } = fieldValue(day, path, type);
-        const label = `${prefix} · ${name}`;
+        const label = name;
         if (readOnly) {
           if (!compatible) return <p key={label}>{name}: Gespeichertes Format nicht darstellbar.</p>;
           if (value == null || value === "") return null;
@@ -27,7 +24,7 @@ export default function SessionDayFields({ kind, day, onChange, readOnly = false
               const next = event.target.value;
               onChange(path, !next ? null : type === "boolean" ? next === "true" : next);
             }}>
-              <option value="">Unbekannt</option>
+              <option value="">–</option>
               <option value={type === "boolean" ? "true" : "yes"}>Ja</option>
               <option value={type === "boolean" ? "false" : "no"}>Nein</option>
             </select>
@@ -40,7 +37,9 @@ export default function SessionDayFields({ kind, day, onChange, readOnly = false
                 event.target.value === "" ? null : type === "number" ? Number(event.target.value) : event.target.value)} />
           </label>
         );
-      })}
-    </details>
-  ));
+      });
+    return expanded && ["Morgenwerte", "Ernährung", "Ergänzungen"].includes(title)
+      ? <section className="form-section" key={title}><h3>{title}</h3>{contents}</section>
+      : <details key={title}><summary>{title}</summary>{contents}</details>;
+  });
 }
