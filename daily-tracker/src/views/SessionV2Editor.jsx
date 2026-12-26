@@ -201,6 +201,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
   }
 
   function removeLoggerDraft(sessionId) {
+    if (busyRef.current) return false;
     const warning = writeSessionDraft(draftOwner, date, sessionId, null);
     if (warning) {
       setDraftWarning(warning);
@@ -210,6 +211,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
   }
 
   function discardLoggerDraft(sessionId) {
+    if (busyRef.current) return false;
     if (!sessionId || !loggerDrafts.current.has(sessionId)) return true;
     if (!window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return false;
     return removeLoggerDraft(sessionId);
@@ -1026,6 +1028,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                       </button>
                       {loggingSession === session.session_id ? (
                         <SessionSetLogger key={session.session_id} session={session} date={date} draftOwner={draftOwner}
+                          getRevision={() => daysRef.current.actuals.revision}
                           plannedSession={planSessions.find((item) => item.session_id === session.planned_session_id)}
                           getJson={getJson} postJson={postJson} putJson={putJson}
                           busy={busy || actualBlocked || Boolean(conflictingDraft)} saveError={errors.actuals} draftWarning={draftWarning}
@@ -1186,9 +1189,11 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                       }} />
                   ) : null}
                   <button type="button" disabled={Boolean(session.workout_link || session.provider_activity ||
+                      (kind === "actuals" && conflictingDraft) ||
                       (kind === "plans" && (linked.has(session.session_id) || linkDrafts.current.has(session.session_id))) ||
                       (pickerDraft && picker?.kind === kind && picker.sessionId === session.session_id))}
                     onClick={() => {
+                      if (busyRef.current || (kind === "actuals" && conflictingDraft)) return;
                       if (window.confirm("Diese Einheit und ihre enthaltenen Angaben entfernen?")) {
                         if (kind === "actuals" && !removeLoggerDraft(session.session_id)) return;
                         update(kind, (day) => { day.sessions.splice(index, 1); });

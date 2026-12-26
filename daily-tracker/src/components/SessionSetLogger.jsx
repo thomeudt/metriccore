@@ -36,13 +36,22 @@ function loggerSet(set, planned) {
   };
 }
 
-export default function SessionSetLogger({ session, plannedSession, date, draftOwner, busy, saveError, draftWarning, onUpdate, onSave, onNewId, onDraftChange,
+export default function SessionSetLogger({ session, plannedSession, date, draftOwner, getRevision, busy, saveError, draftWarning, onUpdate, onSave, onNewId, onDraftChange,
   restSince, restSeconds, restAnnouncements, onRestStart, onRestExtend, onRestCancel, onActiveSetChange, getJson, postJson, putJson }) {
   const undo = useRef([]);
   const [error, setError] = useState("");
   const [stored, setStored] = useState(() => readSessionDraft(draftOwner, date, session.session_id));
+  const [initialRevision] = useState(getRevision);
+  const draftChangeRef = useRef(onDraftChange);
+  const revisionConflict = stored.value != null && stored.value.revision !== initialRevision;
   const [storageError, setStorageError] = useState(stored.error);
   const [past, setPast] = useState({ date: null, entries: [], warning: "" });
+  useEffect(() => { draftChangeRef.current = onDraftChange; }, [onDraftChange]);
+  useEffect(() => {
+    if (!revisionConflict) return undefined;
+    draftChangeRef.current?.(true);
+    return () => draftChangeRef.current?.(false);
+  }, [revisionConflict]);
   useEffect(() => {
     let active = true;
     loadTimelineRange(getJson, "actual", undefined, date)
@@ -68,9 +77,11 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
       draft && typeof draft === "object" && !Array.isArray(draft) &&
       Object.entries(draft).every(([key, value]) => ["reps", "load", "RIR"].includes(key) &&
         (value === "" || value == null || (typeof value === "number" && Number.isFinite(value))))));
-  if (!savedDraftsValid || (stored.error && stored.raw != null)) return <div>
-    <p className="notice is-error" role="alert">Der lokale Satzentwurf ist ungültig oder gehört nicht mehr zu dieser Einheit.
-      Sichere ihn, bevor du ihn verwirfst.</p>
+  if (!savedDraftsValid || revisionConflict || (stored.error && stored.raw != null)) return <div>
+    <p className="notice is-error" role="alert">{revisionConflict
+      ? "Der lokale Satzentwurf passt nicht zur aktuellen Serverrevision oder enthält keine Revision."
+      : "Der lokale Satzentwurf ist ungültig oder gehört nicht mehr zu dieser Einheit."}
+      {" "}Sichere ihn, bevor du ihn verwirfst.</p>
     {storageError && <p className="notice is-error" role="alert">{storageError}</p>}
     <textarea readOnly aria-label="Lokaler Satzentwurf"
       value={stored.raw ?? JSON.stringify(saved, null, 2)} />
@@ -105,7 +116,7 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
     <SetLogger gym={gym} date={date} history={past.entries} requireExplicitValues v2Suggestions continuous
       busy={busy} saveError={saveError || error} draftWarning={storageError || draftWarning} initialDrafts={initialDrafts}
       onDraftsChange={(drafts) => setStorageError(writeSessionDraft(draftOwner, date, session.session_id,
-        Object.keys(drafts).length ? { drafts } : null))}
+        Object.keys(drafts).length ? { revision: getRevision(), drafts } : null))}
       onDraftChange={onDraftChange}
       historicalLoadCompatible={(set, recent) => typeof set.load_convention === "string" &&
         set.load_convention.length > 0 && set.load_convention === recent?.load_convention &&

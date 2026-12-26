@@ -631,6 +631,8 @@ describe("versioned session editor", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: "Training starten" }))[0]);
     fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "43" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "9" } });
+    const sessionKey = Object.keys(sessionStorage).find((key) => key.includes(`test-user:${date}:session:`));
+    expect(JSON.parse(sessionStorage.getItem(sessionKey)).revision).toBe(4);
     expect(props.putJson).not.toHaveBeenCalled();
     mounted.unmount();
     render(<SessionV2Editor {...props} />);
@@ -638,6 +640,110 @@ describe("versioned session editor", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(43);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(9);
+    expect(props.putJson).not.toHaveBeenCalled();
+  });
+
+  it.each([3, undefined])("protects a set draft with a different or missing revision (%s)", async (revision) => {
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets[0].load = null;
+    props.getJson.mockImplementation(async (path) => {
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    const key = `metriccore:v2-draft:test-user:${date}:session:done`;
+    const raw = JSON.stringify({ revision, drafts: { set: { reps: 8, load: 45 } } });
+    sessionStorage.setItem(key, raw);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    expect(await screen.findByText(/lokale Satzentwurf passt nicht zur aktuellen Serverrevision/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Lokaler Satzentwurf").value).toContain('"load": 45');
+    expect(screen.queryByLabelText("Gewicht")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(key)).toBe(raw);
+    expect(props.putJson).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Lokalen Satzentwurf verwerfen" }));
+    expect(await screen.findByLabelText("Gewicht")).toHaveValue(null);
+    expect(sessionStorage.getItem(key)).toBeNull();
+  });
+
+  it("writes subsequent set drafts against the confirmed revision", async () => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    let server = structuredClone(actual);
+    server.sessions[0].sets = [1, 2].map((number) => ({
+      set_id: `set-${number}`, recorded_name: "Presse",
+    }));
+    let revision = 4;
+    props.getJson.mockImplementation(async (path) => {
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(server), revision };
+    });
+    props.putJson.mockImplementation(async (_path, day) => {
+      server = structuredClone(day);
+      revision++;
+      return { day: server, revision };
+    });
+    const mounted = render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+    const dialog = await screen.findByRole("dialog");
+    const next = await within(dialog).findByRole("button", { name: "Weiter" });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    fireEvent.change(await within(dialog).findByLabelText("Gewicht"), { target: { value: "47" } });
+    const key = `metriccore:v2-draft:test-user:${date}:session:done`;
+    expect(JSON.parse(sessionStorage.getItem(key)).revision).toBe(5);
+    mounted.unmount();
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    expect(await screen.findByLabelText("Gewicht")).toHaveValue(47);
+  });
+
+  it("does not discard a set draft while its save is pending", async () => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets[0].load = null;
+    props.getJson.mockImplementation(async (path) => {
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    let rejectSave;
+    props.putJson.mockImplementation(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SessionV2Editor {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sätze protokollieren" }));
+    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+    expect(rejectSave).toBeTypeOf("function");
+    const key = `metriccore:v2-draft:test-user:${date}:session:done`;
+    expect(sessionStorage.getItem(key)).toContain('"load":45');
+    expect(screen.getByRole("button", { name: "Satzlogger schließen" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Satzlogger schließen" }));
+    expect(confirm).not.toHaveBeenCalled();
+    await act(async () => rejectSave(Object.assign(new Error("rejected"), { status: 400 })));
+    expect(sessionStorage.getItem(key)).toContain('"load":45');
+    expect((await screen.findAllByText(/Nicht gespeichert: rejected/)).length).toBeGreaterThan(0);
+  });
+
+  it("does not discard a set draft when a conflicting day prevents session deletion", async () => {
+    const day = structuredClone(actual);
+    day.sessions[0].notes = "Älterer Entwurf";
+    sessionStorage.setItem(`metriccore:v2-draft:test-user:${date}:day`, JSON.stringify({ revision: 3, day }));
+    const key = `metriccore:v2-draft:test-user:${date}:session:done`;
+    const raw = JSON.stringify({ revision: 4, drafts: { set: { load: 45 } } });
+    sessionStorage.setItem(key, raw);
+    render(<SessionV2Editor {...props} />);
+    await screen.findByText(/passt nicht zur aktuellen Serverrevision/);
+    const section = screen.getByRole("button", { name: "Sätze protokollieren" }).closest("section");
+    expect(within(section).getByRole("button", { name: "Einheit entfernen" })).toBeDisabled();
+    fireEvent.click(within(section).getByRole("button", { name: "Einheit entfernen" }));
+    expect(sessionStorage.getItem(key)).toBe(raw);
     expect(props.putJson).not.toHaveBeenCalled();
   });
 
