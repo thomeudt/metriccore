@@ -172,6 +172,17 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
           eventId = null;
           throw new Error("Provider returned an invalid event identity.");
         }
+        let verified = data;
+        if (data.uid == null) {
+          const verification = await requestIntervals(fetchImpl, config,
+            `/athlete/${encodeURIComponent(config.athleteId)}/events/${eventId}`);
+          if (!verification.ok) throw new Error("Provider event identity could not be verified.");
+          verified = await verification.json();
+        }
+        if (Number(verified?.id) !== eventId || verified.uid !== op.uid) {
+          eventId = null;
+          throw new Error("Provider returned a mismatched event identity.");
+        }
         const result = await store.finishWorkoutSync(db, res.locals.userId, req.params.sessionId, op.operation_id, eventId);
         return res.json(result);
       } catch (error) {

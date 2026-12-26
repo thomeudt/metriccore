@@ -27,6 +27,17 @@ async function assertNoExternalWrite(conn, userId, uid, eventId) {
   if (row) throw conflict("An external event write is unresolved; inspect it before linking or changing the workout.");
 }
 
+async function assertNoPendingWorkoutSync(conn, userId, uid, eventId) {
+  const [table] = await all(conn,
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2_workout_sync'");
+  if (!table) return;
+  const [pending] = await all(conn, `SELECT 1 FROM session_v2_workout_sync WHERE user_id = ?
+    AND state IN ('prepared', 'inflight', 'uncertain')
+    AND ((? IS NOT NULL AND uid = ?) OR (? IS NOT NULL AND event_id = ?)) LIMIT 1`,
+  [userId, uid, uid, eventId, eventId]);
+  if (pending) throw conflict("The event has an unresolved session synchronization.");
+}
+
 async function reserveLegacyEventWrite(db, userId, type, value, details = {}, existingOperationId = null) {
   return transaction(db, async (conn) => {
     const hasSessionDays = await ensureGuard(conn);
@@ -46,14 +57,8 @@ async function reserveLegacyEventWrite(db, userId, type, value, details = {}, ex
         throw conflict("This event is linked to a planned session; change it through the session workflow.");
       }
     }
-    const [syncTable] = await all(conn,
-      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2_workout_sync'");
-    if (syncTable) {
-      const [pending] = await all(conn, `SELECT 1 FROM session_v2_workout_sync WHERE user_id=?
-        AND state IN ('prepared', 'inflight', 'uncertain') AND ${type === "uid" ? "uid" : "CAST(event_id AS TEXT)"}=? LIMIT 1`,
-      [userId, value]);
-      if (pending) throw conflict("The event has an unresolved session synchronization.");
-    }
+    await assertNoPendingWorkoutSync(conn, userId, type === "uid" ? value : null,
+      type === "event" ? value : null);
     const [existing] = await all(conn, `SELECT state FROM session_v2_external_writes
       WHERE user_id=? AND target_type=? AND target_value=?`, [userId, type, value]);
     if (existing && existing.state !== "released") throw conflict("A previous external event write is unresolved.");
@@ -113,5 +118,5 @@ async function getLegacyEventWrite(db, userId, type, value) {
   }, "DEFERRED");
 }
 
-module.exports = { assertNoExternalWrite, reserveLegacyEventWrite, markLegacyEventSending,
+module.exports = { assertNoExternalWrite, assertNoPendingWorkoutSync, reserveLegacyEventWrite, markLegacyEventSending,
   settleLegacyEventWrite, getLegacyEventWrite, resolveLegacyEventWrite };

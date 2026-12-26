@@ -6,7 +6,7 @@ const cors = require('cors');
 const path = require('path');
 const { isDeepStrictEqual } = require("node:util");
 const { importActuals } = require("./services/importActuals");
-const { patchDay, updateSets, version: actualVersion } = require("./services/actuals");
+const { patchDay, updateSets, validSetElements, version: actualVersion } = require("./services/actuals");
 const { validDate } = require("./services/isoDate");
 const { actualRules, validateChanged } = require("./services/domainValidation");
 const { withLegacySnapshot, asUpgradeError } = require("./services/legacyCompatibility");
@@ -18,7 +18,11 @@ const { getPolicy, initializePolicy, assertNewDayFormat, assertLegacyCutoverWrit
 
 const db = require("./db/connection");
 const { migrateCoachChat } = require("./services/identityStore");
-const databaseReady = migrateCoachChat(db).then(() => transaction(db, initializePolicy)).then(() => true, (error) => {
+const databaseReady = migrateCoachChat(db).then(() => transaction(db, initializePolicy)).then(async () => {
+  await require("./services/dailyPlanStore").initialize(db);
+  await require("./services/sessionV2Store").initialize(db);
+  return true;
+}).catch((error) => {
   console.error("[DB] Initialization failed:", error.message);
   return false;
 });
@@ -157,8 +161,12 @@ mountRouter(createCheckinRouter(db));
 // === HELPER ===
 
 // Berechnet das Gesamtvolumen (in kg) eines Gym-Trainingseintrags
-function computeGymVolumeKg(gym) {
+function computeGymVolumeKg(gym, actualId) {
   if (!gym || !Array.isArray(gym.sets)) return null;
+  if (!validSetElements(gym.sets)) {
+    console.warn("Ungueltige Gym-Saetze, actuals.id:", actualId);
+    return null;
+  }
 
   let total = 0;
 
@@ -191,7 +199,7 @@ function formatActual(row) {
   }
   if (data.date !== undefined && data.date !== row.date) valid = false;
   if (data.gym && typeof data.gym === "object" && !Array.isArray(data.gym)) {
-    data.gym.volume_kg = computeGymVolumeKg(data.gym);
+    data.gym.volume_kg = computeGymVolumeKg(data.gym, row.id);
   }
   const { mutation_revision, ...publicRow } = row;
   return { ...publicRow, data, revision: valid ? actualVersion(row) : null };
@@ -289,6 +297,10 @@ app.post('/api/actuals', async (req, res) => {
     return res.status(400).json({ error: 'Ungueltige Daten. Ein Datum ist erforderlich.' });
   }
   if (rejectVersionedActual(res, dailyActuals)) return;
+  if (dailyActuals.gym != null && Object.hasOwn(dailyActuals.gym, "sets") &&
+      (!Array.isArray(dailyActuals.gym.sets) || !validSetElements(dailyActuals.gym.sets))) {
+    return res.status(400).json({ error: "Gym sets must be an array of objects." });
+  }
   try {
     validateChanged(dailyActuals, undefined, actualRules, true);
   } catch (error) {

@@ -54,7 +54,7 @@
   { "id": "pallof-press", "name": "Pallof Press", "aliases": [], "review": { "status": "approved" } },
   { "id": "farmer-carry", "name": "Farmer's Walk", "aliases": ["Farmer Carry", "Farmer Walk"], "review": { "status": "approved" } },
   { "id": "glute-bridge", "name": "Glute Bridge", "aliases": ["Beckenheben"], "review": { "status": "approved" } },
-  { "id": "nordic-hamstring-curl", "name": "Nordic Hamstring Curl", "aliases": ["Nordic Curl"], "review": { "status": "approved" } },
+  { "id": "nordic-hamstring-curl", "name": "Nordic Hamstring Curl", "aliases": ["Nordic Curl"], "guidedTempo": false, "review": { "status": "draft" } },
   { "id": "cable-woodchop", "name": "Holzhacker am Kabel", "aliases": ["Cable Woodchop", "Woodchop"], "review": { "status": "approved" } },
   { "id": "shoulder-press-machine", "name": "Schulterpresse an der Maschine", "aliases": ["Machine Shoulder Press"], "review": { "status": "approved" } }
 ]

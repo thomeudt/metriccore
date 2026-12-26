@@ -2,7 +2,7 @@
 
 The SetLogger can show a still image and a movement view for every exercise and
 variant in the [shared catalog](../workout-tracker-backend/catalog/README.md).
-The current movements are marked `approved` following the user's approval.
+Most current movements are marked `approved` following the user's approval.
 Production builds show only approved definitions; new drafts remain visible
 only in Vite development mode. Geometry and equipment are schematic and may
 differ from an athlete's own equipment.
@@ -92,6 +92,10 @@ Only the athlete's “Satz fertig” action saves the logger's entered values an
 starts its existing rest timer. Stopping or navigating back preserves drafts.
 Selecting an already recorded set is allowed and the view warns that finishing
 updates that entry.
+
+The Nordic Hamstring Curl remains a draft and has no guided tempo or phase
+announcements: its eccentric-focused movement does not match the standard
+concentric-first playback. Set entry and rest tracking remain available.
 
 The existing model shares one `RIR` field between the original plan value and
 an actual entry. The view therefore labels it “Plan/Eintrag”; it cannot always

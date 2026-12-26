@@ -1671,7 +1671,7 @@ paths:
         - Training
       operationId: createActual
       summary: Save a training day
-      description: Rejects duplicate dates and invalid known numeric values. Sleep must be 0–24 hours and RPE 0–10; known quantities must be non-negative. Missing, null and empty values remain available for incomplete records.
+      description: Rejects duplicate dates and invalid known numeric values. Sleep must be 0–24 hours and RPE 0–10; known quantities must be non-negative. Missing, null and empty values remain available for incomplete records, but gym.sets must be an array of objects when present.
       requestBody:
         required: true
         content:
