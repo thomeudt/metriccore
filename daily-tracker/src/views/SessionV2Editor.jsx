@@ -14,7 +14,7 @@ import { closeHistoryOverlay, openHistoryOverlay } from "../hooks/useViewHistory
 import { findExercise } from "../movement/exerciseIndex.js";
 import { movementFor } from "../movement/movementFor.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
-import { readSessionDraft, writeSessionDraft } from "../helpers/sessionDraftStorage.js";
+import { discardDayDrafts, listDayDraftKeys, readSessionDraft, writeSessionDraft } from "../helpers/sessionDraftStorage.js";
 
 const kinds = ["plans", "actuals"];
 const movementOverlay = "session-v2-movement";
@@ -199,6 +199,17 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
     onDirtyChange(dirty(daysRef.current));
   }
 
+  function discardLoggerDraft(sessionId) {
+    if (!sessionId || !loggerDrafts.current.has(sessionId)) return true;
+    if (!window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return false;
+    const warning = writeSessionDraft(draftOwner, date, sessionId, null);
+    if (warning) {
+      setDraftWarning(warning);
+      return false;
+    }
+    return true;
+  }
+
   useEffect(() => {
     let active = true;
     daysRef.current = {};
@@ -371,8 +382,13 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
 
   async function reload(kind) {
     if (busyRef.current) return;
+    const localDrafts = kind === "actuals" ? listDayDraftKeys(draftOwner, date) : { keys: [], error: "" };
+    if (localDrafts.error) {
+      setDraftWarning(localDrafts.error);
+      return;
+    }
     if ((isDirty(daysRef.current[kind]) || (kind === "plans" && linkDrafts.current.size) ||
-        (kind === "actuals" && loggerDrafts.current.size) ||
+        (kind === "actuals" && (loggerDrafts.current.size || localDrafts.keys.length)) ||
         (picker?.kind === kind && pickerDraftRef.current)) &&
         !window.confirm("Deine Eingaben werden verworfen. Aktuellen Stand laden?")) return;
     busyRef.current = true;
@@ -382,6 +398,15 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
       const result = await getJson(`/v2/sessions/${kind}/${encodeURIComponent(date)}`);
       const reloaded = loaded(kind, date, result);
       if (dateRef.current !== date) return;
+      if (kind === "actuals") {
+        const warning = discardDayDrafts(localDrafts.keys);
+        if (warning) {
+          setDraftWarning(warning);
+          return;
+        }
+        setDraftWarning("");
+        setConflictingDraft(null);
+      }
       const updated = { ...daysRef.current, [kind]: reloaded };
       setCurrentDays(updated);
       if (picker?.kind === kind) {
@@ -602,8 +627,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
   function startPlannedSession(sessionId) {
     const planned = planSessions.find((item) => item.session_id === sessionId);
     if (!planned || !actual || actualBlocked || busyRef.current || isDirty(planState) || linked.has(sessionId)) return;
-    if (sportTab(planned.sport) === "gym" && loggingSession && loggerDrafts.current.has(loggingSession) &&
-        !window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return;
+    if (sportTab(planned.sport) === "gym" && !discardLoggerDraft(loggingSession)) return;
     const prescriptions = planned.exercises.flatMap((exercise) => exercise.sets);
     if (prescriptions.some((item) => !item || !Number.isSafeInteger(item.count) || item.count < 1 || item.count > 1000)) {
       setErrors((previous) => ({ ...previous, actuals: "Die gespeicherten Satzvorgaben sind ungültig. Lade den Plan neu." }));
@@ -990,8 +1014,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                           change(target);
                         })} /> : null}
                       <button type="button" onClick={() => {
-                        if (loggingSession && loggerDrafts.current.has(loggingSession) &&
-                            !window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return;
+                        if (!discardLoggerDraft(loggingSession)) return;
                         setLoggingSession(loggingSession === session.session_id ? null : session.session_id);
                       }}>
                         {loggingSession === session.session_id ? "Satzlogger schließen" : "Sätze protokollieren"}

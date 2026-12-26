@@ -24,8 +24,8 @@ function activeMovement(set, index, startImmediately, catalog) {
   return {
     mode: "active", id: approved?.id ?? null, name: set.exercise, tempo: set.tempo, setIndex: index, startImmediately,
     alreadyRecorded: isSetDone(set),
-    prescription: { reps: set.planned_reps, load: set.planned_load, rir: set.planned_rir ?? set.RIR,
-      rest: set.rest_seconds == null ? null : `${set.rest_seconds} s` },
+prescription: { reps: set.planned_reps, load: set.planned_load, rir: isSetDone(set) ? set.RIR : set.planned_rir ?? set.RIR,
+      rest: set.rest_seconds == null ? null : `${set.rest_seconds} s` }
   };
 }
 
@@ -36,6 +36,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const [drafts, setDrafts] = useState(initialDrafts);
   const draftsRef = useRef(initialDrafts);
   const savingRef = useRef(false);
+  const pendingUndoRef = useRef(null);
+  const [undoPending, setUndoPending] = useState(false);
   const [localError, setLocalError] = useState("");
   const [pickerDirty, setPickerDirty] = useState(false);
   const [undoStack, setUndoStack] = useState([]);
@@ -153,6 +155,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   }
 
   function addSet(source, at) {
+    if (busy || savingRef.current || pendingUndoRef.current) return false;
     if (Object.values(drafts).some((draft) => draft && Object.keys(draft).length) &&
         !window.confirm("Die aktuellen Satz-Eingaben verwerfen und einen weiteren Satz hinzufügen?")) return false;
     const copy = { exercise: source.exercise, planned_reps: "", planned_load: "", reps: "", load: "", RIR: "", tempo: "", notes: "" };
@@ -177,7 +180,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const key = draftKey(set, index);
   const draft = { ...suggestion(index), ...drafts[key] };
   const change = (patch) => updateDrafts({ ...draftsRef.current, [key]: { ...draftsRef.current[key], ...patch } });
-  const canSave = !busy && Number(draft.reps) > 0 && toNumber(draft.load) !== null;
+  const canSave = !busy && !undoPending && Number(draft.reps) > 0 && toNumber(draft.load) !== null;
   const doneCount = sets.filter(isSetDone).length;
   const plan = [set.planned_reps && `${set.planned_reps} Wdh.`, set.planned_load && set.planned_load !== "N/A" && set.planned_load].filter(Boolean).join(", ");
   const exercise = movementFor(set, catalog);
@@ -188,20 +191,26 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     if (continuous) updateDrafts({ ...draftsRef.current, [key]: { ...draft } });
     if (onActualsChange("gym", "sets", { reps: draft.reps, load: draft.load, RIR: draft.RIR ?? "" }, index) === false) return null;
     if (!gym.done) onNestedChange(["gym", "done"], true);
-    const saveResult = onSetSaved?.();
+    let confirmation;
     if (continuous) {
       savingRef.current = true;
-      Promise.resolve(saveResult).then((confirmed) => {
+      setLocalError("");
+      confirmation = Promise.resolve().then(() => onSetSaved?.()).then((confirmed) => {
         if (confirmed === true) {
           const nextDrafts = { ...draftsRef.current };
           delete nextDrafts[key];
           updateDrafts(nextDrafts);
+          return true;
         }
+        setLocalError("Der Satz wurde nicht bestätigt. Prüfe den Speicherstand.");
+        return false;
       }).catch((error) => {
         console.warn("Satz konnte nicht bestätigt werden:", error);
         setLocalError("Satz konnte nicht gespeichert werden. Die Eingaben bleiben als Entwurf erhalten.");
+        return false;
       }).finally(() => { savingRef.current = false; });
     } else {
+      onSetSaved?.();
       const nextDrafts = { ...draftsRef.current };
       delete nextDrafts[key];
       updateDrafts(nextDrafts);
@@ -211,10 +220,10 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     const open = (i) => i !== index && !isSetDone(sets[i]);
     const rest = sets.map((_, i) => i).filter(open);
     onRestStart?.(set.rest_seconds, { announce: !alreadyDone && rest.length > 0 });
-    if (!alreadyDone) void playVoice(rest.length ? "set-complete" : "workout-complete");
+    if (!alreadyDone && (!continuous || rest.length)) void playVoice(rest.length ? "set-complete" : "workout-complete");
     const nextIndex = group.idx.find(open) ?? rest.find((i) => i > index) ?? rest[0] ?? null;
-    setPicked(nextIndex);
-    return { nextIndex };
+    setPicked(continuous && nextIndex == null ? index : nextIndex);
+    return { nextIndex, confirmation, announceWorkout: !alreadyDone };
   }
 
   function startActiveSet() {
@@ -241,7 +250,9 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     }
     const result = saveSet();
     if (!result) return;
-    updateMovement(completedMovement(result, now));
+    if (result.nextIndex == null) {
+      finishAfterConfirmation(result);
+    } else updateMovement(completedMovement(result, now));
   };
 
   function completedMovement(result, now) {
@@ -254,22 +265,62 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function completeFromLogger(now) {
     const result = saveSet();
     if (!result) return;
-    const next = completedMovement(result, now);
+    const next = result.nextIndex == null ? activeMovement(set, index, false, catalog) : completedMovement(result, now);
     openHistoryOverlay(MOVEMENT_OVERLAY, next);
     setMovement(next);
+    if (result.nextIndex == null) finishAfterConfirmation(result);
+  }
+
+  function finishAfterConfirmation(result) {
+    void result.confirmation.then((confirmed) => {
+      if (!confirmed) return;
+      setPicked(null);
+      const state = window.history.state;
+      if (state?.overlay === MOVEMENT_OVERLAY && state.overlayData?.mode === "active" &&
+          state.overlayData.setIndex === index) {
+        if (result.announceWorkout) void playVoice("workout-complete");
+        updateMovement({ mode: "finished" });
+      }
+    });
   }
 
   function undo() {
     const step = undoStack.at(-1);
     if (!step || busy || savingRef.current) return false;
-    if (onActualsChange("gym", "sets", step.before, step.index, { action: "undo" }) === false) return false;
-    if (continuous) updateDrafts({ ...draftsRef.current, [step.key]: step.draft });
+    if (!continuous) {
+      if (onActualsChange("gym", "sets", step.before, step.index, { action: "undo" }) === false) return false;
+      stopVoice();
+      onRestCancel?.();
+      onSetSaved?.();
+      setUndoStack((u) => u.slice(0, -1));
+      setPicked(step.index);
+      return true;
+    }
+    if (!pendingUndoRef.current) {
+      if (onActualsChange("gym", "sets", step.before, step.index, { action: "undo" }) === false) return false;
+      updateDrafts({ ...draftsRef.current, [step.key]: step.draft });
+      pendingUndoRef.current = step;
+      setUndoPending(true);
+    }
     stopVoice();
     onRestCancel?.();
-    onSetSaved?.();
-    setUndoStack((u) => u.slice(0, -1));
-    setPicked(step.index);
-    return true;
+    savingRef.current = true;
+    setLocalError("");
+    return Promise.resolve().then(() => onSetSaved?.()).then((confirmed) => {
+      if (confirmed !== true) {
+        setLocalError("Rückgängig wurde nicht bestätigt. Prüfe den Speicherstand.");
+        return false;
+      }
+      pendingUndoRef.current = null;
+      setUndoPending(false);
+      setUndoStack((u) => u.slice(0, -1));
+      setPicked(step.index);
+      return true;
+    }).catch((error) => {
+      console.warn("Rückgängig konnte nicht bestätigt werden:", error);
+      setLocalError("Rückgängig konnte nicht gespeichert werden. Die Eingaben bleiben erhalten.");
+      return false;
+    }).finally(() => { savingRef.current = false; });
   }
 
   function updateMovement(next) {
@@ -289,10 +340,10 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     updateMovement(activeMovement(target, movement.nextIndex, true, catalog));
   }
 
-  function undoRest() {
+  async function undoRest() {
     if (movement?.mode !== "rest") return;
     const previous = undoStack.at(-1);
-    if (!previous || !undo()) return;
+    if (!previous || !await undo()) return;
     updateMovement({ ...activeMovement(sets[previous.index], previous.index, false, catalog),
       alreadyRecorded: isSetDone(previous.before) });
   }

@@ -9,11 +9,11 @@ vi.mock("../audio/voice.js", () => ({
   setVoiceMode: vi.fn(), unlockVoice: vi.fn(),
 }));
 
-function Harness({ sets, continuous = false, onRestStart = () => {}, onRestCancel = () => {}, onActiveSetChange = () => {} }) {
+function Harness({ sets, continuous = false, onSetSaved = () => Promise.resolve(true), onRestStart = () => {}, onRestCancel = () => {}, onActiveSetChange = () => {} }) {
   const [gym, setGym] = useState({ done: true, sets });
   const [restSince] = useState(() => Date.now());
   return <div className="App"><SetLogger gym={gym} date="2026-12-24" history={[]} continuous={continuous}
-    onSetSaved={() => Promise.resolve(true)}
+    onSetSaved={onSetSaved}
     restSince={restSince} restSeconds={20} restAnnouncements onRestStart={onRestStart} onRestCancel={onRestCancel} onActiveSetChange={onActiveSetChange}
     onNestedChange={() => {}} onActualsChange={(_, __, patch, index) => {
       setGym((previous) => ({ ...previous, sets: previous.sets.map((set, i) => i === index ? { ...set, ...patch } : set) }));
@@ -71,6 +71,33 @@ it("keeps the final workout prompt playing after closing the v2 completion view"
   fireEvent.click(within(dialog).getByRole("button", { name: "Fertig" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(Math.max(0, ...stopVoice.mock.invocationCallOrder)).toBeLessThan(playVoice.mock.invocationCallOrder[completion]);
+});
+
+it("announces workout completion only after a successful final save", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  let confirmSave;
+  const save = () => new Promise((resolve) => { confirmSave = resolve; });
+  render(<Harness sets={[set]} continuous onSetSaved={save} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Satz fertig" }));
+  await waitFor(() => expect(confirmSave).toBeTypeOf("function"));
+  expect(playVoice).not.toHaveBeenCalledWith("workout-complete");
+  await act(async () => confirmSave(true));
+  expect(await within(dialog).findByRole("heading", { name: "Einheit abgeschlossen" })).toBeInTheDocument();
+  expect(playVoice).toHaveBeenCalledWith("workout-complete");
+});
+
+it("does not announce workout completion when the final save is rejected", async () => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
+  render(<Harness sets={[set]} continuous onSetSaved={() => Promise.resolve(false)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Satz fertig" }));
+  expect(await within(dialog).findByText(/Der Satz wurde nicht bestätigt/)).toBeInTheDocument();
+  expect(playVoice).not.toHaveBeenCalledWith("workout-complete");
 });
 
 it("suppresses planned rest prompts while an active set is open", async () => {

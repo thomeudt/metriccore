@@ -68,7 +68,7 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
       draft && typeof draft === "object" && !Array.isArray(draft) &&
       Object.entries(draft).every(([key, value]) => ["reps", "load", "RIR"].includes(key) &&
         (value === "" || value == null || (typeof value === "number" && Number.isFinite(value))))));
-  if (!savedDraftsValid || stored.raw !== null && stored.raw !== undefined) return <div>
+  if (!savedDraftsValid || (stored.error && stored.raw != null)) return <div>
     <p className="notice is-error" role="alert">Der lokale Satzentwurf ist ungültig oder gehört nicht mehr zu dieser Einheit.
       Sichere ihn, bevor du ihn verwirfst.</p>
     {storageError && <p className="notice is-error" role="alert">{storageError}</p>}
