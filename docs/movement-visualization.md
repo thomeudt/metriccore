@@ -120,6 +120,8 @@ The v2 workout-complete prompt requires a confirmed save. The legacy logger
 omits that prompt because its asynchronous autosave has no confirmation.
 
 Rest cues use only `rest_seconds` from the uniquely matched planned v2 set.
+After completing a set, they are enabled only once its save is confirmed;
+the timer still measures from set completion and missed cues are not replayed.
 An unknown planned rest counts up without cues. In the full-screen rest view,
 “+30 s” shifts the cue times; starting another set or undoing cancels them.
 The ten-second cue requires at least 20 seconds of planned rest; there are no

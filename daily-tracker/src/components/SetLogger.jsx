@@ -36,6 +36,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const [drafts, setDrafts] = useState(initialDrafts);
   const draftsRef = useRef(initialDrafts);
   const savingRef = useRef(false);
+  const [savePending, setSavePending] = useState(false);
   const pendingUndoRef = useRef(null);
   const [undoPending, setUndoPending] = useState(false);
   const [localError, setLocalError] = useState("");
@@ -202,6 +203,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     let confirmation;
     if (continuous) {
       savingRef.current = true;
+      setSavePending(true);
       setLocalError("");
       confirmation = confirmSave().then((confirmed) => {
         if (confirmed === true) {
@@ -210,13 +212,15 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
           updateDrafts(nextDrafts);
           return true;
         }
+        onRestCancel?.();
         setLocalError("Der Satz wurde nicht bestätigt. Prüfe den Speicherstand.");
         return false;
       }).catch((error) => {
         console.warn("Satz konnte nicht bestätigt werden:", error);
+        onRestCancel?.();
         setLocalError("Satz konnte nicht gespeichert werden. Die Eingaben bleiben als Entwurf erhalten.");
         return false;
-      }).finally(() => { savingRef.current = false; });
+      }).finally(() => { savingRef.current = false; setSavePending(false); });
     } else {
       onSetSaved?.();
       const nextDrafts = { ...draftsRef.current };
@@ -320,6 +324,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     stopVoice();
     onRestCancel?.();
     savingRef.current = true;
+    setSavePending(true);
     setLocalError("");
     return confirmSave().then((confirmed) => {
       if (confirmed !== true) {
@@ -335,7 +340,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       console.warn("Rückgängig konnte nicht bestätigt werden:", error);
       setLocalError("Rückgängig konnte nicht gespeichert werden. Die Eingaben bleiben erhalten.");
       return false;
-    }).finally(() => { savingRef.current = false; });
+    }).finally(() => { savingRef.current = false; setSavePending(false); });
   }
 
   function updateMovement(next) {
@@ -379,7 +384,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       <div className="logger-progress">
         <div aria-hidden="true">{sets.map((s, i) => <i key={i} className={isSetDone(s) ? "is-done" : ""} />)}</div>
         <p><span>{doneCount} von {sets.length} Sätzen</span>{restSince && !isFinished ? <RestTimer key={restSince} since={restSince} plannedSeconds={restSeconds}
-          announcementsEnabled={restAnnouncements && firstOpen >= 0 && movement?.mode !== "active"} /> : null}</p>
+          announcementsEnabled={restAnnouncements && !busy && !savePending && !saveError && !localError &&
+            !undoPending && firstOpen >= 0 && movement?.mode !== "active"} /> : null}</p>
       </div>
 
       {isFinished ? (

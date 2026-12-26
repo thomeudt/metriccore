@@ -167,6 +167,44 @@ it("suppresses planned rest prompts while an active set is open", async () => {
   expect(active).toHaveBeenLastCalledWith(false);
 });
 
+it.each([
+  { confirmed: true, delay: 5000, expected: ["rest-ten-seconds", "next-set"] },
+  { confirmed: false, delay: 5000, expected: [] },
+  { reject: true, delay: 5000, expected: [] },
+  { confirmed: true, delay: 25000, expected: [] },
+])("only schedules future rest prompts after save confirmation ($confirmed, $reject, $delay ms)", async ({ confirmed, reject, delay, expected }) => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "", rest_seconds: 20 };
+  let resolveSave;
+  let rejectSave;
+  const warn = reject ? vi.spyOn(console, "warn").mockImplementation(() => {}) : null;
+  function Flow() {
+    const [gym, setGym] = useState({ done: true, sets: [set, { ...set }] });
+    const [rest, setRest] = useState(null);
+    return <div className="App"><SetLogger gym={gym} date="2026-12-24" history={[]} continuous
+      restSince={rest?.since} restSeconds={rest?.seconds} restAnnouncements={rest?.announce}
+      onRestStart={(seconds, { announce }) => setRest({ since: Date.now(), seconds, announce })}
+      onRestCancel={() => setRest((previous) => previous ? { ...previous, announce: false } : previous)}
+      onSetSaved={() => new Promise((resolve, rejectPromise) => { resolveSave = resolve; rejectSave = rejectPromise; })}
+      onNestedChange={() => {}} onActualsChange={(_, __, patch, index) => {
+        setGym((previous) => ({ ...previous, sets: previous.sets.map((item, i) => i === index ? { ...item, ...patch } : item) }));
+      }} /></div>;
+  }
+  render(<Flow />);
+  await import("../movement/RestSetView.jsx");
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+  expect(playVoice.mock.calls.map(([name]) => name)).not.toContain("rest-ten-seconds");
+  expect(playVoice.mock.calls.map(([name]) => name)).not.toContain("next-set");
+  await act(async () => reject ? rejectSave(new Error("save failed")) : resolveSave(confirmed));
+  playVoice.mockClear();
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+  const cues = playVoice.mock.calls.map(([name]) => name);
+  expect(cues).toEqual(expected);
+  warn?.mockRestore();
+});
+
 it("shifts full-screen v2 rest cues when the athlete adds thirty seconds", async () => {
   window.history.replaceState({ view: "form", depth: 0 }, "");
   const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "", rest_seconds: 20 };
