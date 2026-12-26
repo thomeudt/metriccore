@@ -222,8 +222,14 @@ paths:
                   type: string
                   format: date
                 session:
-                  type: object
-                  description: Actual session with provider_activity identity
+                  allOf:
+                    - $ref: '#/components/schemas/ActualSession'
+                    - type: object
+                      required:
+                        - provider_activity
+                      properties:
+                        provider_activity:
+                          type: object
       responses:
         '200':
           description: 'Day, revision and imported flag'
