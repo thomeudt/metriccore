@@ -198,15 +198,19 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
     onDirtyChange(dirty(daysRef.current));
   }
 
-  function discardLoggerDraft(sessionId) {
-    if (!sessionId || !loggerDrafts.current.has(sessionId)) return true;
-    if (!window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return false;
+  function removeLoggerDraft(sessionId) {
     const warning = writeSessionDraft(draftOwner, date, sessionId, null);
     if (warning) {
       setDraftWarning(warning);
       return false;
     }
     return true;
+  }
+
+  function discardLoggerDraft(sessionId) {
+    if (!sessionId || !loggerDrafts.current.has(sessionId)) return true;
+    if (!window.confirm("Der Satzlogger enthält ungespeicherte Eingaben. Verwerfen?")) return false;
+    return removeLoggerDraft(sessionId);
   }
 
   useEffect(() => {
@@ -1172,6 +1176,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                       (pickerDraft && picker?.kind === kind && picker.sessionId === session.session_id))}
                     onClick={() => {
                       if (window.confirm("Diese Einheit und ihre enthaltenen Angaben entfernen?")) {
+                        if (kind === "actuals" && !removeLoggerDraft(session.session_id)) return;
                         update(kind, (day) => { day.sessions.splice(index, 1); });
                       }
                     }}>
