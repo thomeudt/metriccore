@@ -111,7 +111,7 @@ function RideSection({ ride, onNestedChange, explicitValues = false }) {
           <span className="group-label">Anstrengung (RPE)</span>
           <div className="segmented is-ten">
             {RPE_OPTIONS.map((n) => (
-              <button key={n} type="button" aria-label={`RPE ${n}`} aria-pressed={Number(ride.RPE) === n} onClick={() => record(["ride", "RPE"], n)}>{n}</button>
+              <button key={n} type="button" className="segment" aria-label={`RPE ${n}`} aria-pressed={Number(ride.RPE) === n} onClick={() => record(["ride", "RPE"], n)}>{n}</button>
             ))}
           </div>
         </div>

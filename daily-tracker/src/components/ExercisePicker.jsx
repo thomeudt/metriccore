@@ -128,7 +128,7 @@ export default function ExercisePicker({ history, getJson, postJson, putJson, on
       {registry && query.trim() && !selected && choices.length > 0 && (
         <ul className="exercise-results" aria-label="Übungen">
           {choices.map((entry) => <li key={entry.key}>
-            <button type="button" onClick={() => choose(entry)}>
+            <button type="button" className="exercise-option" onClick={() => choose(entry)}>
               <span>{entry.label}</span><small>{entry.personal ? "Persönlich" : entry.names[1]}</small>
             </button>
           </li>)}

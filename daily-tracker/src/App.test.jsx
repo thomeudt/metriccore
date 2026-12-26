@@ -689,8 +689,8 @@ it("opens the experimental editor from the app and saves a synthetic session", a
   fireEvent.change(screen.getByLabelText("Datum für Sitzungstest"), { target: { value: "2026-03-10" } });
   tap("Experimentellen Sitzungseditor öffnen");
   const planSection = (await screen.findByRole("heading", { name: "Training", level: 2 })).closest("section");
-  await within(planSection).findByText("Keine Einheiten.");
-  fireEvent.click(within(planSection).getByRole("button", { name: "Rad" }));
+  fireEvent.click(await within(planSection).findByRole("button", { name: "Rad" }));
+  expect(within(planSection).queryByText("Keine Einheiten.")).not.toBeInTheDocument();
   fireEvent.click(within(planSection).getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(syntheticWrites).toHaveLength(1));
   expect(syntheticWrites[0]).toMatchObject({

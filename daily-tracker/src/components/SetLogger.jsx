@@ -31,10 +31,10 @@ prescription: { reps: set.planned_reps, load: set.planned_load, rir: isSetDone(s
   };
 }
 
-export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, restSeconds, restAnnouncements = false, onRestStart, onRestExtend, onRestCancel, onActiveSetChange, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, v2Suggestions = false, continuous = false, busy = false, saveError = "", draftWarning = "", initialDrafts = {}, onDraftsChange, historicalLoadCompatible = () => true, currentLoadCompatible = historicalLoadCompatible }) {
+export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, restSeconds, restAnnouncements = false, onRestStart, onRestExtend, onRestCancel, onActiveSetChange, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, v2Suggestions = false, continuous = false, busy = false, draftEditableWhileBusy = false, saveError = "", draftWarning = "", initialDrafts = {}, onDraftsChange, historicalLoadCompatible = () => true, currentLoadCompatible = historicalLoadCompatible }) {
   const sets = gym.sets;
   const firstOpen = sets.findIndex((s) => !isSetDone(s));
-  const [picked, setPicked] = useState(null);
+  const [picked, setPickedState] = useState(null);
   const [drafts, setDrafts] = useState(initialDrafts);
   const draftsRef = useRef(initialDrafts);
   const savingRef = useRef(false);
@@ -49,7 +49,10 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const movementTrigger = useRef(null);
   const activeTrigger = useRef(null);
   const completingRef = useRef(false);
-  const index = picked != null && picked < sets.length ? picked : Math.max(0, firstOpen);
+  const pickedIndex = picked == null ? -1 : picked.id != null
+    ? sets.findIndex((item) => item.set_id === picked.id) : picked.index;
+  const index = pickedIndex >= 0 && pickedIndex < sets.length ? pickedIndex : Math.max(0, firstOpen);
+  const setPicked = (next) => setPickedState(next == null ? null : { index: next, id: sets[next]?.set_id ?? null });
   const set = sets[index];
   const navigationRef = useRef({ sets, index, catalog });
   const draftChangeRef = useRef(onDraftChange);
@@ -91,7 +94,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         }
       } else if (event.state?.overlay === MOVEMENT_OVERLAY && continuous && data?.mode === "rest" &&
                  navigationRef.current.sets[data.nextIndex]) {
-        setPicked(data.nextIndex);
+        setPickedState({ index: data.nextIndex, id: navigationRef.current.sets[data.nextIndex]?.set_id ?? null });
         setMovement(data);
       } else if (event.state?.overlay === MOVEMENT_OVERLAY && continuous && data?.mode === "finished" &&
                  navigationRef.current.sets.every(isSetDone)) {
@@ -120,7 +123,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   }, []);
 
   // Alles erledigt und kein Satz zum Aendern ausgewaehlt
-  const isFinished = firstOpen < 0 && picked == null;
+  const isFinished = firstOpen < 0 && pickedIndex < 0;
 
   // Aufeinanderfolgende Saetze derselben Uebung bilden eine Zeile
   const groups = useMemo(() => {
@@ -165,12 +168,13 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     for (const key of ["exercise_id", "variant_id", "personal_exercise_id"]) {
       if (source[key] != null) copy[key] = source[key];
     }
-    if (onNestedChange(["gym", "sets"], [...sets.slice(0, at), copy, ...sets.slice(at)],
-      { op: "insert", index: at, set: copy }) === false) return false;
+    const inserted = onNestedChange(["gym", "sets"], [...sets.slice(0, at), copy, ...sets.slice(at)],
+      { op: "insert", index: at, set: copy, sourceSetId: source.set_id ?? null });
+    if (inserted === false) return false;
     // Die Positionen dahinter verschieben sich
     updateDrafts({});
     setUndoStack([]);
-    setPicked(at);
+    setPickedState({ index: at, id: typeof inserted === "string" ? inserted : null });
     return true;
   }
 
@@ -307,17 +311,22 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function undo() {
     const step = undoStack.at(-1);
     if (!step || busy || savingRef.current) return false;
+    const stepIndex = typeof step.key === "string" ? sets.findIndex((item) => item.set_id === step.key) : step.index;
+    if (stepIndex < 0) {
+      setLocalError("Der Satz wurde geändert und kann nicht zurückgenommen werden.");
+      return false;
+    }
     if (!continuous) {
-      if (onActualsChange("gym", "sets", step.before, step.index, { action: "undo" }) === false) return false;
+      if (onActualsChange("gym", "sets", step.before, stepIndex, { action: "undo" }) === false) return false;
       stopVoice();
       onRestCancel?.();
       onSetSaved?.();
       setUndoStack((u) => u.slice(0, -1));
-      setPicked(step.index);
+      setPicked(stepIndex);
       return true;
     }
     if (!pendingUndoRef.current) {
-      if (onActualsChange("gym", "sets", step.before, step.index, { action: "undo" }) === false) return false;
+      if (onActualsChange("gym", "sets", step.before, stepIndex, { action: "undo" }) === false) return false;
       updateDrafts({ ...draftsRef.current, [step.key]: step.draft });
       pendingUndoRef.current = step;
       setUndoPending(true);
@@ -335,7 +344,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       pendingUndoRef.current = null;
       setUndoPending(false);
       setUndoStack((u) => u.slice(0, -1));
-      setPicked(step.index);
+      setPicked(stepIndex);
       return true;
     }).catch((error) => {
       console.warn("Rückgängig konnte nicht bestätigt werden:", error);
@@ -417,7 +426,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
             {last ? <><br />{fmtShortDate(last.date)} {describeSets(last.sets)}</> : null}
           </p>
           <button ref={activeTrigger} type="button" className="secondary active-start" onClick={startActiveSet}>Satz beginnen</button>
-          <SetInputFields draft={draft} onChange={change} disabled={busy} />
+          <SetInputFields draft={draft} onChange={change} disabled={busy && !draftEditableWhileBusy} />
         </div>
       )}
 
