@@ -20,6 +20,12 @@ describe("API security regression tests", () => {
       INSERT INTO actuals (date, data, user_id) VALUES
         ('2025-01-01', '{"date":"2025-01-01","marker":"original"}', 'owner'),
         ('2025-01-01', '{"date":"2025-01-01","marker":"original"}', 'former-owner');
+      CREATE TABLE session_v2_days (
+        user_id TEXT NOT NULL, kind TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL,
+        revision INTEGER NOT NULL, PRIMARY KEY (user_id, kind, date)
+      );
+      INSERT INTO session_v2_days VALUES
+        ('startup-owner', 'actual', '2026-03-01', '{"version":"DAILY_ACTUALS v2","date":"2026-03-01","sessions":[]}', 1);
     `);
 
     jest.doMock("../db/connection", () => db);
@@ -47,6 +53,20 @@ describe("API security regression tests", () => {
 
   afterAll(async () => {
     await promisify(db.close.bind(db))();
+  });
+
+  test("installs v2 write guards before the first legacy request", async () => {
+    await request(app).get("/api/session-policy").set("X-Test-User", "startup-owner").expect(200);
+    const run = promisify(db.run.bind(db));
+    await expect(run("INSERT INTO actuals (user_id, date, data) VALUES (?, ?, ?)",
+      ["startup-owner", "2026-03-01", "{}"])).rejects.toThrow("SESSION_V2_UPGRADE_REQUIRED");
+    await run("UPDATE session_v2_legacy_write_gate SET blocked = 1 WHERE id = 1");
+    try {
+      await expect(run("INSERT INTO actuals (user_id, date, data) VALUES (?, ?, ?)",
+        ["startup-owner", "2026-03-02", "{}"])).rejects.toThrow("SESSION_V2_LEGACY_WRITES_BLOCKED");
+    } finally {
+      await run("UPDATE session_v2_legacy_write_gate SET blocked = 0 WHERE id = 1");
+    }
   });
 
   test("rejects new legacy actuals on or after the configured cutover", async () => {
@@ -243,7 +263,6 @@ describe("API security regression tests", () => {
   test("legacy actuals and aggregates reject v2 dates without affecting other users or ranges", async () => {
     const { run } = require("../services/dailyPlanStore");
     const v2 = require("../services/sessionV2Store");
-    await run(db, "CREATE TABLE daily_plans (user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
     await v2.initialize(db);
     const user = "v2-guard-owner", date = "2026-03-10";
     await v2.save(db, user, "actual", { version: "DAILY_ACTUALS v2", date, sessions: [] }, 0);
@@ -396,6 +415,30 @@ describe("API security regression tests", () => {
     expect(response.body.items).toHaveLength(1);
     expect(response.body.items[0].data).toMatchObject({ date, sleep_h: 8, ride: { RPE: 5 } });
     expect(response.body.items[0].revision).toBe(revision);
+  });
+
+  test("rejects malformed new sets and keeps historical malformed sets readable", async () => {
+    const user = "invalid-set-owner", date = "2026-04-11";
+    for (const invalid of [null, [], 1, "set"]) {
+      await request(app).post("/api/actuals").set("X-Test-User", user)
+        .send({ date, gym: { sets: [invalid] } }).expect(400);
+      await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+        .set("If-Match", '"0"').send({ changes: { gym: { sets: [invalid] } }, append: true }).expect(400);
+    }
+    const saved = await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+      .set("If-Match", '"0"').send({ changes: { gym: { sets: [{ reps: 8, load: 10 }] } }, append: true }).expect(200);
+    await request(app).get(`/api/actuals/${saved.body.id}`).set("X-Test-User", user).expect(200)
+      .expect(({ body }) => expect(body.item.data.gym.volume_kg).toBe(80));
+    const run = promisify(db.run.bind(db));
+    await run("UPDATE actuals SET data = ? WHERE id = ?", [JSON.stringify({ date, gym: { sets: [null] } }), saved.body.id]);
+    const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await request(app).get(`/api/actuals/${saved.body.id}`).set("X-Test-User", user).expect(200)
+        .expect(({ body }) => expect(body.item.data.gym).toEqual({ sets: [null], volume_kg: null }));
+      expect(warning).toHaveBeenCalledWith("Ungueltige Gym-Saetze, actuals.id:", saved.body.id);
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   test("preserves ambiguous legacy records and allows explicit ID edits", async () => {

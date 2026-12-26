@@ -6,6 +6,7 @@ const { assertPatchArraysPreserved } = require("./retainedFields");
 const { assertNewDayFormat, assertLegacyCutoverWrite } = require("./sessionCutover");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const validSetElements = (sets) => sets.every(isObject);
 const forbidden = new Set(["__proto__", "prototype", "constructor"]);
 
 function failure(status, message) {
@@ -71,6 +72,9 @@ async function patchDay(db, userId, date, changes, append, expected) {
   if (typeof append !== "boolean") throw failure(400, "Invalid append flag.");
   if (append && (!isObject(changes.gym) || !Array.isArray(changes.gym.sets))) {
     throw failure(400, "Gym sets are required for append.");
+  }
+  if (append && !validSetElements(changes.gym.sets)) {
+    throw failure(400, "Gym sets must be objects.");
   }
 
   return transaction(db, async (conn) => {
@@ -190,4 +194,4 @@ async function updateSets(db, userId, id, expected, operations) {
   });
 }
 
-module.exports = { patchDay, updateSets, version };
+module.exports = { patchDay, updateSets, validSetElements, version };

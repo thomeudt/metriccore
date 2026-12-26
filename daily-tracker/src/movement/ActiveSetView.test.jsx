@@ -76,6 +76,21 @@ it("keeps approved animations off for reduced motion until explicitly enabled", 
   vi.unstubAllGlobals();
 });
 
+it("does not start phase playback or announcements for Nordic curls", () => {
+  vi.clearAllMocks();
+  getVoiceMode.mockReturnValue("tempo");
+  const frames = vi.spyOn(window, "requestAnimationFrame");
+  const { unmount } = render(<ActiveSetView id="nordic-hamstring-curl" name="Nordic Curl" tempo="3010"
+    prescription={{}} startImmediately onClose={() => {}} onComplete={() => {}} canComplete />);
+  expect(frames).not.toHaveBeenCalled();
+  expect(playVoice).not.toHaveBeenCalled();
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Satz fertig" })).toBeInTheDocument();
+  unmount();
+  getVoiceMode.mockReturnValue("off");
+  vi.restoreAllMocks();
+});
+
 it("announces one-second tempo phases beyond the first two repetitions", () => {
   getVoiceMode.mockReturnValue("tempo");
   const now = vi.spyOn(performance, "now").mockReturnValue(0);

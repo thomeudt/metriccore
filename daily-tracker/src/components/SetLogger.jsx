@@ -21,8 +21,10 @@ function firstNumber(text) {
 
 function activeMovement(set, index, startImmediately, catalog) {
   const approved = movementFor(set, catalog, false);
+  const matched = approved ?? movementFor(set, catalog, true);
   return {
-    mode: "active", id: approved?.id ?? null, name: set.exercise, tempo: set.tempo, setIndex: index, startImmediately,
+    mode: "active", id: approved?.id ?? (matched?.guidedTempo === false ? matched.id : null),
+    name: set.exercise, tempo: set.tempo, setIndex: index, startImmediately,
     alreadyRecorded: isSetDone(set),
 prescription: { reps: set.planned_reps, load: set.planned_load, rir: isSetDone(set) ? set.RIR : set.planned_rir ?? set.RIR,
       rest: set.rest_seconds == null ? null : `${set.rest_seconds} s` }

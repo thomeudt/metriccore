@@ -43,6 +43,20 @@ it("carries a v1 plan tempo through the set logger into the active set", async (
   expect(plan.gym.targets[0].tempo).toBe("Tempo 3/0/1 kontrolliert");
 });
 
+it.each([
+  open("Nordic Curl"),
+  { ...open("Recorded name"), exercise_id: "nordic-hamstring-curl" },
+])("keeps Nordic set entry available without animation or guided tempo", async (set) => {
+  render(<Harness onState={record} sets={[set]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText(/Keine geführte Tempoanleitung/)).toBeInTheDocument();
+  expect(within(dialog).queryByRole("progressbar")).not.toBeInTheDocument();
+  expect(within(dialog).queryByRole("button", { name: "Animation anzeigen" })).not.toBeInTheDocument();
+  expect(within(dialog).queryByRole("button", { name: "Starten" })).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "Satz fertig" })).toBeInTheDocument();
+});
+
 it("schlaegt Planwerte vor, uebernimmt den vorherigen Satz und nimmt Saetze zurueck", () => {
   render(<Harness onState={record} sets={[open("Beinpresse", "148.5kg"), open("Beinpresse", "148.5kg"), open("Rudern")]} />);
   expect(screen.getByLabelText("Gewicht")).toHaveValue(148.5);

@@ -111,6 +111,23 @@ describe("per-user planner API", () => {
       .set("X-Test-User", "alice").expect(200).expect(({ body }) => expect(body.items).toEqual([event]));
   });
 
+  test.each(["prepared", "inflight", "uncertain"])("blocks scheduled writes for %s v2 operations", async (state) => {
+    const run = promisify(db.run.bind(db));
+    await run("CREATE TABLE session_v2_workout_sync (user_id TEXT, state TEXT, uid TEXT, event_id INTEGER)");
+    await run("INSERT INTO session_v2_workout_sync VALUES (?, ?, ?, ?)", ["alice", state, "pending", 45]);
+    const event = { uid: "pending", date: "2026-12-24", workout_id: "wk", event_id: 46 };
+    await request(app).put("/api/planner/scheduled-workouts/pending").set("X-Test-User", "alice")
+      .send(event).expect(409);
+    await request(app).put("/api/planner/scheduled-workouts/other").set("X-Test-User", "alice")
+      .send({ ...event, uid: "other", event_id: 45 }).expect(409);
+    await request(app).delete("/api/planner/scheduled-workouts/45").set("X-Test-User", "alice").expect(409);
+    await request(app).put("/api/planner/scheduled-workouts/pending").set("X-Test-User", "bob")
+      .send(event).expect(200);
+    await run("UPDATE session_v2_workout_sync SET state = 'completed'");
+    await request(app).put("/api/planner/scheduled-workouts/pending").set("X-Test-User", "alice")
+      .send(event).expect(200);
+  });
+
   test("rejects malformed ids, dates, and write bodies", async () => {
     await request(app).put("/api/planner/ftp").set("X-Test-User", "alice")
       .send({ reference_ftp: 0, working_ftp: 200 }).expect(400);

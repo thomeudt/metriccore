@@ -44,6 +44,8 @@ afterEach(async () => {
 const get = (path, user = "one") => api.get(`/api/v2/sessions${path}`).set("X-Test-User", user);
 const put = (path, body, rev = "0") => api.put(`/api/v2/sessions${path}`)
   .set("X-Test-User", "one").set("If-Match", rev).send(body);
+const uploaded = (id) => async (_url, options) =>
+  ({ ok: true, json: async () => ({ id, uid: JSON.parse(options.body).uid }) });
 
 test("persists the installation default even when legacy data is later removed", async () => {
   const { getPolicy } = require("../services/sessionCutover");
@@ -197,7 +199,7 @@ test("synchronizes two cycling sessions with distinct event identities and revis
   fetchImpl.mockImplementation(async (url, options) => {
     const body = JSON.parse(options.body);
     calls.push({ url, body });
-    return { ok: true, json: async () => ({ id: calls.length + 100 }) };
+    return { ok: true, json: async () => ({ id: calls.length + 100, uid: body.uid }) };
   });
   const sync = (id, rev, body = { confirmed: true }) => api
     .post(`/api/v2/sessions/plans/${date}/sessions/${id}/workout-sync`)
@@ -222,6 +224,47 @@ test("synchronizes two cycling sessions with distinct event identities and revis
   expect(second.day.sessions.map((session) => session.workout_link.event_id)).toEqual([101, 102]);
   expect(calls.every(({ body }) => body.file_contents === "<workout/>")).toBe(true);
 });
+
+test.each(["different UID", "missing UID", "mismatched read", "missing read UID", "failed verification"])(
+  "verifies a successful upload before linking when the provider returns %s", async (scenario) => {
+    const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
+    await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+    const saved = (await put(`/plans/${date}`, day).expect(200)).body;
+    const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
+      String(saved.revision)).expect(200)).body;
+    let uid;
+    fetchImpl.mockImplementationOnce(async (_url, options) => {
+      uid = JSON.parse(options.body).uid;
+      return { ok: true, json: async () => scenario === "different UID" ? { id: 25, uid: "other" } : { id: 25 } };
+    });
+    if (scenario === "missing UID") {
+      fetchImpl.mockImplementationOnce(async () => ({ ok: true, json: async () => ({ id: 25, uid }) }));
+    } else if (scenario === "mismatched read") {
+      fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 26, uid: "other" }) });
+    } else if (scenario === "missing read UID") {
+      fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+    } else if (scenario === "failed verification") {
+      fetchImpl.mockRejectedValueOnce(new Error("synthetic read failure"));
+    }
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const path = `/plans/${date}/sessions/ride/workout-sync`;
+      const response = await api.post(`/api/v2/sessions${path}`).set("X-Test-User", "one")
+        .set("If-Match", String(linked.revision)).send({ confirmed: true })
+        .expect(scenario === "missing UID" ? 200 : 502);
+      if (scenario === "missing UID") {
+        expect(response.body.day.sessions[0].workout_link).toMatchObject({ uid, event_id: 25 });
+      } else {
+        expect((await get(path).expect(200)).body.operation.state).toBe("uncertain");
+        expect((await get(`/plans/${date}`).expect(200)).body.day.sessions[0].workout_link).toEqual({ workout_id: "wk" });
+        expect(await all(db, "SELECT * FROM planner_scheduled_workouts WHERE user_id = ?", ["one"])).toEqual([]);
+      }
+      expect(fetchImpl).toHaveBeenCalledTimes(scenario === "different UID" ? 1 : 2);
+    } finally {
+      log.mockRestore();
+    }
+  },
+);
 
 test("blocks uncertain retries and only reconciles the exact verified event", async () => {
   const day = { ...plan, sessions: [{ session_id: "ride", sport: "cycling", exercises: [] }] };
@@ -280,6 +323,9 @@ test("serializes concurrent uploads and verifies an existing event before updati
   await begun;
   const pending = (await get(path).expect(200)).body.operation;
   expect(pending.state).toBe("inflight");
+  await expect(saveScheduledWorkout(db, "one", {
+    uid: pending.uid, date, workout_id: "wk", event_id: 25,
+  })).rejects.toMatchObject({ status: 409 });
   await api.post(`/api/v2/sessions${path}/cancel-prepared`).set("X-Test-User", "one")
     .send({ operation_id: pending.operation_id, confirmed: true }).expect(409);
   await api.post(`/api/v2/sessions${path}/release`).set("X-Test-User", "one")
@@ -288,7 +334,7 @@ test("serializes concurrent uploads and verifies an existing event before updati
   await post(linked.revision).expect(409);
   await put(`/plans/${date}`, linked.day, String(linked.revision)).expect(409);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
-  release({ ok: true, json: async () => ({ id: 25 }) });
+  release({ ok: true, json: async () => ({ id: 25, uid: pending.uid }) });
   const first = await firstRequest;
   expect(first.status).toBe(200);
   const uid = first.body.day.sessions[0].workout_link.uid;
@@ -298,7 +344,7 @@ test("serializes concurrent uploads and verifies an existing event before updati
   expect(fetchImpl).toHaveBeenCalledTimes(2);
   expect((await get(path).expect(200)).body.operation.state).toBe("failed");
   fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid }) })
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+    .mockImplementationOnce(uploaded(25));
   const retry = await post(first.body.revision).expect(200);
   expect(retry.body.day.sessions[0].workout_link).toMatchObject({ uid, event_id: 25 });
   expect(JSON.parse(fetchImpl.mock.calls[3][1].body).uid).toBe(uid);
@@ -330,7 +376,7 @@ test("manually releases an interrupted upload only with explicit risk acknowledg
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect((await get(`/plans/${date}`).expect(200)).body).toEqual(linked);
     expect((await get(`/plans/${date}/sessions/ride/workout-sync`).expect(200)).body.operation.state).toBe("released");
-    fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+    fetchImpl.mockImplementationOnce(uploaded(25));
     await send().expect(200);
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body).uid).toBe(operation.uid);
   } finally {
@@ -345,7 +391,7 @@ test.each(["upload", "delete"])("cancels a prepared %s atomically before a provi
   const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
     String(saved.revision)).expect(200)).body;
   const path = `/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`;
-  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  fetchImpl.mockImplementationOnce(uploaded(25));
   const synced = (await api.post(path).set("X-Test-User", "one").set("If-Match", String(linked.revision))
     .send({ confirmed: true }).expect(200)).body;
   const uid = synced.day.sessions[0].workout_link.uid;
@@ -382,7 +428,7 @@ test("deletes only the reviewed event after approval, preserving the local worko
   const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
     String(saved.revision)).expect(200)).body;
   const path = `/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`;
-  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  fetchImpl.mockImplementationOnce(uploaded(25));
   const synced = (await api.post(path).set("X-Test-User", "one").set("If-Match", String(linked.revision))
     .send({ confirmed: true }).expect(200)).body;
   const uid = synced.day.sessions[0].workout_link.uid;
@@ -416,7 +462,7 @@ test("blocks a repeated delete after an uncertain result until provider absence 
   const linked = (await put(`/plans/${date}/sessions/ride/workout-link`, { link: { workout_id: "wk" } },
     String(saved.revision)).expect(200)).body;
   const path = `/api/v2/sessions/plans/${date}/sessions/ride/workout-sync`;
-  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  fetchImpl.mockImplementationOnce(uploaded(25));
   const synced = (await api.post(path).set("X-Test-User", "one").set("If-Match", String(linked.revision))
     .send({ confirmed: true }).expect(200)).body;
   const uid = synced.day.sessions[0].workout_link.uid;
@@ -482,7 +528,7 @@ test("moves a plan locally and changes its external event only after separate ap
     String(saved.revision)).expect(200)).body;
   const send = (target, rev) => api.post(`/api/v2/sessions/plans/${target}/sessions/ride/workout-sync`)
     .set("X-Test-User", "one").set("If-Match", String(rev)).send({ confirmed: true });
-  fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+  fetchImpl.mockImplementationOnce(uploaded(25));
   const synced = (await send(date, linked.revision).expect(200)).body;
   const uid = synced.day.sessions[0].workout_link.uid;
   const destination = "2026-12-26";
@@ -494,7 +540,7 @@ test("moves a plan locally and changes its external event only after separate ap
   expect(fetchImpl).toHaveBeenCalledTimes(1);
   expect(preview.affectedLinks[0].scheduled_event).toMatchObject({ date, event_id: 25 });
   fetchImpl.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25, uid }) })
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 25 }) });
+    .mockImplementationOnce(uploaded(25));
   await send(destination, moved.revision).expect(200);
   expect(JSON.parse(fetchImpl.mock.calls[2][1].body)).toMatchObject({
     uid, start_date_local: `${destination}T08:00:00`,

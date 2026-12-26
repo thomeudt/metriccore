@@ -162,7 +162,10 @@ test("serializes competing writes and imports across SQLite connections", async 
   try {
     await run(first, "CREATE TABLE daily_plans (user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
     await run(first, "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
+    await legacyPlans.transaction(first, require("../services/sessionCutover").initializePolicy);
     await store.initialize(first);
+    await run(first, "INSERT INTO daily_plans (user_id, date, data) VALUES (?, ?, ?)",
+      ["legacy-fixture", "2026-01-01", "{}"]);
     const results = await Promise.allSettled([
       store.save(first, "one", "plan", plan, 0),
       run(second, "INSERT INTO daily_plans (user_id, date, data) VALUES (?, ?, ?)", ["one", plan.date, "{}"]),
