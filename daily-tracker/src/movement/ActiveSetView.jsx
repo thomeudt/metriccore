@@ -4,21 +4,43 @@ import MovementFigure from "./MovementFigure.jsx";
 import { parseTempo } from "./tempo.js";
 import { useTempoPlayback } from "./useTempoPlayback.js";
 import { useScreenWakeLock } from "./useScreenWakeLock.js";
+import SetInputFields from "../components/SetInputFields.jsx";
+import { getVoiceMode, playVoice, setVoiceMode, stopVoice, unlockVoice } from "../audio/voice.js";
 
 const PREPARATION_MS = 3000;
 const display = (value) => value == null || value === "" || value === "N/A" ? "Nicht angegeben" : String(value);
 
-export default function ActiveSetView({ id, name, tempo: inputTempo, prescription, startImmediately, alreadyRecorded, onClose, onComplete, canComplete }) {
+export default function ActiveSetView({ id, name, tempo: inputTempo, prescription, startImmediately, alreadyRecorded, draft, onDraftChange, busy, saveError, draftWarning, onClose, onComplete, canComplete }) {
   const exercise = exercises.find((item) => item.id === id && item.review.status === "approved");
   const tempo = useMemo(() => parseTempo(inputTempo), [inputTempo]);
-  const playback = useTempoPlayback(tempo, { autoplay: startImmediately, preparationMs: PREPARATION_MS });
+  const [voiceMode, changeVoiceMode] = useState(getVoiceMode);
+  const playback = useTempoPlayback(tempo, {
+    autoplay: startImmediately, preparationMs: PREPARATION_MS,
+    onProgress: (from, current) => {
+      if (voiceMode !== "off" && from < -1200 && current >= -1200) {
+        void playVoice("set-start", performance.now() - (current + 1200));
+      }
+    },
+    onEvents: (events, current) => {
+      if (voiceMode !== "tempo") return;
+      for (const event of events) {
+        if (event.type !== "phase-transition" || event.repetition > 2 || event.atMs === 0) continue;
+        const name = event.phase === "target" || event.phase === "start" ? "hold" :
+          exercise?.voiceCues === "lift" ? event.phase : null;
+        if (name) void playVoice(name, performance.now() - (current - event.atMs));
+      }
+    },
+  });
   const [showAnimation, setShowAnimation] = useState(() => !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   const closeRef = useRef(null);
   useScreenWakeLock(playback.playing);
   useEffect(() => { closeRef.current?.focus(); }, []);
 
   const progress = playback.preparing ? 1 + playback.elapsed / PREPARATION_MS : playback.phaseProgress;
-  const phaseLabel = playback.preparing ? "Vorbereitung" : playback.phaseLabel;
+  const label = exercise?.voiceCues === "lift"
+    ? ({ concentric: "Heben", eccentric: "Absenken" }[playback.phase] ?? playback.phaseLabel)
+    : playback.phaseLabel;
+  const phaseLabel = playback.preparing ? "Vorbereitung" : label;
   return (
     <div className="active-set">
       <header className="movement-header">
@@ -26,16 +48,29 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
         <button ref={closeRef} type="button" className="secondary" onClick={onClose}>Zurück zum Satz</button>
       </header>
       <p id="movement-description" className="quiet">Tempoanleitung · Wiederholungen manuell erfassen</p>
+      {saveError && <p className="notice is-error" role="alert">{saveError}</p>}
+      {draftWarning && <p className="notice is-error" role="alert">{draftWarning}</p>}
+      <label className="field">Ansagen
+        <select value={voiceMode} onChange={(event) => {
+          changeVoiceMode(event.target.value);
+          setVoiceMode(event.target.value);
+        }}>
+          <option value="off">Aus</option>
+          <option value="sets">Satz und Pause</option>
+          <option value="tempo">Mit Tempo</option>
+        </select>
+      </label>
       <div className={`active-set-main${exercise && showAnimation ? " has-figure" : ""}`}>
         {exercise && showAnimation ? (
           <div className="movement-figure"><MovementFigure exercise={exercise} position={playback.preparing ? 0 : playback.position} /></div>
         ) : null}
         <div className="active-phase">
           <span>{playback.preparing ? "Vorbereitung" : "Aktuelle Phase"}</span>
-          <strong>{playback.preparing ? playback.preparationSeconds : playback.phaseLabel}</strong>
+          <strong>{playback.preparing ? playback.preparationSeconds : label}</strong>
           <progress aria-label={`Fortschritt: ${phaseLabel}`} value={progress} max="1" />
           {!playback.preparing && playback.holdDurationMs > 0 && <span>Halten: {playback.holdDurationMs / 1000} s</span>}
         </div>
+        {draft && <SetInputFields draft={draft} onChange={onDraftChange} disabled={busy} />}
         {exercise && <button type="button" className="text-button" onClick={() => setShowAnimation((value) => !value)}>
           {showAnimation ? "Animation ausblenden" : "Animation anzeigen"}
         </button>}
@@ -49,12 +84,21 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
         </dl>
       </div>
       <div className="active-actions">
-        <button type="button" className="secondary" onClick={playback.playing ? playback.pause : playback.play}>
+        <button type="button" className="secondary" onClick={() => {
+          if (playback.playing) {
+            playback.pause();
+            stopVoice();
+          } else {
+            unlockVoice();
+            if (playback.elapsed === -PREPARATION_MS) void playVoice("ready");
+            playback.play();
+          }
+        }}>
           {playback.playing ? "Pause" : playback.elapsed === -PREPARATION_MS ? "Starten" : "Fortsetzen"}
         </button>
         <button type="button" className="secondary" onClick={onClose}>Anleitung stoppen</button>
         <button type="button" className="gym-action" onClick={onComplete} disabled={!canComplete}>Satz fertig</button>
-        {!canComplete && <span>Zum Erfassen der Werte zurück zum Satz.</span>}
+        {!canComplete && <span>{busy ? "Speichern läuft …" : draft ? "Wiederholungen und Gewicht eingeben." : "Zum Erfassen der Werte zurück zum Satz."}</span>}
       </div>
     </div>
   );
