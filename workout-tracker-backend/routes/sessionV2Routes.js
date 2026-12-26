@@ -90,7 +90,7 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
         const rows = await legacyPlans.all(conn, `SELECT 1 FROM ${table} WHERE user_id = ? AND date = ? LIMIT 1`,
           [res.locals.userId, req.params.date]);
         if (rows.length) {
-          const error = new Error("A legacy day exists; explicit conversion is required.");
+          const error = new Error("This day is stored in v1 and cannot be accessed as v2.");
           error.status = 409;
           throw error;
         }

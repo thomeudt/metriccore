@@ -3,8 +3,12 @@ const os = require("node:os");
 const path = require("node:path");
 const sqlite3 = require("sqlite3");
 const { promisify } = require("node:util");
-const { saveFtp } = require("../services/plannerStore");
+const { saveFtp, saveWorkout, getWorkout } = require("../services/plannerStore");
 const sessions = require("../services/sessionV2Store");
+const registry = require("../services/exerciseRegistry");
+const identity = require("../services/identityStore");
+const integrations = require("../services/integrationConfigStore");
+const { run } = require("../services/dailyPlanStore");
 
 function snapshot(db, destination) {
   return new Promise((resolve, reject) => {
@@ -118,6 +122,96 @@ test("restores v2 identities, idempotency and legacy write guards from a WAL bac
     if (restoredDb) await promisify(restoredDb.close.bind(restoredDb))();
     await promisify(db.close.bind(db))();
     for (const file of [source, `${source}-wal`, `${source}-shm`, backup, restored, `${restored}-wal`, `${restored}-shm`]) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    fs.rmdirSync(dir);
+  }
+});
+
+test("restores coordinated v2 records, identities, encrypted credentials and uploads", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "metriccore-complete-restore-"));
+  const source = path.join(dir, "source.db");
+  const backup = path.join(dir, "backup.db");
+  const restored = path.join(dir, "restored.db");
+  const upload = path.join(dir, "photo.png");
+  const savedUpload = path.join(dir, "photo.backup.png");
+  const restoredUpload = path.join(dir, "photo.restored.png");
+  const db = new sqlite3.Database(source);
+  const key = Buffer.alloc(32, 7);
+  const date = "2090-02-01";
+  let restoredDb;
+  try {
+    await run(db, "PRAGMA journal_mode = WAL");
+    await run(db, "PRAGMA wal_autocheckpoint = 0");
+    await run(db, "CREATE TABLE daily_plans (user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
+    await run(db, "CREATE TABLE actuals (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL)");
+    await run(db, "CREATE TABLE photos (user_id TEXT NOT NULL, path TEXT NOT NULL)");
+    await sessions.initialize(db);
+    await registry.initialize(db);
+    await identity.ensureIdentitySchema(db);
+    await integrations.ensureIntegrationSchema(db);
+    await run(db, "INSERT INTO users (user_id) VALUES (?)", ["one"]);
+    await run(db, "INSERT INTO external_identities (issuer, subject, user_id) VALUES (?, ?, ?)",
+      ["https://synthetic.example", "subject", "one"]);
+    await run(db, "INSERT INTO user_integrations (user_id, provider, athlete_id, encrypted_api_key) VALUES (?, ?, ?, ?)",
+      ["one", "intervals.icu", "athlete", integrations.encryptApiKey("test-key", "one", key)]);
+    await run(db, "INSERT INTO photos (user_id, path) VALUES (?, ?)", ["one", "photo.png"]);
+    fs.writeFileSync(upload, "synthetic-image");
+    const personal = await registry.createPersonal(db, "one", { name: "Synthetic movement" });
+    await saveWorkout(db, "one", "wk", { name: "Synthetic ride" }, "<workout/>");
+    const plan = { version: "DAY_PLAN v2", date, status: "planned", sessions: [
+      { session_id: "strength", sport: "strength", exercises: [] },
+      { session_id: "ride", sport: "cycling", exercises: [] },
+    ] };
+    const saved = await sessions.save(db, "one", "plan", plan, 0);
+    const linked = await sessions.setWorkoutLink(db, "one", date, "ride", { workout_id: "wk" }, saved.revision);
+    const activity = { session_id: "actual", sport: "strength", planned_session_id: "strength",
+      provider_activity: { provider: "intervals", account_id: "athlete", external_id: "event" },
+      sets: [{ set_id: "set", recorded_name: "Synthetic movement", personal_exercise_id: personal.id }] };
+    await sessions.importActivity(db, "one", date, activity);
+    const operation = await sessions.beginWorkoutSync(db, "one", date, "ride", linked.revision, "athlete", "WORKOUT");
+    await sessions.markWorkoutSyncSending(db, "one", "ride", operation.operation_id);
+    await sessions.markWorkoutSyncUncertain(db, "one", "ride", operation.operation_id);
+    const legacy = JSON.stringify({ notes: "Synthetic comment", gym: { done: true, sets: [
+      { exercise: "Synthetic movement", reps: 5, load: 40 },
+    ] } });
+    await run(db, "INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["one", "2090-01-31", legacy]);
+    await run(db, "INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["two", "2090-01-31", '{"sleep_h":8}']);
+
+    await snapshot(db, backup);
+    fs.copyFileSync(upload, savedUpload);
+    await run(db, "DELETE FROM external_identities WHERE user_id = ?", ["one"]);
+    fs.writeFileSync(upload, "after-snapshot");
+    fs.copyFileSync(backup, restored);
+    fs.copyFileSync(savedUpload, restoredUpload);
+    restoredDb = new sqlite3.Database(restored);
+    const all = promisify(restoredDb.all.bind(restoredDb));
+    expect(await all("PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }]);
+    expect(await all("PRAGMA foreign_key_check")).toEqual([]);
+    expect(await identity.findUserByIdentity(restoredDb, "https://synthetic.example", "subject"))
+      .toEqual({ userId: "one" });
+    const [credential] = await all("SELECT encrypted_api_key FROM user_integrations WHERE user_id = 'one'");
+    expect(integrations.decryptApiKey(credential.encrypted_api_key, "one", key)).toBe("test-key");
+    expect(() => integrations.decryptApiKey(credential.encrypted_api_key, "one", Buffer.alloc(32, 8))).toThrow();
+    expect((await registry.listPersonal(restoredDb, "one"))[0].id).toBe(personal.id);
+    expect(await all("SELECT data FROM actuals WHERE user_id = ? AND date = ?", ["one", "2090-01-31"]))
+      .toEqual([{ data: legacy }]);
+    expect(await all("SELECT data FROM actuals WHERE user_id = ? AND date = ?", ["two", "2090-01-31"]))
+      .toEqual([{ data: '{"sleep_h":8}' }]);
+    expect((await sessions.importActivity(restoredDb, "one", date, activity)).imported).toBe(false);
+    expect((await sessions.get(restoredDb, "one", "plan", date)).day).toEqual(linked.day);
+    expect((await getWorkout(restoredDb, "one", "wk")).xml).toBe("<workout/>");
+    expect(await sessions.workoutSyncStatus(restoredDb, "one", "ride"))
+      .toMatchObject({ operation_id: operation.operation_id, state: "uncertain", athlete_id: "athlete" });
+    await expect(sessions.save(restoredDb, "one", "plan", linked.day, linked.revision))
+      .rejects.toMatchObject({ status: 409 });
+    expect(await all("SELECT user_id, path FROM photos")).toEqual([{ user_id: "one", path: "photo.png" }]);
+    expect(fs.readFileSync(restoredUpload, "utf8")).toBe("synthetic-image");
+  } finally {
+    if (restoredDb) await promisify(restoredDb.close.bind(restoredDb))();
+    await promisify(db.close.bind(db))();
+    for (const file of [source, `${source}-wal`, `${source}-shm`, backup, restored, `${restored}-wal`,
+      `${restored}-shm`, upload, savedUpload, restoredUpload]) {
       if (fs.existsSync(file)) fs.unlinkSync(file);
     }
     fs.rmdirSync(dir);

@@ -140,8 +140,10 @@ test("requires authentication and revisions while isolating linked plan and actu
 
 test("does not present a legacy day as an empty v2 day", async () => {
   await run(db, "INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["one", date, "{}"]);
-  await get(`/actuals/${date}`).expect(409);
-  await put(`/actuals/${date}`, { ...actual, sessions: [] }).expect(409);
+  const message = "This day is stored in v1 and cannot be accessed as v2.";
+  await get(`/actuals/${date}`).expect(409).expect(({ body }) => expect(body.error).toBe(message));
+  await put(`/actuals/${date}`, { ...actual, sessions: [] }).expect(409)
+    .expect(({ body }) => expect(body.error).toBe(message));
   await get(`/actuals/${date}`, "two").expect(200, { day: null, revision: 0 });
 });
 

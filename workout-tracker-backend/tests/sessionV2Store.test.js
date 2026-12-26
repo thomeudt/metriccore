@@ -141,7 +141,9 @@ test.each([
   ["actual", "actuals", { ...actual, sessions: [] }],
 ])("prevents legacy and v2 %s writes from overlapping", async (kind, table, day) => {
   await run(db, `INSERT INTO ${table} (user_id, date, data) VALUES (?, ?, ?)`, ["one", day.date, "{}"]);
-  await expect(store.save(db, "one", kind, day, 0)).rejects.toMatchObject({ status: 409 });
+  await expect(store.save(db, "one", kind, day, 0)).rejects.toMatchObject({
+    status: 409, message: "This day is stored in v1 and cannot be accessed as v2.",
+  });
   await store.save(db, "two", kind, day, 0);
   await expect(run(db, `INSERT INTO ${table} (user_id, date, data) VALUES (?, ?, ?)`, ["two", day.date, "{}"]))
     .rejects.toThrow("SESSION_V2_UPGRADE_REQUIRED");
