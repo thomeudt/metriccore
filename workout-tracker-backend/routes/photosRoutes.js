@@ -6,7 +6,6 @@ const { createReadStream } = require("node:fs");
 const { promisify } = require("node:util");
 const multer = require("multer");
 const { requireUser } = require("../config/auth");
-const createRateLimiter = require("../services/rateLimiter");
 
 const photoKinds = new Set(["front", "side", "back", "lat"]);
 const pathPrefix = "uploads/photos/";
@@ -77,7 +76,6 @@ module.exports = function createPhotosRouter(
   { uploadsRoot = path.resolve("uploads", "photos") } = {},
 ) {
   const router = express.Router();
-  router.use("/api/photos", createRateLimiter({ limit: 120 }));
   const root = path.resolve(uploadsRoot);
   const tmpDir = path.join(root, "_tmp");
   const get = promisify(db.get.bind(db));
