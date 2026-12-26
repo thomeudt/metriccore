@@ -1119,11 +1119,8 @@ paths:
                     $ref: '#/components/schemas/DateRange'
                   strategy:
                     type: object
-                    description: Current plan text (up to 500 characters)
-                    phase: null
-                    targets: null
-                    overrides: null
-                    and weekly-template expectations.: null
+                    description: >-
+                      Current plan text (up to 500 characters), phase, targets, overrides, and weekly-template expectations.
                   readiness:
                     type: object
                     description: Dated observations; missing observations are null.
