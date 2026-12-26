@@ -33,6 +33,32 @@ const emptyDay = (kind, date) => kind === "plans"
   : { version: version.actuals, date, sessions: [] };
 const isDirty = (item) => item?.day && JSON.stringify(item.day) !== item.baseline;
 const numberOrNull = (value) => value === "" ? null : Number(value);
+function LoadInput({ value, label, onChange }) {
+  const [text, setText] = useState(value == null ? "" : String(value).replace(".", ","));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(value == null ? "" : String(value).replace(".", ","));
+  }, [value]);
+  return <input type="text" inputMode="decimal" aria-label={label} value={text}
+    onFocus={() => { focused.current = true; }}
+    onBlur={() => {
+      focused.current = false;
+      setText(value == null ? "" : String(value).replace(".", ","));
+    }}
+    onChange={(event) => {
+      const next = event.target.value;
+      if (!/^\d*([.,]\d*)?$/.test(next)) return;
+      setText(next);
+      if (next === "") onChange(null);
+      else if (/\d/.test(next)) onChange(Number(next.replace(",", ".")));
+    }} />;
+}
+function SetDetails({ initialOpen, register, className, children }) {
+  const [open, setOpen] = useState(initialOpen);
+  return <details className={className} ref={register} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    {children}
+  </details>;
+}
 function recordedVolume(session) {
   if (session.sets.some((set) => typeof set.reps !== "number" || !Number.isFinite(set.reps) || set.reps < 0)) return null;
   const sets = session.sets.filter((set) => typeof set.reps === "number" && set.reps > 0);
@@ -111,6 +137,11 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
   const movementPending = useRef(false);
   const activeRef = useRef(false);
   const busyRef = useRef(false);
+  const savingKindRef = useRef(null);
+  const savingFromLoggerRef = useRef(false);
+  const draftsWrittenDuringSave = useRef(new Set());
+  const setDetailsRefs = useRef(new Map());
+  const loggerRefs = useRef(new Map());
   const daysRef = useRef({});
   const linkDrafts = useRef(new Set());
   const loggerDrafts = useRef(new Set());
@@ -295,10 +326,11 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
 
   function update(kind, change) {
     const current = daysRef.current;
-    if (!current[kind] || current[kind].day.date !== date || busyRef.current ||
+    if (!current[kind] || current[kind].day.date !== date ||
+        (busyRef.current && !(entryMode && kind === "actuals" && savingKindRef.current === "actuals")) ||
         (kind === "actuals" && conflictingDraft)) return false;
     const next = structuredClone(current[kind].day);
-    change(next);
+    if (change(next) === false) return false;
     if (kind === "actuals") {
       setDraftWarning(writeSessionDraft(draftOwner, date, null, { revision: current[kind].revision, day: next }));
     }
@@ -331,6 +363,9 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
       return false;
     }
     busyRef.current = true;
+    savingKindRef.current = kind;
+    savingFromLoggerRef.current = fromLogger;
+    draftsWrittenDuringSave.current.clear();
     setBusy(true);
     onBusyChange(true);
     setErrors((previous) => ({ ...previous, [kind]: "" }));
@@ -343,12 +378,28 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
         throw new Error("Gespeicherter Tag wurde nicht unverändert bestätigt.");
       }
       if (dateRef.current !== date) return false;
-      const updated = { ...daysRef.current, [kind]: saved };
+      const latest = daysRef.current[kind];
+      const updatedDay = sameJson(latest.day, current.day) ? saved.day : latest.day;
+      const updated = { ...daysRef.current, [kind]: { ...saved, day: updatedDay } };
       setCurrentDays(updated);
       onDirtyChange(dirty(updated));
       setPreview(null);
-      setNotice(`${label[kind]} gespeichert.`);
-      if (kind === "actuals") setDraftWarning(writeSessionDraft(draftOwner, date, null, null));
+      setNotice(isDirty(updated[kind]) ? "" : `${label[kind]} gespeichert.`);
+      if (kind === "actuals") {
+        let warning = writeSessionDraft(draftOwner, date, null,
+          isDirty(updated[kind]) ? { revision: saved.revision, day: updatedDay } : null);
+        for (const sessionId of draftsWrittenDuringSave.current) {
+          const draft = readSessionDraft(draftOwner, date, sessionId);
+          if (draft.error) warning ||= draft.error;
+          else if (draft.value?.revision === current.revision) {
+            const draftWarning = writeSessionDraft(draftOwner, date, sessionId, { ...draft.value, revision: saved.revision });
+            warning ||= draftWarning;
+          } else if (draft.value) {
+            warning ||= "Die Revision eines Satzentwurfs konnte nicht sicher aktualisiert werden.";
+          }
+        }
+        setDraftWarning(warning);
+      }
       return true;
     } catch (error) {
       if (dateRef.current !== date) return false;
@@ -366,6 +417,9 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
       return false;
     } finally {
       busyRef.current = false;
+      savingKindRef.current = null;
+      savingFromLoggerRef.current = false;
+      draftsWrittenDuringSave.current.clear();
       setBusy(false);
       onBusyChange(false);
     }
@@ -579,7 +633,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
       }
       if (dateRef.current === date) setPreview({
         destination, targetRevision: target.revision, sourceRevision: current.plans.revision,
-        swap, affectedLinks: data.affectedLinks,
+        swap, affectedLinks: data.affectedLinks, targetSessions: target.day.sessions,
       });
     } catch (error) {
       if (dateRef.current === date) setMoveError(`Vorschau nicht verfügbar: ${error.message}`);
@@ -614,7 +668,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
       setCurrentDays(updated);
       onDirtyChange(dirty(updated));
       setPreview(null);
-      setNotice(`Plan nach ${preview.destination} verschoben. Externe Ereignisse wurden nicht geändert.`);
+      setNotice(`Plan nach ${fmtDayMonth(preview.destination)} verschoben. Externe Ereignisse wurden nicht geändert.`);
     } catch (error) {
       if (dateRef.current === date) {
         setPreview(null);
@@ -766,11 +820,11 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
           <option value="other">Weitere</option>
         </select>
       </label>
-      <label>Dauer (Minuten)
+      {kind !== "actuals" || sportTab(session.sport) !== "other" ? <label>Dauer (Minuten)
         <input type="number" min="0" step="any" value={session.duration_min ?? ""}
           aria-label={`Dauer, Einheit ${index + 1}`}
           onChange={(event) => update(kind, (day) => { day.sessions[index].duration_min = numberOrNull(event.target.value); })} />
-      </label>
+      </label> : null}
       <label>{kind === "plans" ? "Startzeit" : "Begonnen am"}
         <input value={(kind === "plans" ? session.start_time : session.started_at) ?? ""}
           aria-label={`${kind === "plans" ? "Startzeit" : "Begonnen am"}, Einheit ${index + 1}`}
@@ -778,6 +832,14 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
             day.sessions[index][kind === "plans" ? "start_time" : "started_at"] = event.target.value || null;
           })} />
       </label>
+      {kind === "plans" ? ["priority", "intensity", "rationale"].map((field) => (
+        <label key={field}>{field === "priority" ? "Priorität" : field === "intensity" ? "Intensität" : "Begründung"}
+          <input aria-label={`${field === "priority" ? "Priorität" : field === "intensity" ? "Intensität" : "Begründung"}, Einheit ${index + 1}`}
+            value={session[field] ?? ""} onChange={(event) => update(kind, (day) => {
+              day.sessions[index][field] = event.target.value || null;
+            })} />
+        </label>
+      )) : null}
       {kind === "actuals" ? <>
         <label>Geplante Einheit
           <select value={session.planned_session_id ?? ""} aria-label={`Geplante Einheit, Einheit ${index + 1}`}
@@ -793,12 +855,23 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
             </option>)}
           </select>
         </label>
-        <label>Einheitsnotiz
+        {sportTab(session.sport) !== "other" ? <label>Einheitsnotiz
           <input value={session.notes ?? ""} aria-label={`Einheitsnotiz, Einheit ${index + 1}`}
             onChange={(event) => update(kind, (day) => { day.sessions[index].notes = event.target.value || null; })} />
-        </label>
+        </label> : null}
         {session.provider_activity ? <p>Aus einem Dienst importiert.</p> : null}
       </> : null}
+      <button type="button" className="text-button" disabled={Boolean(session.workout_link || session.provider_activity ||
+          (kind === "actuals" && conflictingDraft) ||
+          (kind === "plans" && (linked.has(session.session_id) || linkDrafts.current.has(session.session_id))) ||
+          (pickerDraft && picker?.kind === kind && picker.sessionId === session.session_id))}
+        onClick={() => {
+          if (busyRef.current || (kind === "actuals" && conflictingDraft)) return;
+          if (window.confirm("Diese Einheit und ihre enthaltenen Angaben entfernen?")) {
+            if (kind === "actuals" && !removeLoggerDraft(session.session_id)) return;
+            update(kind, (day) => { day.sessions.splice(index, 1); });
+          }
+        }}>Einheit entfernen</button>
     </details>;
   }
 
@@ -855,7 +928,9 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
             {label[kind]} neu laden
           </button> : null}
           {!days[kind] || days[kind].day.date !== date ? (!errors[kind] ? <p>Wird geladen …</p> : null) : (
-            <fieldset className="session-editor-fields" disabled={busy || (kind === "plans" ? planBlocked : actualBlocked)}>
+            <fieldset className="session-editor-fields"
+              disabled={(busy && !(entryMode && kind === "actuals" && savingKindRef.current === "actuals")) ||
+                (kind === "plans" ? planBlocked : actualBlocked)}>
               {kind === "plans" ? <div className="form-section">
                 <h3>Training hinzufügen</h3>
                 <div className="button-row">
@@ -888,9 +963,9 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                     </button>
                   </div>
                 )) : null}
-              {(!entryMode ? days[kind].day.sessions.length === 0
+              {(kind !== "plans" && (!entryMode ? days[kind].day.sessions.length === 0
                 : ["gym", "ride", "other"].includes(focus) &&
-                  !days[kind].day.sessions.some((session) => sportTab(session.sport) === focus))
+                  !days[kind].day.sessions.some((session) => sportTab(session.sport) === focus)))
                 ? <p>Keine Einheiten.</p> : null}
               {days[kind].day.sessions.map((session, index) => (
                 <section className="block" key={session.session_id}
@@ -904,43 +979,6 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                       <label>Ziel<input aria-label={`Ziel, Einheit ${index + 1}`} value={session.objective ?? ""} onChange={(event) => update(kind, (day) => {
                         day.sessions[index].objective = event.target.value || null;
                       })} /></label>
-                      {["priority", "intensity", "rationale"].map((field) => (
-                        <label key={field}>{field === "priority" ? "Priorität" : field === "intensity" ? "Intensität" : "Begründung"}
-                          <input aria-label={`${field === "priority" ? "Priorität" : field === "intensity" ? "Intensität" : "Begründung"}, Einheit ${index + 1}`}
-                            value={session[field] ?? ""} onChange={(event) => update(kind, (day) => {
-                            day.sessions[index][field] = event.target.value || null;
-                          })} />
-                        </label>
-                      ))}
-                      {session.workout_link ? <p>Workout verknüpft.
-                        Externe Ereignisse werden nicht automatisch geändert.</p> : null}
-                      {days.plans.revision > 0 ? <>
-                        <SessionWorkoutLink key={`link-${linkGeneration}-${JSON.stringify(session.workout_link ?? null)}`} session={session}
-                          disabled={busy || planBlocked || isDirty(days.plans)}
-                          onDraftChange={(changed) => setLinkDraft(session.session_id, changed)}
-                          onChange={(link) => changeWorkoutLink(session.session_id, link)} />
-                         {sportTab(session.sport) === "ride" ? <SessionWorkoutSync
-                          key={`sync-${linkGeneration}-${JSON.stringify(session.workout_link ?? null)}`}
-                          session={session} date={date} getJson={getJson}
-                          disabled={busy || planBlocked || isDirty(days.plans) || linkDraftCount > 0}
-                          onSync={(eventId) => syncWorkout(session.session_id, eventId)}
-                          onDelete={(eventId, athleteId) => syncWorkout(session.session_id, eventId, true, athleteId)}
-                          onCancelPrepared={(operationId) => postJson(
-                            `/v2/sessions/plans/${encodeURIComponent(date)}/sessions/${encodeURIComponent(session.session_id)}/workout-sync/cancel-prepared`,
-                            { confirmed: true, operation_id: operationId })}
-                          onManualRelease={(operationId) => postJson(
-                            `/v2/sessions/plans/${encodeURIComponent(date)}/sessions/${encodeURIComponent(session.session_id)}/workout-sync/release`,
-                            { confirmed: true, operation_id: operationId, provider_inspected: true,
-                              prior_processes_stopped: true, acknowledge_delayed_write: true })} /> : null}
-                        {isDirty(days.plans) ? <p>Plan vor dem Ändern der Workout-Referenz speichern.</p> : null}
-                      </> : null}
-                      {savedPlan ? planOnly ? <button type="button" className="secondary" disabled={isDirty(planState)}
-                        onClick={() => onOpenEntry(date, sportTab(session.sport), session.session_id)}>Training erfassen</button>
-                        : <button type="button" className="secondary"
-                          disabled={!actual || actualBlocked || isDirty(planState) || linked.has(session.session_id)}
-                          onClick={() => startPlannedSession(session.session_id)}>
-                          {linked.has(session.session_id) ? "Einheit bereits erfasst" : "Training starten"}
-                        </button> : null}
                       {session.exercises.map((exercise, exerciseIndex) => (
                         <div key={exerciseIndex}>
                           <label>Übung
@@ -949,26 +987,22 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                               day.sessions[index].exercises[exerciseIndex].recorded_name = event.target.value || null;
                             })} />
                           </label>
+                          <div className="session-button-group">
                           <button type="button" className="secondary" disabled={movementLoading} onClick={(event) => openMovement(exercise, event.currentTarget)}>
                             Bewegung für {exercise.recorded_name || "Übung"} ansehen
                           </button>
-                          {[-1, 1].map((direction) => <button key={direction} type="button" className="secondary"
+                          {session.exercises.length > 1 ? [-1, 1].map((direction) => <button key={direction} type="button" className="secondary"
                             aria-label={`Übung ${index + 1}.${exerciseIndex + 1} nach ${direction < 0 ? "oben" : "unten"}`}
                             disabled={exerciseIndex + direction < 0 || exerciseIndex + direction >= session.exercises.length}
                             onClick={() => update(kind, (day) => {
                               const exercises = day.sessions[index].exercises;
                               const [moved] = exercises.splice(exerciseIndex, 1);
                               exercises.splice(exerciseIndex + direction, 0, moved);
-                            })}>Nach {direction < 0 ? "oben" : "unten"}</button>)}
+                            })}>Nach {direction < 0 ? "oben" : "unten"}</button>) : null}
+                          </div>
                           {exercise.sets.map((set, setIndex) => (
-                            <div key={setIndex}>
-                              <label>Satzart
-                                <select aria-label={`Satzart, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
-                                  value={set.type ?? ""} onChange={(event) => update(kind, (day) => {
-                                  day.sessions[index].exercises[exerciseIndex].sets[setIndex].type = event.target.value || null;
-                                })}>{setTypes.map(([value, name]) => <option value={value} key={value}>{name}</option>)}</select>
-                              </label>
-                              <label>Anzahl
+                            <div className="session-plan-set" key={setIndex}>
+                              <label>Sätze
                                 <input type="number" min="1" max="1000" value={set.count}
                                   aria-label={`Anzahl, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
                                   onChange={(event) => update(kind, (day) => {
@@ -976,7 +1010,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                                   })} />
                               </label>
                               {["min", "max"].map((bound) => (
-                                <label key={bound}>Wiederholungen {bound === "min" ? "mindestens" : "höchstens"}
+                                <label key={bound}>Wdh. {bound === "min" ? "von" : "bis"}
                                   <input type="number" min="0" step="any" value={set.reps?.[bound] ?? ""}
                                     aria-label={`Wiederholungen ${bound === "min" ? "mindestens" : "höchstens"}, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
                                     onChange={(event) => update(kind, (day) => {
@@ -985,13 +1019,27 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                                     })} />
                                 </label>
                               ))}
-                              <label>Last
+                              <label>{set.load?.unit && set.load.unit.toLowerCase() !== "kg" ? "Last" : "kg"}
                                 <input type="number" min="0" step="any" value={set.load?.value ?? ""}
                                   aria-label={`Last, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
                                   onChange={(event) => update(kind, (day) => {
                                     const target = day.sessions[index].exercises[exerciseIndex].sets[setIndex];
                                     target.load = { ...target.load, value: numberOrNull(event.target.value) };
                                   })} />
+                              </label>
+                              <label>RIR
+                                <input type="number" min="0" step="any" value={set.rir ?? ""}
+                                  aria-label={`RIR, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
+                                  onChange={(event) => update(kind, (day) => {
+                                    day.sessions[index].exercises[exerciseIndex].sets[setIndex].rir = numberOrNull(event.target.value);
+                                  })} />
+                              </label>
+                              <details><summary>Weitere Angaben</summary>
+                              <label>Satzart
+                                <select aria-label={`Satzart, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
+                                  value={set.type ?? ""} onChange={(event) => update(kind, (day) => {
+                                  day.sessions[index].exercises[exerciseIndex].sets[setIndex].type = event.target.value || null;
+                                })}>{setTypes.map(([value, name]) => <option value={value} key={value}>{name}</option>)}</select>
                               </label>
                               {["unit", "convention"].map((field) => (
                                 <label key={field}>{field === "unit" ? "Einheit" : "Lastkonvention"}
@@ -1003,15 +1051,13 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                                   })} />
                                 </label>
                               ))}
-                              {["rir", "rest_seconds"].map((field) => (
-                                <label key={field}>{field === "rir" ? "RIR" : "Pause (Sekunden)"}
-                                  <input type="number" min="0" step="any" value={set[field] ?? ""}
-                                    aria-label={`${field === "rir" ? "RIR" : "Pause"}, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
+                                <label>Pause (Sekunden)
+                                  <input type="number" min="0" step="any" value={set.rest_seconds ?? ""}
+                                    aria-label={`Pause, Satz ${setIndex + 1}, Übung ${exerciseIndex + 1}, Einheit ${index + 1}`}
                                     onChange={(event) => update(kind, (day) => {
-                                      day.sessions[index].exercises[exerciseIndex].sets[setIndex][field] = numberOrNull(event.target.value);
+                                      day.sessions[index].exercises[exerciseIndex].sets[setIndex].rest_seconds = numberOrNull(event.target.value);
                                     })} />
                                 </label>
-                              ))}
                               {["tempo", "notes", "legacy_text"].map((field) => (
                                 <React.Fragment key={field}>
                                 <label>{field === "tempo" ? "Tempo" : field === "notes" ? "Satznotiz" : "Ursprünglicher Vorgabetext"}
@@ -1032,37 +1078,66 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                                   target.load = { ...target.load, label: event.target.value || null };
                                 })} />
                               </label>
-                              <button type="button" className="secondary" onClick={() => update(kind, (day) => {
+                              </details>
+                              <button type="button" className="text-button" onClick={() => update(kind, (day) => {
                                 day.sessions[index].exercises[exerciseIndex].sets.splice(setIndex, 1);
-                              })}>Satzvorgabe entfernen</button>
+                              })}>Satz entfernen</button>
                             </div>
                           ))}
+                          <div className="session-button-group">
                           <button type="button" className="secondary" onClick={() => update(kind, (day) => {
                             day.sessions[index].exercises[exerciseIndex].sets.push({ type: null, count: 1 });
                           })}>Satzvorgabe hinzufügen</button>
-                          <button type="button" className="secondary" onClick={() => update(kind, (day) => {
+                          <button type="button" className="text-button" onClick={() => update(kind, (day) => {
                             day.sessions[index].exercises.splice(exerciseIndex, 1);
                           })}>Übung entfernen</button>
+                          </div>
                         </div>
                       ))}
-                      <button type="button" className="secondary" onClick={() => update(kind, (day) => {
-                        day.sessions[index].exercises.push({ recorded_name: null, sets: [] });
-                      })}>Übung hinzufügen</button>
+                      <button type="button" className="secondary" onClick={() => togglePicker(kind, session.session_id)}>
+                        {picker?.kind === kind && picker.sessionId === session.session_id
+                          ? "Übungsauswahl schließen" : "Übung hinzufügen"}
+                      </button>
                     </>
                   ) : (
                     <>
+                      {sportTab(session.sport) === "other" ? <div className="session-activity-fields">
+                        <label>Dauer (Minuten)
+                          <input type="number" min="0" step="any" value={session.duration_min ?? ""}
+                            aria-label={`Dauer, Einheit ${index + 1}`}
+                            onChange={(event) => update(kind, (day) => {
+                              day.sessions[index].duration_min = numberOrNull(event.target.value);
+                            })} />
+                        </label>
+                        <label>Einheitsnotiz
+                          <textarea rows="2" value={session.notes ?? ""} aria-label={`Einheitsnotiz, Einheit ${index + 1}`}
+                            onChange={(event) => update(kind, (day) => {
+                              day.sessions[index].notes = event.target.value || null;
+                            })} />
+                        </label>
+                      </div> : null}
                       {["ride", "cycling", "bike", "rad"].includes(session.sport.trim().toLowerCase())
                         ? <SessionRideSection session={session} onUpdate={(change) => update(kind, (day) => {
                           const target = day.sessions.find((item) => item.session_id === session.session_id);
                           change(target);
                         })} /> : null}
                       {sportTab(session.sport) === "gym" ? (
+                        <div ref={(element) => {
+                          if (element) loggerRefs.current.set(session.session_id, element);
+                          else loggerRefs.current.delete(session.session_id);
+                        }}>
                         <SessionSetLogger key={`${session.session_id}-${loggerGeneration}-${loggerResets[session.session_id] ?? 0}`}
                           session={session} date={date} draftOwner={draftOwner}
                           getRevision={() => daysRef.current.actuals.revision}
                           plannedSession={planSessions.find((item) => item.session_id === session.planned_session_id)}
                           getJson={getJson} postJson={postJson} putJson={putJson}
                           busy={busy || actualBlocked || Boolean(conflictingDraft)} saveError={errors.actuals} draftWarning={draftWarning}
+                          draftEditableWhileBusy={entryMode && savingKindRef.current === "actuals" && !savingFromLoggerRef.current}
+                          onDraftWritten={(hasDrafts) => {
+                            if (savingKindRef.current !== "actuals" || savingFromLoggerRef.current) return;
+                            if (hasDrafts) draftsWrittenDuringSave.current.add(session.session_id);
+                            else draftsWrittenDuringSave.current.delete(session.session_id);
+                          }}
                           onDraftChange={(changed) => {
                             if (changed) loggerDrafts.current.add(session.session_id);
                             else loggerDrafts.current.delete(session.session_id);
@@ -1070,6 +1145,10 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                             onDirtyChange(dirty(daysRef.current));
                           }}
                           onNewId={() => newId("actuals")}
+                          onOpenDetails={() => {
+                            const details = setDetailsRefs.current.get(session.session_id);
+                            if (details) details.open = true;
+                          }}
                           restSince={rest?.sessionId === session.session_id ? rest.since : null}
                           restSeconds={rest?.sessionId === session.session_id ? rest.seconds : null}
                           restAnnouncements={rest?.sessionId === session.session_id && rest.announce}
@@ -1080,13 +1159,18 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                           onRestCancel={() => setRest((previous) => previous?.sessionId === session.session_id ? { ...previous, announce: false } : previous)}
                           onUpdate={(change) => update("actuals", (day) => {
                             const target = day.sessions.find((item) => item.session_id === session.session_id);
-                            change(target.sets);
+                            return target ? change(target.sets) : false;
                           })}
                           onSave={() => save("actuals", true)} />
+                        </div>
                       ) : null}
-                      <details key={`sets-${session.sets.every(loggerCompatible)}`} open={!session.sets.every(loggerCompatible) || undefined}>
+                      {(sportTab(session.sport) === "gym" || session.sets.length > 0) ? <SetDetails register={(element) => {
+                        if (element) setDetailsRefs.current.set(session.session_id, element);
+                        else setDetailsRefs.current.delete(session.session_id);
+                      }} initialOpen={!session.sets.every(loggerCompatible)}>
                         <summary>Alle Sätze bearbeiten</summary>
-                      {planSessions.find((item) => item.session_id === session.planned_session_id)?.exercises.map((exercise, exerciseIndex) => (
+                      {planSessions.find((item) => item.session_id === session.planned_session_id)?.exercises.length ? <div className="session-button-group">
+                      {planSessions.find((item) => item.session_id === session.planned_session_id).exercises.map((exercise, exerciseIndex) => (
                         <button key={`${exerciseIndex}-${exercise.recorded_name}`} type="button" className="secondary" onClick={() => {
                           const id = newId(kind);
                           if (!id) return;
@@ -1097,30 +1181,39 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                             ...(variant_id != null ? { variant_id } : {}),
                             ...(personal_exercise_id != null ? { personal_exercise_id } : {}),
                           }));
-                        }}>Satz aus Plan übernehmen: {exercise.recorded_name ?? "Unbekannte Übung"}</button>
+                        }}>Satz aus Plan übernehmen: {exercise.recorded_name ?? "Übung ohne Namen"}</button>
                       ))}
+                      </div> : null}
                       {session.sets.map((set, setIndex) => (
                         <div className="session-set-row" key={set.set_id}>
-                          <label>Übung<input value={set.recorded_name ?? ""} aria-label={`Übung, Satz ${setIndex + 1}, Einheit ${index + 1}`}
-                            onChange={(event) => update(kind, (day) => {
-                              day.sessions[index].sets[setIndex].recorded_name = event.target.value || null;
-                            })} /></label>
+                          <p className="session-set-name">{set.recorded_name || "Übung fehlt"}</p>
                           <label>Wdh.<input type="number" min="0" aria-label={`Wiederholungen, Satz ${setIndex + 1}, Einheit ${index + 1}`}
                             value={set.reps ?? ""} onChange={(event) => update(kind, (day) => {
                               day.sessions[index].sets[setIndex].reps = numberOrNull(event.target.value);
                             })} /></label>
                           <label>{set.load?.unit && set.load.unit.toLowerCase() !== "kg" ? "Last" : "kg"}
-                            <input type="number" min="0" step="any" aria-label={`Last, Satz ${setIndex + 1}, Einheit ${index + 1}`}
-                              value={set.load?.value ?? ""} onChange={(event) => update(kind, (day) => {
+                            <LoadInput label={`Last, Satz ${setIndex + 1}, Einheit ${index + 1}`}
+                              value={set.load?.value} onChange={(value) => update(kind, (day) => {
                                 const target = day.sessions[index].sets[setIndex];
-                                target.load = { ...(target.load ?? {}), value: numberOrNull(event.target.value) };
+                                const addUnit = value != null && target.load?.value == null && !target.load?.unit;
+                                target.load = { ...(target.load ?? {}), value, ...(addUnit ? { unit: "kg" } : {}) };
                               })} /></label>
                           <label>RIR<input type="number" min="0" step="any" aria-label={`RIR, Satz ${setIndex + 1}, Einheit ${index + 1}`}
                             value={set.rir ?? ""} onChange={(event) => update(kind, (day) => {
                               day.sessions[index].sets[setIndex].rir = numberOrNull(event.target.value);
                             })} /></label>
-                          <details className="session-set-details" open={!loggerCompatible(set) || undefined}>
+                          {set.load?.value != null && !set.load?.unit ? <div className="session-set-warning">
+                            <span>Einheit fehlt</span>
+                            <button type="button" className="text-button" onClick={() => update(kind, (day) => {
+                              day.sessions[index].sets[setIndex].load.unit = "kg";
+                            })}>kg übernehmen</button>
+                          </div> : null}
+                          <SetDetails className="session-set-details" initialOpen={!loggerCompatible(set)}>
                             <summary>Weitere Angaben</summary>
+                            <label>Übung<input value={set.recorded_name ?? ""} aria-label={`Übung, Satz ${setIndex + 1}, Einheit ${index + 1}`}
+                              onChange={(event) => update(kind, (day) => {
+                                day.sessions[index].sets[setIndex].recorded_name = event.target.value || null;
+                              })} /></label>
                             <label>Einheit<input value={set.load?.unit ?? ""} aria-label={`Einheit, Satz ${setIndex + 1}, Training ${index + 1}`}
                               onChange={(event) => update(kind, (day) => {
                                 const target = day.sessions[index].sets[setIndex];
@@ -1154,6 +1247,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                                   target.load = { ...target.load, label: event.target.value || null };
                                 })} />
                             </label>
+                            <div className="session-button-group">
                             <button type="button" className="secondary" disabled={movementLoading}
                               onClick={(event) => openMovement(set, event.currentTarget)}>
                               Bewegung für {set.recorded_name || "Übung"} ansehen
@@ -1181,21 +1275,35 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                           }}>
                             Satz abgeschlossen · Pause starten
                           </button>
-                          </details>
+                          </div>
+                          </SetDetails>
                         </div>
                       ))}
                       {rest?.sessionId === session.session_id &&
-                        (sportTab(session.sport) !== "gym" || !session.sets.every(loggerCompatible) ||
-                          !session.sets.some((item) => !(Number(item.reps) > 0 && item.load?.value != null)))
+                        (sportTab(session.sport) !== "gym" ||
+                          !session.sets.some((item) => loggerCompatible(item) &&
+                            !(Number(item.reps) > 0 && item.load?.value != null)))
                         ? <RestTimer since={rest.since} plannedSeconds={rest.seconds}
                         announcementsEnabled={rest.announce && !activeSetOpen && loggingSession !== session.session_id &&
                           session.sets.some((item) => !(Number(item.reps) > 0 && item.load?.value != null))} /> : null}
-                      <p className="quiet">Erfasste Sätze bleiben ein Entwurf, bis der Ist-Tag gespeichert wird.</p>
                       <button type="button" className="secondary" onClick={() => {
+                        const last = session.sets.at(-1);
+                        if (!last || typeof last.recorded_name !== "string" || !last.recorded_name.trim()) {
+                          if (sportTab(session.sport) === "gym") {
+                            loggerRefs.current.get(session.session_id)?.querySelector(".add-exercise input")?.focus();
+                          } else togglePicker(kind, session.session_id);
+                          return;
+                        }
                         const id = newId(kind);
-                        if (id) update(kind, (day) => { day.sessions[index].sets.push({ set_id: id, recorded_name: null }); });
+                        if (id) update(kind, (day) => {
+                          const { recorded_name, exercise_id, variant_id, personal_exercise_id } = last;
+                          day.sessions[index].sets.push({ set_id: id, recorded_name,
+                            ...(exercise_id != null ? { exercise_id } : {}),
+                            ...(variant_id != null ? { variant_id } : {}),
+                            ...(personal_exercise_id != null ? { personal_exercise_id } : {}) });
+                        });
                       }}>Satz hinzufügen</button>
-                      </details>
+                      </SetDetails> : null}
                       {sportTab(session.sport) === "gym" ? <details>
                         <summary>Befinden und Notizen</summary>
                         <p>Volumen aus Lastangaben: {recordedVolume(session) == null
@@ -1216,10 +1324,10 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                       {sessionDetails(kind, session, index)}
                     </>
                   )}
-                  <button type="button" className="secondary" onClick={() => togglePicker(kind, session.session_id)}>
+                  {(kind === "actuals" && sportTab(session.sport) !== "gym" && session.sets.length > 0) ? <button type="button" className="secondary" onClick={() => togglePicker(kind, session.session_id)}>
                     {picker?.kind === kind && picker.sessionId === session.session_id
                       ? "Übungsauswahl schließen" : "Übung aus Bibliothek wählen"}
-                  </button>
+                  </button> : null}
                   {picker?.kind === kind && picker.sessionId === session.session_id ? (
                     <ExercisePicker getJson={getJson} postJson={postJson} putJson={putJson}
                       onDraftChange={changePickerDraft}
@@ -1237,19 +1345,37 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                         setPicker(null);
                       }} />
                   ) : null}
-                  <button type="button" className="secondary" disabled={Boolean(session.workout_link || session.provider_activity ||
-                      (kind === "actuals" && conflictingDraft) ||
-                      (kind === "plans" && (linked.has(session.session_id) || linkDrafts.current.has(session.session_id))) ||
-                      (pickerDraft && picker?.kind === kind && picker.sessionId === session.session_id))}
-                    onClick={() => {
-                      if (busyRef.current || (kind === "actuals" && conflictingDraft)) return;
-                      if (window.confirm("Diese Einheit und ihre enthaltenen Angaben entfernen?")) {
-                        if (kind === "actuals" && !removeLoggerDraft(session.session_id)) return;
-                        update(kind, (day) => { day.sessions.splice(index, 1); });
-                      }
-                    }}>
-                    Einheit entfernen
-                  </button>
+                  {kind === "plans" ? <>
+                    {session.workout_link ? <p>Workout verknüpft.
+                      Externe Ereignisse werden nicht automatisch geändert.</p> : null}
+                    {days.plans.revision > 0 ? <>
+                      <SessionWorkoutLink key={`link-${linkGeneration}-${JSON.stringify(session.workout_link ?? null)}`} session={session}
+                        disabled={busy || planBlocked || isDirty(days.plans)}
+                        onDraftChange={(changed) => setLinkDraft(session.session_id, changed)}
+                        onChange={(link) => changeWorkoutLink(session.session_id, link)} />
+                      {sportTab(session.sport) === "ride" ? <SessionWorkoutSync
+                        key={`sync-${linkGeneration}-${JSON.stringify(session.workout_link ?? null)}`}
+                        session={session} date={date} getJson={getJson}
+                        disabled={busy || planBlocked || isDirty(days.plans) || linkDraftCount > 0}
+                        onSync={(eventId) => syncWorkout(session.session_id, eventId)}
+                        onDelete={(eventId, athleteId) => syncWorkout(session.session_id, eventId, true, athleteId)}
+                        onCancelPrepared={(operationId) => postJson(
+                          `/v2/sessions/plans/${encodeURIComponent(date)}/sessions/${encodeURIComponent(session.session_id)}/workout-sync/cancel-prepared`,
+                          { confirmed: true, operation_id: operationId })}
+                        onManualRelease={(operationId) => postJson(
+                          `/v2/sessions/plans/${encodeURIComponent(date)}/sessions/${encodeURIComponent(session.session_id)}/workout-sync/release`,
+                          { confirmed: true, operation_id: operationId, provider_inspected: true,
+                            prior_processes_stopped: true, acknowledge_delayed_write: true })} /> : null}
+                      {isDirty(days.plans) ? <p>Plan vor dem Ändern der Workout-Referenz speichern.</p> : null}
+                    </> : null}
+                    {savedPlan ? planOnly ? <button type="button" className="secondary" disabled={isDirty(planState)}
+                      onClick={() => onOpenEntry(date, sportTab(session.sport), session.session_id)}>Training erfassen</button>
+                      : <button type="button" className="secondary"
+                        disabled={!actual || actualBlocked || isDirty(planState) || linked.has(session.session_id)}
+                        onClick={() => startPlannedSession(session.session_id)}>
+                        {linked.has(session.session_id) ? "Einheit bereits erfasst" : "Training starten"}
+                      </button> : null}
+                  </> : null}
                 </section>
               ))}
               {kind === "plans" ? <>
@@ -1273,21 +1399,25 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                     day.strategy_ref = null;
                   })}>Trainingsphase entfernen</button> : null}
                 </details>
-              </> : (!entryMode || ["gym", "ride", "other"].includes(focus)) ?
-                <button type="button" className="secondary" onClick={() => addSession(kind,
-                  entryMode && focus === "ride" ? "cycling" : entryMode && focus === "other" ? "other" : "strength")}>
-                  Einheit hinzufügen
-                </button> : null}
+              </> : null}
               {kind === "actuals" && loggerDraftCount ? <p className="notice">
                 Nicht abgeschlossene Satzlogger-Eingaben werden erst nach „Satz fertig“ gespeichert.
               </p> : null}
+              <div className="session-button-group">
+              {kind === "actuals" && (!entryMode || ["gym", "ride", "other"].includes(focus)) ?
+                <button type="button" className="secondary" onClick={() => addSession(kind,
+                  entryMode && focus === "ride" ? "cycling" : entryMode && focus === "other" ? "other" : "strength")}>
+                  {entryMode && focus === "ride" ? "Fahrt hinzufügen"
+                    : entryMode && focus === "other" ? "Aktivität hinzufügen" : "Weiteres Krafttraining"}
+                </button> : null}
               <button type="button" className="primary" onClick={() => save(kind)}>Speichern</button>
+              </div>
             </fieldset>
           )}
         </section>
       ))}
       {!entryMode && planState?.revision > 0 ? (
-        <section className="block">
+        <section className="block session-move">
           <h2>Plan verschieben</h2>
           {linkDraftCount ? <p>Ungespeicherte Workout-Referenzen vor dem Verschieben speichern oder verwerfen.</p> : null}
           <label>Zieldatum <input type="date" value={destination} disabled={busy || planBlocked}
@@ -1300,19 +1430,24 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
               <p>Externe Ereignisse und absolvierte Einheiten werden nicht geändert. Der Providerstatus wurde nicht live geprüft.</p>
               {preview.affectedLinks.length ? preview.affectedLinks.map((item) => (
                 <article key={`${item.from}-${item.session_id}`}>
-                  <p>Einheit {item.session_id}: {item.from} → {item.to}</p>
-                  {item.workout_link ? <p>Workout: {item.workout_link.workout_id}
-                    {item.workout_link.uid ? ` · UID ${item.workout_link.uid} · Ereignis ${item.workout_link.event_id}` : ""}</p> : null}
-                  {item.scheduled_event ? <p>Gespeichertes Ereignis: {item.scheduled_event.event_id} · {item.scheduled_event.date}</p> : null}
+                  <p>{(() => {
+                    const match = (item.from === date ? planSessions : preview.targetSessions)
+                      .find((session) => session.session_id === item.session_id);
+                    return match?.objective || (match ? sportLabel(match.sport) : "Training");
+                  })()}: {fmtDayMonth(item.from)} → {fmtDayMonth(item.to)}</p>
+                  {item.workout_link ? <p>Workout verknüpft</p> : null}
+                  {item.scheduled_event ? <p>Gespeichertes Ereignis: {fmtDayMonth(item.scheduled_event.date)}</p> : null}
                   {item.workout_link?.uid && !item.scheduled_event
-                    ? <p>Für die UID liegt keine lokale Ereigniszuordnung vor.</p> : null}
+                    ? <p>Für das Workout liegt keine lokale Ereigniszuordnung vor.</p> : null}
                   {item.linked_actuals?.map((actual) => (
-                    <p key={`${actual.date}-${actual.session_id}`}>Verknüpfte Einheit: {actual.session_id} · {actual.date}</p>
+                    <p key={`${actual.date}-${actual.session_id}`}>Verknüpfte Einheit: {fmtDayMonth(actual.date)}</p>
                   ))}
                 </article>
               )) : <p>Keine gespeicherten Verknüpfungen betroffen.</p>}
-              <button type="button" className="secondary" disabled={busy} onClick={confirmMove}>Verschieben bestätigen</button>
-              <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>Abbrechen</button>
+              <div className="session-button-group">
+                <button type="button" className="secondary" disabled={busy} onClick={confirmMove}>Verschieben bestätigen</button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>Abbrechen</button>
+              </div>
             </div>
           ) : null}
         </section>
@@ -1325,7 +1460,9 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
     ? <EntryFormShell date={date} tab={focus} onPickTab={(next) => {
       if (next !== focus) setSelectedSessionId(null);
       onFocusChange(next);
-    }} onClose={onClose} extraTab
-      saveStatus={busy ? "Bitte warten …" : undefined}>{content}</EntryFormShell>
-    : <div className="page">{content}</div>;
+    }} onClose={onClose} extraTab sessionEditor
+      saveStatus={busy && savingKindRef.current === "actuals" ? "Wird gespeichert"
+        : !days.actuals || errors.actuals || actualBlocked || conflictingDraft || dirty(days) || days.actuals.revision === 0
+          ? "Nicht gespeichert" : "Gespeichert"}>{content}</EntryFormShell>
+    : <div className="page session-planning">{content}</div>;
 }

@@ -101,9 +101,43 @@ h3 { font-size: 17px; line-height: 1.3; font-weight: 600; }
 .text-button.is-danger { color: var(--muted); font-weight: 400; }
 .session-editor-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .session-editor-fields details { margin: 16px 0; }
-.session-set-row { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.session-editor-fields details > summary {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 48px; border-bottom: 1px solid var(--line); cursor: pointer; font-weight: 600;
+}
+.session-editor-fields details > summary::after { content: "+"; margin-left: 8px; }
+.session-editor-fields details[open] > summary::after { content: "−"; }
+.session-editor-fields > * + * { margin-top: 16px; }
+.session-editor-fields button { margin-top: 4px; margin-bottom: 4px; }
+.session-editor-fields button:not(.text-button) { min-height: 48px; }
+.session-editor-fields :is(.segmented, .action-bar, .logger-list, .exercise-results, .stepper) button { margin-top: 0; margin-bottom: 0; }
+.session-button-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.session-editor-fields .session-button-group button { margin: 0; }
+.session-editor-fields .button-row { flex-wrap: nowrap; }
+.session-editor-fields .button-row button { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+.session-entry .form-tabs { gap: 4px; }
+.session-entry .form-tabs button { padding-inline: 6px; font-size: clamp(12px, 3.1vw, 15px); white-space: nowrap; }
+.session-editor-fields .segmented { gap: 8px; }
+.session-entry .action-bar { position: sticky; inset: auto 0 0; margin: 16px 0; }
+.session-entry > .block { margin-top: 0; }
+.session-entry .session-editor-fields > .form-section:first-child { margin-top: 0; }
+.session-entry .session-editor-fields > .block { margin-top: 16px; }
+.session-editor-fields .form-section > h3 { margin-top: 0; }
+.session-planning .session-editor-fields label { display: block; margin-top: 12px; }
+.session-planning .session-plan-set > label { margin-top: 0; }
+.session-set-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; margin-top: 16px; }
 .session-set-row label, .session-set-row input { min-width: 0; width: 100%; }
-.session-set-details { grid-column: 1 / -1; }
+.session-set-name, .session-set-warning, .session-set-details { grid-column: 1 / -1; }
+.session-set-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.session-activity-fields { display: grid; gap: 16px; margin-top: 16px; }
+.session-plan-set { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 16px 0; }
+.session-plan-set > label { min-width: 0; font-size: 12px; white-space: nowrap; }
+.session-plan-set > label input { display: block; width: 100%; min-width: 0; padding-inline: 4px; }
+.session-plan-set > :is(details, .text-button) { grid-column: 1 / -1; }
+.session-plan-set > .text-button { justify-self: start; }
+.session-move > button { display: block; margin-top: 16px; }
+.session-editor-fields .exercise-option { min-height: 48px; }
+.session-editor-fields .logger-list, .session-editor-fields .exercise-results { display: grid; gap: 8px; }
 .form-page .form-tabs button, .form-page .form-head .icon-button { min-height: 48px; }
 .form-page .form-head .icon-button { min-width: 48px; }
 .form-page .gym-action:disabled { opacity: 1; background: var(--surface); color: var(--ink); }

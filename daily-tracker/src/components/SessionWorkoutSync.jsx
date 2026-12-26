@@ -102,33 +102,35 @@ export default function SessionWorkoutSync({
   }
 
   return <div>
-    <button type="button" disabled={disabled || !session.workout_link} onClick={() => send()}>
+    <div className="session-button-group">
+    <button type="button" className="secondary" disabled={disabled || !session.workout_link} onClick={() => send()}>
       Workout an Intervals übertragen
     </button>
     {session.workout_link?.provider === "intervals" && session.workout_link.uid && session.workout_link.event_id
-      ? <button type="button" disabled={disabled} onClick={() => send(false, true)}>
+      ? <button type="button" className="secondary" disabled={disabled} onClick={() => send(false, true)}>
         Intervals-Ereignis löschen
       </button> : null}
-    <button type="button" disabled={disabled} onClick={inspect}>Übertragungsstatus prüfen</button>
+    <button type="button" className="secondary" disabled={disabled} onClick={inspect}>Übertragungsstatus prüfen</button>
+    </div>
     {operation ? <div>
       <p>Status: {operation.state} · Vorgang: {operation.operation_kind === "delete" ? "Löschen" : "Übertragen"} · UID {operation.uid} · Datum {operation.date}
         {operation.event_id ? ` · Ereignis ${operation.event_id}` : ""}
         {operation.athlete_id ? ` · Konto ${operation.athlete_id}` : ""}</p>
       {["prepared", "inflight", "uncertain"].includes(operation.state)
         ? <p>Kein erneuter Upload, bis der Ausgang geklärt ist. Ein laufender Vorgang kann nicht abgeglichen werden.</p> : null}
-      {operation.state === "prepared" ? <button type="button" disabled={disabled} onClick={cancelPrepared}>
+      {operation.state === "prepared" ? <button type="button" className="secondary" disabled={disabled} onClick={cancelPrepared}>
         Vorbereitung abbrechen
       </button> : null}
       {["inflight", "uncertain"].includes(operation.state) ? <>
         <p>Manuelle Freigabe bestätigt keinen Providerzustand. Verspätete Schreibvorgänge können noch wirksam werden.</p>
-        <button type="button" disabled={disabled} onClick={releaseManually}>Nach Prüfung manuell freigeben</button>
+        <button type="button" className="secondary" disabled={disabled} onClick={releaseManually}>Nach Prüfung manuell freigeben</button>
       </> : null}
       {operation.state === "released" ? <p>Manuell freigegeben; der externe Ausgang bleibt unbekannt.</p> : null}
       {operation.state === "uncertain" ? <>
         <label>Intervals-Ereignis-ID für Abgleich
           <input inputMode="numeric" value={eventId} onChange={(event) => setEventId(event.target.value)} />
         </label>
-        <button type="button" disabled={disabled} onClick={() => send(true, operation.operation_kind === "delete")}>
+        <button type="button" className="secondary" disabled={disabled} onClick={() => send(true, operation.operation_kind === "delete")}>
           Ereignis abgleichen
         </button>
         <p>{operation.operation_kind === "delete"

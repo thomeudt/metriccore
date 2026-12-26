@@ -48,8 +48,10 @@ export default function SessionWorkoutLink({ session, disabled, onChange, onDraf
       <label>Intervals-Ereignis-ID (optional) <input inputMode="numeric" value={eventId} disabled={disabled}
         onChange={(event) => update(workoutId, uid, event.target.value)} /></label>
       {error ? <p className="notice is-error" role="alert">{error}</p> : null}
-      <button type="button" disabled={disabled} onClick={apply}>Referenz speichern</button>
-      {session.workout_link ? <button type="button" disabled={disabled} onClick={remove}>Referenz entfernen</button> : null}
+      <div className="session-button-group">
+        <button type="button" className="secondary" disabled={disabled} onClick={apply}>Referenz speichern</button>
+        {session.workout_link ? <button type="button" className="secondary" disabled={disabled} onClick={remove}>Referenz entfernen</button> : null}
+      </div>
     </details>
   );
 }

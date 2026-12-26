@@ -29,7 +29,7 @@ function loggerSet(set, planned) {
   };
 }
 
-export default function SessionSetLogger({ session, plannedSession, date, draftOwner, getRevision, busy, saveError, draftWarning, onUpdate, onSave, onNewId, onDraftChange,
+export default function SessionSetLogger({ session, plannedSession, date, draftOwner, getRevision, busy, draftEditableWhileBusy, saveError, draftWarning, onUpdate, onSave, onNewId, onDraftChange, onDraftWritten, onOpenDetails,
   restSince, restSeconds, restAnnouncements, onRestStart, onRestExtend, onRestCancel, onActiveSetChange, getJson, postJson, putJson }) {
   const undo = useRef([]);
   const [error, setError] = useState("");
@@ -58,10 +58,6 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
       });
     return () => { active = false; };
   }, [date, getJson]);
-  if (!session.sets.every(loggerCompatible)) {
-    return <p className="notice">Der Satzlogger benötigt Übungsnamen und Lasten in kg.
-      Bearbeite unklare oder anders bezeichnete Lasten in den Satzdetails.</p>;
-  }
   const saved = stored.value;
   const savedDraftsValid = saved == null || (saved && typeof saved === "object" && !Array.isArray(saved) &&
     saved.drafts && typeof saved.drafts === "object" && !Array.isArray(saved.drafts) &&
@@ -85,13 +81,15 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
     }}>Lokalen Satzentwurf verwerfen</button>
   </div>;
   const suggestions = sessionPlanSuggestions(session.sets, plannedSession);
-  const gym = { done: true, sets: session.sets.map((set, index) => ({ ...loggerSet(set, suggestions[index]), set_id: set.set_id })) };
+  const compatible = session.sets.filter(loggerCompatible);
+  const gym = { done: true, sets: session.sets.flatMap((set, index) => loggerCompatible(set)
+    ? [{ ...loggerSet(set, suggestions[index]), set_id: set.set_id }] : []) };
   const savedDrafts = stored.value?.drafts && typeof stored.value.drafts === "object" && !Array.isArray(stored.value.drafts)
     ? stored.value.drafts : {};
   const initialDrafts = Object.fromEntries(Object.entries(savedDrafts).filter(([id, draft]) => {
     const set = session.sets.find((item) => item.set_id === id);
     if (!set || !draft || typeof draft !== "object") return false;
-    return !(typeof set.reps === "number" && typeof set.load?.value === "number" &&
+    return !(loggerCompatible(set) && typeof set.reps === "number" && typeof set.load?.value === "number" &&
       Number(draft.reps) === set.reps && Number(draft.load) === set.load.value &&
       (draft.RIR === "" || draft.RIR == null ? null : Number(draft.RIR)) === (set.rir ?? null));
   }));
@@ -99,6 +97,12 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
     <>
     {error ? <p className="notice is-error" role="alert">{error}</p> : null}
     {storageError ? <p className="notice is-error" role="alert">{storageError}</p> : null}
+    {session.sets.filter((set) => !loggerCompatible(set)).map((set) => (
+      <div className="notice" key={set.set_id}>
+        <p>Der Satzlogger benötigt Übungsnamen und Lasten in kg: {set.recorded_name || "Übung ohne Namen"}.</p>
+        <button type="button" className="text-button" onClick={onOpenDetails}>Satzdetails öffnen</button>
+      </div>
+    ))}
     {past.date !== date ? <p className="quiet">Frühere Leistungen werden geladen …</p> : null}
     {past.warning ? <p className="notice" role="status">{past.warning}</p> : null}
     {plannedSession ? <details>
@@ -107,9 +111,15 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
       <SessionSummary session={plannedSession} planned />
     </details> : null}
     <SetLogger gym={gym} date={date} history={past.entries} requireExplicitValues v2Suggestions continuous
-      busy={busy || past.date !== date} saveError={saveError || error} draftWarning={storageError || draftWarning} initialDrafts={initialDrafts}
-      onDraftsChange={(drafts) => setStorageError(writeSessionDraft(draftOwner, date, session.session_id,
-        Object.keys(drafts).length ? { revision: getRevision(), drafts } : null))}
+      busy={busy || past.date !== date} draftEditableWhileBusy={draftEditableWhileBusy && past.date === date}
+      saveError={saveError || error} draftWarning={storageError || draftWarning} initialDrafts={initialDrafts}
+      onDraftsChange={(drafts) => {
+        const hasDrafts = Object.keys(drafts).length > 0;
+        const warning = writeSessionDraft(draftOwner, date, session.session_id,
+          hasDrafts ? { revision: getRevision(), drafts } : null);
+        setStorageError(warning);
+        if (!warning) onDraftWritten?.(hasDrafts);
+      }}
       onDraftChange={onDraftChange}
       historicalLoadCompatible={(set, recent) => typeof set.load_convention === "string" &&
         set.load_convention.length > 0 && set.load_convention === recent?.load_convention &&
@@ -126,17 +136,26 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
         undo.current = [];
         const source = operation.set;
         if (onUpdate((sets) => {
-          sets.splice(operation.index, 0, {
+          const anchor = operation.sourceSetId ? compatible[operation.index - 1]?.set_id : null;
+          const anchorIndex = anchor ? sets.findIndex((set) => set.set_id === anchor) : -1;
+          if (operation.sourceSetId && (!anchor || anchorIndex < 0)) return false;
+          const at = anchor ? anchorIndex + 1 : sets.length;
+          sets.splice(at, 0, {
             set_id: id, recorded_name: source.exercise,
             ...(source.exercise_id != null ? { exercise_id: source.exercise_id } : {}),
             ...(source.variant_id != null ? { variant_id: source.variant_id } : {}),
             ...(source.personal_exercise_id != null ? { personal_exercise_id: source.personal_exercise_id } : {}),
           });
-        }) === false) return false;
-        return true;
+        }) === false) {
+          setError("Der Satz konnte gerade nicht hinzugefügt werden.");
+          return false;
+        }
+        return id;
       }}
       onActualsChange={(_section, _field, changes, index, metadata) => {
-        const current = session.sets[index];
+        const id = compatible[index]?.set_id;
+        const current = session.sets.find((set) => set.set_id === id);
+        if (!current) return false;
         if (metadata?.action === "undo") {
           const previous = undo.current.at(-1);
           if (!previous || !current || current.set_id !== previous.after.set_id ||
@@ -146,7 +165,8 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
             return false;
           }
           if (onUpdate((sets) => {
-            const target = sets[index];
+            const target = sets.find((set) => set.set_id === id);
+            if (!target) return false;
             for (const key of ["reps", "load", "rir"]) {
               if (Object.hasOwn(previous.before, key)) target[key] = structuredClone(previous.before[key]);
               else delete target[key];
@@ -168,7 +188,9 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
         }
         if (Object.hasOwn(changes, "RIR")) after.rir = changes.RIR === "" ? null : changes.RIR;
         if (onUpdate((sets) => {
-          sets[index] = after;
+          const originalIndex = sets.findIndex((set) => set.set_id === id);
+          if (originalIndex < 0) return false;
+          sets[originalIndex] = after;
         }) === false) {
           setError("Der Satz konnte gerade nicht geändert werden.");
           return false;
