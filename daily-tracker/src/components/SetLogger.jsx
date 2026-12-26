@@ -169,6 +169,14 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const plan = [set.planned_reps && `${set.planned_reps} Wdh.`, set.planned_load && set.planned_load !== "N/A" && set.planned_load].filter(Boolean).join(", ");
   const exercise = movementFor(set, catalog);
 
+  function confirmSave() {
+    try {
+      return Promise.resolve(onSetSaved?.());
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
   function saveSet() {
     if (!canSave || savingRef.current) return null;
     if (continuous) updateDrafts({ ...draftsRef.current, [key]: { ...draft } });
@@ -178,7 +186,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     if (continuous) {
       savingRef.current = true;
       setLocalError("");
-      confirmation = Promise.resolve().then(() => onSetSaved?.()).then((confirmed) => {
+      confirmation = confirmSave().then((confirmed) => {
         if (confirmed === true) {
           const nextDrafts = { ...draftsRef.current };
           delete nextDrafts[key];
@@ -277,7 +285,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     }
     savingRef.current = true;
     setLocalError("");
-    return Promise.resolve().then(() => onSetSaved?.()).then((confirmed) => {
+    return confirmSave().then((confirmed) => {
       if (confirmed !== true) {
         setLocalError("Rückgängig wurde nicht bestätigt. Prüfe den Speicherstand.");
         return false;
