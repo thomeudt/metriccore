@@ -25,11 +25,12 @@ function activeMovement(set, index, startImmediately, catalog) {
   return {
     mode: "active", id: approved?.id ?? null, name: set.exercise, tempo: set.tempo, setIndex: index, startImmediately,
     alreadyRecorded: isSetDone(set),
-    prescription: { reps: set.planned_reps, load: set.planned_load, rir: set.RIR },
+    prescription: { reps: set.planned_reps, load: set.planned_load, rir: set.planned_rir ?? set.RIR,
+      rest: set.rest_seconds == null ? null : `${set.rest_seconds} s` },
   };
 }
 
-export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, historicalLoadCompatible = () => true }) {
+export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, onRestStart, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, v2Suggestions = false, historicalLoadCompatible = () => true, currentLoadCompatible = historicalLoadCompatible }) {
   const sets = gym.sets;
   const firstOpen = sets.findIndex((s) => !isSetDone(s));
   const [picked, setPicked] = useState(null);
@@ -101,14 +102,19 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function suggestion() {
     if (isSetDone(set)) return { load: set.load, reps: set.reps, RIR: toNumber(set.RIR) };
     const position = group.idx.indexOf(index);
-    const before = group.idx.slice(0, position).map((i) => sets[i]).filter(isSetDone).pop();
+    const previous = v2Suggestions
+      ? sets.slice(0, index).filter((item) => sameExercise(set, item))
+      : group.idx.slice(0, position).map((i) => sets[i]);
+    const before = previous.filter(isSetDone).pop();
     const recent = last?.sets[position] || last?.sets.at(-1);
     // Reihenfolge: vorheriger Satz, dann Plan, dann letztes Mal
     return {
-      load: (historicalLoadCompatible(set, before) ? toNumber(before?.load) : null) ?? firstNumber(set.planned_load) ??
+      load: (currentLoadCompatible(set, before) ? toNumber(before?.load) : null) ?? firstNumber(set.planned_load) ??
         (historicalLoadCompatible(set, recent) ? toNumber(recent?.load) : null) ?? (requireExplicitValues ? "" : 0),
-      reps: toNumber(before?.reps) ?? firstNumber(set.planned_reps) ?? toNumber(recent?.reps) ?? (requireExplicitValues ? "" : 10),
-      RIR: toNumber(before?.RIR) ?? firstNumber(set.RIR) ?? toNumber(recent?.RIR),
+      reps: (v2Suggestions ? firstNumber(set.planned_reps) : null) ?? toNumber(before?.reps) ??
+        firstNumber(set.planned_reps) ?? toNumber(recent?.reps) ?? (requireExplicitValues ? "" : 10),
+      RIR: (v2Suggestions ? firstNumber(set.planned_rir) : null) ?? toNumber(before?.RIR) ??
+        firstNumber(set.planned_rir) ?? firstNumber(set.RIR) ?? toNumber(recent?.RIR),
     };
   }
 
@@ -146,7 +152,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     onActualsChange("gym", "sets", { reps: draft.reps, load: draft.load, RIR: draft.RIR ?? "" }, index);
     if (!gym.done) onNestedChange(["gym", "done"], true);
     onSetSaved?.();
-    onRestStart?.();
+    onRestStart?.(set.rest_seconds);
     setUndoStack((u) => [...u, { index, before: { reps: set.reps, load: set.load, RIR: set.RIR } }]);
     setDrafts((d) => ({ ...d, [index]: undefined }));
     // Weiter zum naechsten offenen Satz, zuerst innerhalb der Uebung

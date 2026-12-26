@@ -45,6 +45,7 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
           <div><dt>Wdh. (Plan)</dt><dd>{display(prescription.reps)}</dd></div>
           <div><dt>Last (Plan)</dt><dd>{display(prescription.load)}</dd></div>
           <div><dt>RIR (Plan/Eintrag)</dt><dd>{display(prescription.rir)}</dd></div>
+          {prescription.rest != null && <div><dt>Pause (Plan)</dt><dd>{display(prescription.rest)}</dd></div>}
         </dl>
       </div>
       <div className="active-actions">

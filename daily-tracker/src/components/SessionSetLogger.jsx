@@ -3,6 +3,7 @@ import SetLogger from "./SetLogger.jsx";
 import { loggerHistory } from "../helpers/sessionLoggerHistory.js";
 import { loadTimelineRange } from "../helpers/sessionTimeline.js";
 import SessionSummary from "./SessionSummary.jsx";
+import { sessionPlanSuggestions } from "../helpers/sessionPlanSuggestions.js";
 
 function compatible(set) {
   const load = set.load;
@@ -11,20 +12,26 @@ function compatible(set) {
       (typeof load.unit === "string" && load.unit.toLowerCase() === "kg")));
 }
 
-function loggerSet(set) {
+function loggerSet(set, planned) {
+  const min = planned?.reps?.min;
+  const max = planned?.reps?.max;
+  const reps = min == null ? "" : max != null && max !== min ? `${min}-${max}` : String(min);
+  const load = planned?.load;
   return {
     exercise: set.recorded_name,
     exercise_id: set.exercise_id,
     variant_id: set.variant_id,
     personal_exercise_id: set.personal_exercise_id,
-    planned_reps: "",
-    planned_load: "",
+    planned_reps: reps,
+    planned_load: typeof load?.value === "number" && typeof load.unit === "string" && load.unit.toLowerCase() === "kg" ? load.value : "",
+    planned_rir: planned?.rir,
     reps: set.reps ?? "",
     load: set.load?.value ?? "",
     load_convention: set.load?.convention,
     load_label: set.load?.label,
     RIR: set.rir ?? "",
-    tempo: set.tempo ?? "",
+    tempo: set.tempo ?? planned?.tempo ?? "",
+    rest_seconds: planned?.rest_seconds,
   };
 }
 
@@ -51,21 +58,23 @@ export default function SessionSetLogger({ session, plannedSession, date, onUpda
       Bearbeite unklare oder anders bezeichnete Lasten in den Satzdetails.</p>;
   }
   if (past.date !== date) return <p className="quiet">Frühere Leistungen werden geladen …</p>;
-  const gym = { done: true, sets: session.sets.map(loggerSet) };
+  const suggestions = sessionPlanSuggestions(session.sets, plannedSession);
+  const gym = { done: true, sets: session.sets.map((set, index) => loggerSet(set, suggestions[index])) };
   return (
     <>
     {error ? <p className="notice is-error" role="alert">{error}</p> : null}
     {past.warning ? <p className="notice" role="status">{past.warning}</p> : null}
     {plannedSession ? <details>
       <summary>Aktuellen Plan für diese Einheit ansehen</summary>
-      <p className="quiet">Die Vorgaben sind nicht einzelnen Ist-Sätzen zugeordnet.</p>
+      <p className="quiet">Nur eindeutig zugeordnete Vorgaben erscheinen als Vorschläge im Satzlogger.</p>
       <SessionSummary session={plannedSession} planned />
     </details> : null}
-    <SetLogger gym={gym} date={date} history={past.entries} requireExplicitValues
+    <SetLogger gym={gym} date={date} history={past.entries} requireExplicitValues v2Suggestions
       onDraftChange={onDraftChange}
       historicalLoadCompatible={(set, recent) => typeof set.load_convention === "string" &&
         set.load_convention.length > 0 && set.load_convention === recent?.load_convention &&
         (set.load_label ?? null) === (recent?.load_label ?? null)}
+      currentLoadCompatible={() => true}
       getJson={getJson} postJson={postJson} putJson={putJson}
       restSince={restSince} onRestStart={onRestStart} onClose={onSave} onSetSaved={onSave}
       onNestedChange={(_path, _sets, operation) => {
