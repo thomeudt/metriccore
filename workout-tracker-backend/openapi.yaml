@@ -1119,11 +1119,12 @@ paths:
         schema: { type: string, pattern: '^[A-Za-z0-9._:-]{1,100}$' }
     get:
       operationId: listIntervalsActivityLaps
-      summary: List laps for a current-user Intervals.icu activity
+      summary: List analyzed intervals for a current-user Intervals.icu activity
+      description: Returns the provider's icu_intervals array; the laps path is retained for compatibility.
       x-required-scope: intervals:read
       responses:
         '200':
-          description: Activity laps
+          description: Analyzed activity intervals
           content:
             application/json:
               schema:
