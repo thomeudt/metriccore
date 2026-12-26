@@ -56,14 +56,10 @@ const createMeasurementsRouter = require("./routes/measurementsRoutes.js");
 const createPhotosRouter = require("./routes/photosRoutes.js");
 const createCheckinRouter = require("./routes/checkinRoutes.js");
 const createExerciseRegistryRouter = require("./routes/exerciseRegistryRoutes");
-const createRateLimiter = require("./services/rateLimiter");
-
-
 const app = express();
 const PORT = process.env.PORT || 8000;
 
 // Middleware
-app.use("/api", createRateLimiter({ limit: 300 }));
 app.use(async (_req, res, next) => {
   if (!(await databaseReady)) return res.status(503).json({ error: "Database migration failed" });
   next();

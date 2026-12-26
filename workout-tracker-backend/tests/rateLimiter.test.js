@@ -1,27 +1,8 @@
 const express = require("express");
 const request = require("supertest");
+const sqlite3 = require("sqlite3");
+const { promisify } = require("node:util");
 const createRateLimiter = require("../services/rateLimiter");
-
-jest.mock("../config/auth", () => ({
-  requireUser: async (_req, res) => {
-    res.status(401).json({ error: "Unauthorized" });
-    return null;
-  },
-}));
-
-const createMeasurementsRouter = require("../routes/measurementsRoutes");
-const createPhotosRouter = require("../routes/photosRoutes");
-const createCheckinRouter = require("../routes/checkinRoutes");
-
-function appWithRouters() {
-  const db = { get() {}, all() {} };
-  return express()
-    .use("/api", createRateLimiter({ limit: 300 }))
-    .use(createMeasurementsRouter(db))
-    .use(createPhotosRouter(db))
-    .use(createCheckinRouter(db))
-    .get("/api/actuals", (_req, res) => res.sendStatus(204));
-}
 
 test("returns 429 after the configured request limit is reached", async () => {
   const app = express()
@@ -32,25 +13,66 @@ test("returns 429 after the configured request limit is reached", async () => {
   await request(app).get("/limited").expect(429, { error: "Too many requests" });
 });
 
-test("the shared API limit still applies to unrelated routes", async () => {
-  const app = appWithRouters();
-  for (let i = 0; i < 300; i++) await request(app).get("/api/actuals").expect(204);
-  await request(app).get("/api/actuals").expect(429, { error: "Too many requests" });
-});
+describe("production API rate limiting", () => {
+  let app;
+  let db;
 
-test.each([
-  ["/api/measurements", "delete", "/api/measurements/2030-01-05", "/api/measurements-extra"],
-  ["/api/photos", "get", "/api/photos/1/content", "/api/photos-extra"],
-  ["/api/checkin/status", "get", "/api/checkin/status", "/api/checkin-extra"],
-])("%s uses its own limit without counting unrelated routes", async (path, method, nested, lookalike) => {
-  const app = appWithRouters().get(lookalike, (_req, res) => res.sendStatus(204));
+  beforeAll(async () => {
+    db = new sqlite3.Database(":memory:");
+    await promisify(db.exec.bind(db))(`
+      CREATE TABLE measurements (
+        id INTEGER PRIMARY KEY, user_id TEXT, date TEXT,
+        weight_kg REAL, waist_narrow_cm REAL, navel_cm REAL
+      );
+      CREATE TABLE photos (
+        id INTEGER PRIMARY KEY, user_id TEXT, date TEXT, kind TEXT, path TEXT
+      );
+    `);
+    jest.doMock("../db/connection", () => db);
+    jest.doMock("../config/auth", () => ({
+      requireUser: async (req, res) => req.get("X-Test-User")
+        ? { userId: req.get("X-Test-User") } : (res.sendStatus(401), null),
+    }));
+    jest.doMock("../services/openaiClient", () => ({}));
+    const listen = jest.spyOn(express.application, "listen").mockImplementation(function () {
+      app = this;
+    });
+    try {
+      require("../server");
+    } finally {
+      listen.mockRestore();
+    }
+  });
 
-  for (let i = 0; i < 120; i++) await request(app).get("/api/actuals").expect(204);
-  for (let i = 0; i < 120; i++) await request(app).get(path).expect(401);
-  await request(app)[method](nested).expect(429, { error: "Too many requests" });
-  await request(app).get("/api/actuals").expect(204);
-  await request(app).get(lookalike).expect(204);
+  afterAll(async () => {
+    await promisify(db.close.bind(db))();
+  });
 
-  const other = path.startsWith("/api/measurements") ? "/api/photos" : "/api/measurements";
-  await request(app).get(other).expect(401);
+  test("normal API traffic remains available beyond the former global limit", async () => {
+    for (let i = 0; i < 301; i++) {
+      await request(app).get("/api/session-policy").set("X-Test-User", "owner").expect(200);
+    }
+    for (const path of ["/api/measurements", "/api/photos?date=2026-03-02", "/api/checkin/status?date=2026-03-02"]) {
+      await request(app).get(path).set("X-Test-User", "owner").expect(200);
+    }
+    await request(app).get("/api/session-policy").expect(401);
+  });
+
+  test.each([
+    ["../routes/measurementsRoutes", "/api/measurements"],
+    ["../routes/photosRoutes", "/api/photos?date=2026-03-02"],
+    ["../routes/checkinRoutes", "/api/checkin/status?date=2026-03-02"],
+  ])("%s remains available beyond the former route limit", async (router, path) => {
+    const isolatedApp = express().use(require(router)(db));
+    for (let i = 0; i < 121; i++) {
+      await request(isolatedApp).get(path).set("X-Test-User", "owner").expect(200);
+    }
+  });
+
+  test("authentication requests remain rate limited", async () => {
+    for (let i = 0; i < 30; i++) await request(app).get("/auth/config").expect(200);
+    await request(app).get("/auth/config").expect(429);
+    for (let i = 0; i < 30; i++) await request(app).post("/api/auth/link/google").expect(401);
+    await request(app).post("/api/auth/link/google").expect(429);
+  });
 });
