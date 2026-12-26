@@ -99,6 +99,9 @@ if (process.env.EXPECT_SESSION_V2) {
   assert.equal((await first.sessionCapabilities()).cutover_date, "2090-01-01");
   assert.equal((await first.sessionCapabilities()).default_format, "v1");
   await assert.rejects(write(first, "contract-user-a", "2090-01-05", { sleep_h: 8 }, "0"), /v2|stichtag|cutover/i);
+  const existingLegacy = await first.actualsState("2090-01-08");
+  await assert.rejects(first.write("2090-01-08", { sleep_h: 8 }, existingLegacy.revision), /read-only/i);
+  assert.equal((await first.day("2090-01-08")).data.sleep_h, 7);
   await assert.rejects(first.saveSessionDay("plans", { ...v2Plan, date: "2089-12-31" }, 0), /v1|stichtag|cutover/i);
   await assert.rejects(client("contract-user-a").saveSessionDay("plans", v2Plan, 0), /not approved/i);
   assert.equal((await first.sessionDay("plans", day)).revision, 0);

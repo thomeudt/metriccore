@@ -3,7 +3,7 @@ const { actualRules, validateChanged } = require("./domainValidation");
 const { assertLegacyDocument } = require("./sessionVersionGuard");
 const { transaction } = require("./dailyPlanStore");
 const { assertPatchArraysPreserved } = require("./retainedFields");
-const { assertNewDayFormat } = require("./sessionCutover");
+const { assertNewDayFormat, assertLegacyCutoverWrite } = require("./sessionCutover");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const forbidden = new Set(["__proto__", "prototype", "constructor"]);
@@ -74,6 +74,7 @@ async function patchDay(db, userId, date, changes, append, expected) {
   }
 
   return transaction(db, async (conn) => {
+    assertLegacyCutoverWrite(date);
     const rows = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE user_id = ? AND date = ? ORDER BY id LIMIT 2", [userId, date]);
     if (rows.length > 1) throw failure(409, "Multiple entries exist for this date. Select an entry by ID.");
     const row = rows[0];
@@ -138,6 +139,7 @@ async function updateSets(db, userId, id, expected, operations) {
   return transaction(db, async (conn) => {
   const [row] = await all(conn, "SELECT id, date, data, mutation_revision FROM actuals WHERE id = ? AND user_id = ?", [id, userId]);
   if (!row) throw failure(404, "Training entry not found.");
+  assertLegacyCutoverWrite(row.date);
   if (expected !== version(row)) throw failure(409, "Training entry changed; reload it before updating sets.");
   let day;
   try { day = JSON.parse(row.data); }

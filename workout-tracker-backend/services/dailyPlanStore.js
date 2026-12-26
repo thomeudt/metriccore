@@ -3,7 +3,7 @@ const { planRules, validateChanged } = require("./domainValidation");
 const { assertNoMisfiled } = require("./sessionVersionGuard");
 const { assertPlanUnknownFields, applyTargetOperations } = require("./planUnknownFields");
 const { dayPlanJsonSchema } = require("../schemas/dayPlanSchema");
-const { assertNewDayFormat } = require("./sessionCutover");
+const { assertNewDayFormat, assertLegacyCutoverWrite } = require("./sessionCutover");
 
 const queues = new WeakMap();
 
@@ -99,6 +99,7 @@ function combinesSetTypes(target) {
 }
 
 async function assertLegacyWritable(db, userId, dates) {
+  for (const date of dates) assertLegacyCutoverWrite(date);
   for (const date of dates) await assertNoMisfiled(db, all, userId, "plan", date, date);
   const [table] = await all(db, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2_days'");
   if (!table) return;

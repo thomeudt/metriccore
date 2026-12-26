@@ -26,8 +26,9 @@ corresponding complete v1 workflow. It is not a production-readiness claim.
   is configured; an installation without v1 days defaults to v2. This
   installation default is persisted. An invalid date fails closed. The
   authenticated session policy and v2 capabilities report the same values.
-  Existing v1 and v2 days retain their format and remain editable when the
-  date changes or is removed. Explicit local plan moves preserve their format.
+  Existing v1 and v2 days retain their format without conversion. Existing v1
+  days on or after the configured cutover remain readable but are read-only,
+  including deletes, imports and moves; v2 days remain editable.
 - Do not activate the cutover until MCP plan, set-recording and workout
   workflows and cross-version strength progression have been verified.
 - V1 and v2 remain separate; reads do not convert either format. V1 operations
