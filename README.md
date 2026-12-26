@@ -2,7 +2,7 @@
 
 The strength half of your cycling training. Self-hosted, and your AI can read it.
 
-> Screenshot coming soon.
+![MetricCore training day with example data](docs/screenshot-redacted.png)
 
 - Keep strength and cycling in one plan.
 - Follow sets with movement, tempo, and voice cues.
