@@ -9,6 +9,27 @@ import { getVoiceMode, playVoice, playVoiceSample, preloadVoice, setVoiceMode, s
 
 const PREPARATION_MS = 3000;
 const display = (value) => value == null || value === "" || value === "N/A" ? "Nicht angegeben" : String(value);
+const phaseCues = {
+  lift: {
+    concentric: { label: "Heben", clip: "concentric" },
+    eccentric: { label: "Absenken", clip: "eccentric" },
+  },
+  default: {
+    concentric: { label: "Bewegen", clip: "move" },
+    eccentric: { label: "Ablassen", clip: "lower" },
+  },
+  hold: { label: "Halten", clip: "hold" },
+};
+
+function phaseCue(phase, voiceCues) {
+  const cue = phase === "target" || phase === "start"
+    ? phaseCues.hold : phaseCues[voiceCues === "lift" ? "lift" : "default"][phase];
+  return voiceCues === "static" ? { ...cue, clip: null } : cue;
+}
+
+function announceCue(clip, elapsedSinceCue) {
+  void playVoice(clip, performance.now() - elapsedSinceCue);
+}
 
 export default function ActiveSetView({ id, name, tempo: inputTempo, prescription, startImmediately, alreadyRecorded, draft, onDraftChange, busy, saveError, draftWarning, onClose, onComplete, canComplete }) {
   const exercise = exercises.find((item) => item.id === id && item.review.status === "approved");
@@ -20,16 +41,15 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
     autoplay: startImmediately, preparationMs: PREPARATION_MS,
     onProgress: (from, current) => {
       if (voiceMode !== "off" && from < -1200 && current >= -1200) {
-        void playVoice("set-start", performance.now() - (current + 1200));
+        announceCue("set-start", current + 1200);
       }
     },
     onEvents: (events, current) => {
       if (voiceMode !== "tempo") return;
       for (const event of events) {
         if (event.type !== "phase-transition" || event.atMs === 0) continue;
-        const name = event.phase === "target" || event.phase === "start" ? "hold" :
-          exercise?.voiceCues === "lift" ? event.phase : null;
-        if (name) void playVoice(name, performance.now() - (current - event.atMs));
+        const { clip } = phaseCue(event.phase, exercise?.voiceCues);
+        if (clip) announceCue(clip, current - event.atMs);
       }
     },
   });
@@ -54,9 +74,7 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
   }
 
   const progress = playback.preparing ? 1 + playback.elapsed / PREPARATION_MS : playback.phaseProgress;
-  const label = exercise?.voiceCues === "lift"
-    ? ({ concentric: "Heben", eccentric: "Absenken" }[playback.phase] ?? playback.phaseLabel)
-    : playback.phaseLabel;
+  const { label } = phaseCue(playback.phase, exercise?.voiceCues);
   const phaseLabel = playback.preparing ? "Vorbereitung" : label;
   return (
     <div className="active-set">

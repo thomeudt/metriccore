@@ -6,6 +6,10 @@ import { createTempoClock, parseTempo, positionAt, tempoAt, tempoEventsBetween }
 
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+it.each(["plank", "side-plank", "farmer-carry"])("marks %s as a static voice exercise", (id) => {
+  expect(exercises.find((exercise) => exercise.id === id)?.voiceCues).toBe("static");
+});
+
 describe("movement geometry", () => {
   for (const exercise of exercises.filter((item) => !item.rig)) {
     it(`preserves limb lengths and finite coordinates for ${exercise.name}`, () => {

@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 
 let listeners = [];
@@ -190,7 +191,7 @@ it.each([
 it("reuses decoded clips after a suspended context is replaced", async () => {
   const { voice, contexts } = await setup({ stored: "sets" });
   document.dispatchEvent(new Event("touchend"));
-  await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(9));
+  await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
   contexts[0].state = "suspended";
   contexts[0].resume.mockImplementation(() => new Promise(() => {}));
   vi.useFakeTimers();
@@ -205,7 +206,7 @@ it("reuses decoded clips after a suspended context is replaced", async () => {
 it("does not reuse a pending decode from a replaced context", async () => {
   const { voice, contexts, started } = await setup({ stored: "sets", stuckFirst: true, stuckFirstDecode: true });
   document.dispatchEvent(new Event("touchend"));
-  await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(9));
+  await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
   await vi.waitFor(() => expect(contexts[0].close).toHaveBeenCalledOnce(), { timeout: 1500 });
   document.dispatchEvent(new Event("click"));
   await voice.playVoice("hold");
@@ -216,7 +217,7 @@ it("does not reuse a pending decode from a replaced context", async () => {
 it("plays a timed cue if the current context resumes within its deadline", async () => {
   const { voice, contexts, started } = await setup({ stored: "sets" });
   document.dispatchEvent(new Event("touchend"));
-  await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(9));
+  await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
   contexts[0].state = "suspended";
   contexts[0].resume.mockImplementation(() => new Promise(() => {}));
   document.dispatchEvent(new Event("click"));
@@ -292,6 +293,39 @@ it("reports a sample that cannot be loaded within five seconds", async () => {
 it("prefetches saved voice files before a context exists", async () => {
   const { voice, contexts, fetchMock } = await setup({ stored: "sets" });
   voice.preloadVoice();
-  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(9));
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(11));
   expect(contexts).toHaveLength(0);
+});
+
+it("replaces a playing phase clip with the next one after one second", async () => {
+  const { voice, contexts, started, stopSource } = await setup({ stored: "tempo" });
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  document.dispatchEvent(new Event("touchend"));
+  await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
+  await voice.playVoice("move");
+  now.mockReturnValue(1000);
+  await voice.playVoice("lower");
+  expect(started.filter((buffer) => buffer?.decoded)).toHaveLength(2);
+  expect(stopSource).toHaveBeenCalledOnce();
+});
+
+it("has a manifest entry and master for every voice clip", () => {
+  const source = readFileSync("src/audio/voice.js", "utf8");
+  const names = [...source.matchAll(/import\("\.\.\/assets\/audio\/de\/([^"]+\.mp3)"\)/g)]
+    .map((match) => match[1]);
+  const manifest = JSON.parse(readFileSync("audio-masters/de-f4/manifest.json", "utf8"));
+  expect(names).toContain("move.mp3");
+  expect(names).toContain("lower.mp3");
+  for (const [name, transcript] of [
+    ["move.mp3", "Bewegen."], ["lower.mp3", "Ablassen."],
+    ["concentric.mp3", "Heben."], ["eccentric.mp3", "Absenken."], ["hold.mp3", "Halten."],
+  ]) {
+    expect(manifest.clips.find((clip) => clip.file.endsWith(`/${name}`))?.transcript).toBe(transcript);
+  }
+  for (const name of names) {
+    const entry = manifest.clips.find((clip) => clip.file === `../../src/assets/audio/de/${name}`);
+    expect(entry, name).toBeDefined();
+    expect(existsSync(`src/assets/audio/de/${name}`), name).toBe(true);
+    expect(existsSync(`audio-masters/de-f4/${entry.master}`), name).toBe(true);
+  }
 });

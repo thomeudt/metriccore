@@ -63,6 +63,24 @@
       "master": "eccentric.wav"
     },
     {
+      "file": "../../src/assets/audio/de/move.mp3",
+      "transcript": "Bewegen.",
+      "duration_s": 0.74,
+      "loudness_lufs": -18.5,
+      "peak_dbtp": -4.8,
+      "recognised": "Bewegen.",
+      "master": "move.wav"
+    },
+    {
+      "file": "../../src/assets/audio/de/lower.mp3",
+      "transcript": "Ablassen.",
+      "duration_s": 0.74,
+      "loudness_lufs": -18.5,
+      "peak_dbtp": -2.4,
+      "recognised": "Ablassen.",
+      "master": "lower.wav"
+    },
+    {
       "file": "../../src/assets/audio/de/set-complete.mp3",
       "transcript": "Satz beendet.",
       "duration_s": 1.13,
