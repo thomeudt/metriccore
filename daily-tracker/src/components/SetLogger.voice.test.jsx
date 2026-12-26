@@ -25,7 +25,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("announces new sets and the last set, but not corrections or undo", () => {
+it("announces new legacy sets but not an unconfirmed workout completion, corrections, or undo", () => {
   const rest = vi.fn();
   const cancel = vi.fn();
   const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "", rest_seconds: 30 };
@@ -34,13 +34,13 @@ it("announces new sets and the last set, but not corrections or undo", () => {
   expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete"]);
   expect(rest).toHaveBeenLastCalledWith(30, { announce: true });
   fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
-  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete", "workout-complete"]);
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete"]);
   fireEvent.click(screen.getByRole("button", { name: /Übung.*2 von 2 Sätzen/ }));
   fireEvent.click(screen.getByRole("button", { name: "Satz ändern" }));
   expect(rest).toHaveBeenLastCalledWith(30, { announce: false });
   fireEvent.click(screen.getByRole("button", { name: "Letzten Satz zurücknehmen" }));
   expect(cancel).toHaveBeenCalledOnce();
-  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete", "workout-complete"]);
+  expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete"]);
 });
 
 it("keeps the completion prompt playing after the active dialog closes", async () => {

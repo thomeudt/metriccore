@@ -220,7 +220,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     const open = (i) => i !== index && !isSetDone(sets[i]);
     const rest = sets.map((_, i) => i).filter(open);
     onRestStart?.(set.rest_seconds, { announce: !alreadyDone && rest.length > 0 });
-    if (!alreadyDone && !continuous) void playVoice(rest.length ? "set-complete" : "workout-complete");
+    if (!alreadyDone && !continuous && rest.length) void playVoice("set-complete");
     if (!alreadyDone && continuous && rest.length) {
       void confirmation.then((confirmed) => {
         const state = window.history.state;
