@@ -297,8 +297,9 @@ app.post('/api/actuals', async (req, res) => {
     return res.status(400).json({ error: 'Ungueltige Daten. Ein Datum ist erforderlich.' });
   }
   if (rejectVersionedActual(res, dailyActuals)) return;
-  if (Array.isArray(dailyActuals.gym?.sets) && !validSetElements(dailyActuals.gym.sets)) {
-    return res.status(400).json({ error: "Gym sets must be objects." });
+  if (dailyActuals.gym != null && Object.hasOwn(dailyActuals.gym, "sets") &&
+      (!Array.isArray(dailyActuals.gym.sets) || !validSetElements(dailyActuals.gym.sets))) {
+    return res.status(400).json({ error: "Gym sets must be an array of objects." });
   }
   try {
     validateChanged(dailyActuals, undefined, actualRules, true);

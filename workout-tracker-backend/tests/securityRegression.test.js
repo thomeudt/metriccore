@@ -419,6 +419,14 @@ describe("API security regression tests", () => {
 
   test("rejects malformed new sets and keeps historical malformed sets readable", async () => {
     const user = "invalid-set-owner", date = "2026-04-11";
+    for (const invalid of [null, {}, 1, "sets"]) {
+      await request(app).post("/api/actuals").set("X-Test-User", user)
+        .send({ date, gym: { sets: invalid } }).expect(400);
+    }
+    for (const [index, gym] of [{}, { sets: [] }, { sets: [{ reps: 8 }] }].entries()) {
+      await request(app).post("/api/actuals").set("X-Test-User", `${user}-${index}`)
+        .send({ date, gym }).expect(201);
+    }
     for (const invalid of [null, [], 1, "set"]) {
       await request(app).post("/api/actuals").set("X-Test-User", user)
         .send({ date, gym: { sets: [invalid] } }).expect(400);

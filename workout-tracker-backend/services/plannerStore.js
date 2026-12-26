@@ -153,6 +153,10 @@ async function saveScheduledWorkout(db, userId, { uid, date, workout_id: workout
     await assertNoPendingWorkoutSync(conn, userId, uid, eventId);
     const previous = await get(conn, `SELECT date, workout_id, event_id FROM planner_scheduled_workouts
       WHERE user_id = ? AND uid = ?`, [userId, uid]);
+    if (previous) {
+      await assertNoExternalWrite(conn, userId, uid, previous.event_id);
+      await assertNoPendingWorkoutSync(conn, userId, uid, previous.event_id);
+    }
     const links = await linkedWorkouts(conn, userId);
     if (links.some((link) => link.provider === "intervals" &&
         ((link.uid === uid && (!previous || previous.date !== date || previous.workout_id !== workoutId ||
@@ -176,6 +180,12 @@ async function deleteScheduledWorkout(db, userId, eventId) {
   return transaction(db, async (conn) => {
     await assertNoExternalWrite(conn, userId, null, eventId);
     await assertNoPendingWorkoutSync(conn, userId, null, eventId);
+    const existing = await all(conn, `SELECT uid FROM planner_scheduled_workouts
+      WHERE user_id = ? AND event_id = ?`, [userId, eventId]);
+    for (const { uid } of existing) {
+      await assertNoExternalWrite(conn, userId, uid, eventId);
+      await assertNoPendingWorkoutSync(conn, userId, uid, eventId);
+    }
     if ((await linkedWorkouts(conn, userId)).some((link) =>
       link.provider === "intervals" && link.event_id === eventId)) throw linkedConflict();
     await run(conn, "DELETE FROM planner_scheduled_workouts WHERE user_id = ? AND event_id = ?", [userId, eventId]);
