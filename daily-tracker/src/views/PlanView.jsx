@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useState } from "react";
 import PlanSelector from "../components/PlanSelector.jsx";
 import { Shapes } from "../components/Shape.jsx";
-import { useTrainingWeek } from "../hooks/useTrainingWeek.js";
+import { useSessionWeek } from "../hooks/useSessionWeek.js";
 import { daysBetweenIso, fmtDayMonth, fmtNum, fmtRange, fmtWeekdayShort, toNumber } from "../helpers/format.js";
-import { actualsByDate, displayDay } from "../helpers/dayPlanDisplay.js";
+import { displaySessions, hasMultipleActualDays } from "../helpers/mixedDayDisplay.js";
+import { classifySession } from "../helpers/sessions.js";
 import SessionWeek from "./SessionWeek.jsx";
 
 function targetText(t) {
@@ -69,10 +70,19 @@ function Season({ phases, date }) {
   );
 }
 
-export default function PlanView({ getJson, date, withApi, authHeaders, onPlanChanged, onOpenDailyPlan, onOpenV2, onOpenHistory, onStartEntry }) {
-  const { dates, byDate, error, errorCode, loading, plans, actuals, dailyError, dailyErrorCode, dailyLoading } = useTrainingWeek(getJson, date);
-  const mixed = errorCode === "SESSION_V2_UPGRADE_REQUIRED" || dailyErrorCode === "SESSION_V2_UPGRADE_REQUIRED";
-  const training = byDate[date];
+export default function PlanView({ getJson, date, withApi, authHeaders, onPlanChanged, onOpenDailyPlan, onOpenV2, onOpenHistory, onStartEntry, onEditLegacy }) {
+  const [selectedDate, setSelectedDate] = useState(date);
+  const [weekVersion, setWeekVersion] = useState(0);
+  const week = useSessionWeek(getJson, selectedDate, weekVersion);
+  const { dates } = week;
+  const byDate = Object.fromEntries(Object.entries(week.data?.byDate || {}).map(([iso, value]) => [iso,
+    value ? { ...value, snapshot: { ...value.snapshot, ftp_target: value.ftp_target ?? value.snapshot?.ftp_target } } : null]));
+  const error = week.error, loading = week.loading;
+  const plans = week.data ? Object.fromEntries(week.data.plans.filter((item) => item.source === "legacy")
+    .map((item) => [item.date, item.data])) : null;
+  const mixed = [...(week.data?.plans || []), ...(week.data?.actuals || [])].some((item) => item.source === "v2") ||
+    hasMultipleActualDays(week.data?.actuals || []);
+  const training = byDate[selectedDate];
   const phase = training?.macro_phase;
   const nutrition = training?.nutrition;
   const ftpTarget = toNumber(training?.snapshot?.ftp_target);
@@ -85,13 +95,11 @@ export default function PlanView({ getJson, date, withApi, authHeaders, onPlanCh
       typeof event.name === "string" && event.name.trim())
     .sort((a, b) => a.date.localeCompare(b.date));
   const next = milestones[0];
-  const entries = actualsByDate(actuals);
 
   return (
     <div className="page">
       <div className="page-head"><h1>Plan</h1></div>
-      {error && errorCode !== "SESSION_V2_UPGRADE_REQUIRED" ? <p className="notice is-error" role="alert">Der Plan konnte nicht geladen werden ({error}).</p> : null}
-      {dailyError && dailyErrorCode !== "SESSION_V2_UPGRADE_REQUIRED" ? <p className="notice is-error" role="alert">Tagespläne konnten nicht geladen werden ({dailyError}).</p> : null}
+      {error ? <p className="notice is-error" role="alert">Der Plan konnte nicht geladen werden ({error}).</p> : null}
       {loading ? <p className="quiet">Plan wird geladen …</p> : null}
 
       {phase ? (
@@ -140,21 +148,30 @@ export default function PlanView({ getJson, date, withApi, authHeaders, onPlanCh
       ) : null}
 
       {mixed ? <SessionWeek getJson={getJson} date={date} onOpenV2={onOpenV2}
-        onOpenHistory={onOpenHistory} onOpenDailyPlan={onOpenDailyPlan} onStartEntry={onStartEntry} /> : training ? (
+        onDateChange={setSelectedDate} sharedWeek={week} onRetry={() => setWeekVersion((value) => value + 1)}
+        onOpenHistory={onOpenHistory} onOpenDailyPlan={onOpenDailyPlan} onStartEntry={onStartEntry} onEditLegacy={onEditLegacy} /> : week.data ? (
         <section className="block">
           <h2>Diese Woche</h2>
           <ul className="plan-week">
             {dates.map((iso) => {
-              const template = byDate[iso]?.training_day?.template;
-              const data = entries.get(iso);
-              const day = displayDay(template, plans?.[iso], data, !!plans);
+              const rawTemplate = byDate[iso]?.training_day?.template;
+              const template = rawTemplate?.type || rawTemplate?.session ? rawTemplate : null;
+              const dayPlans = week.data.plans.filter((item) => item.date === iso);
+              const dayActuals = week.data.actuals.filter((item) => item.date === iso);
+              const sessions = displaySessions(dayPlans, dayActuals, template);
+              const gym = sessions.filter((session) => session.sport === "gym" && session.shape !== "free");
+              const ride = sessions.filter((session) => session.sport === "ride" && session.shape !== "free");
+              const rest = !sessions.length && (dayPlans.length > 0 || classifySession(template).rest);
+              const done = sessions.some((session) => session.shape === "filled");
               return (
                 <li key={iso} className={iso === date ? "is-today" : ""}>
                   <span>{fmtWeekdayShort(iso)}</span>
-                  <Shapes gym={day.gym} ride={day.ride} gymDone={day.gymDone} rideDone={day.rideDone} />
-                  <span>{day.title || (dailyError ? "Plan nicht verfügbar" : dailyLoading ? "Plan wird geladen …" : "Kein Training geplant")}</span>
-                  <span className="quiet">{day.done ? "erledigt" : iso === date ? "heute" : ""}</span>
-                  {plans && !day.done && onOpenDailyPlan ? <button type="button" className="text-button"
+                  <Shapes gym={!!gym.length} ride={!!ride.length}
+                    gymDone={gym.some((session) => session.shape === "filled")}
+                    rideDone={ride.some((session) => session.shape === "filled")} />
+                  <span>{sessions[0]?.title || (rest ? "Ruhetag" : "Nichts geplant")}</span>
+                  <span className="quiet">{done ? "erledigt" : iso === date ? "heute" : ""}</span>
+                  {plans && !done && onOpenDailyPlan ? <button type="button" className="text-button"
                     aria-label={`Plan für ${fmtDayMonth(iso)} bearbeiten`} onClick={() => onOpenDailyPlan(iso)}>Bearbeiten</button> : null}
                 </li>
               );

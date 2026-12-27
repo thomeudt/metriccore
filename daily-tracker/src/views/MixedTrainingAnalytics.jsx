@@ -3,12 +3,12 @@ import { fmtDuration, fmtNum } from "../helpers/format.js";
 
 function metric(value, total, unit = "") {
   if (!value || value.average == null) return "–";
-  return `${fmtNum(value.average)}${unit} (${value.count}/${total})`;
+  return `${fmtNum(value.average)}${unit}${value.count < total ? ` (${value.count}/${total})` : ""}`;
 }
 
 function duration(data) {
   if (!data.duration_count) return "–";
-  return `${fmtDuration(data.known_duration_min)} (${data.duration_count}/${data.rides})`;
+  return `${fmtDuration(data.known_duration_min)}${data.duration_count < data.rides ? ` (${data.duration_count}/${data.rides})` : ""}`;
 }
 
 export default function MixedTrainingAnalytics({ data }) {
@@ -33,12 +33,8 @@ export default function MixedTrainingAnalytics({ data }) {
         <thead><tr><th scope="col">Kennzahl</th><th scope="col">7 Tage</th><th scope="col">30 Tage</th></tr></thead>
         <tbody>{rows.map(([name, a, b]) => <tr key={name}><th scope="row">{name}</th><td>{a}</td><td>{b}</td></tr>)}</tbody>
       </table>
-      <p className="quiet">Messwerte und Dauer: Anzahl bekannter Werte / Rad-Einheiten.</p>
       {incomplete(week) || incomplete(month) ? <p className="notice">
         Nicht eindeutig klassifizierte Einheiten oder fehlende Statusangaben sind nicht in den Sportarten enthalten.
-      </p> : null}
-      {month.sets_with_unknown_reps || month.strength_sessions_without_sets ? <p className="quiet">
-        Unvollständige Satzdaten sind nicht als Sätze mit Wiederholungen gezählt.
       </p> : null}
     </section>
   );

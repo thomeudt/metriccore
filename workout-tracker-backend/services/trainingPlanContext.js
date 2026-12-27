@@ -271,6 +271,37 @@ function phaseProgress(phase, date) {
   return { total_days: total, elapsed_days: elapsed, remaining_days: Math.max(total - elapsed, 0), pct: total ? Math.round((elapsed / total) * 100) : null };
 }
 
+function buildDashboardPlanFields(variant, date) {
+  const context = variant ? buildPlanContextForUserAndDate(variant, date) : null;
+  const plan = (variant?.data || variant) || {};
+  const milestones = Array.isArray(plan?.goals?.milestones) ? plan.goals.milestones : [];
+  const macro = context?.macro_phase || null;
+  const anchor = (macro?.end_date && milestones.find((item) => item.date === macro.end_date)) ||
+    milestones.filter((item) => item?.date && item.date >= date)
+      .sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+  return {
+    plan_id: variant?.id ?? null,
+    masterplan_version: context?.masterplan_version ?? null,
+    strategy: context?.strategy ?? "",
+    date,
+    snapshot: { ftp_target: context?.ftp_target ?? null },
+    macro_phase: macro,
+    macro_phase_progress: phaseProgress(macro, date),
+    macrocycle: plan?.training?.macrocycle?.map((phase) => ({
+      name: phase.name, start_date: phase.start_date, end_date: phase.end_date,
+    })) || [],
+    milestones,
+    cycle_goal: anchor ? { date: anchor.date, label: anchor.label || null, targets: anchor.targets || null } : null,
+    long_term_weight_goal_kg: context?.long_term_weight_goal_kg ?? null,
+    body_comp_goal: context?.body_comp_goal || null,
+    training_day: context?.training_day || null,
+    nutrition: context?.nutrition || null,
+    logging_rules: context?.logging_rules || null,
+    performance_goals: context?.performance_goals || null,
+    override: context?.active_override || null,
+  };
+}
+
 function pickActivePhase(macrocycle, dateIso) {
   const phases = Array.isArray(macrocycle) ? macrocycle : [];
 
@@ -293,6 +324,7 @@ function pickActivePhase(macrocycle, dateIso) {
 module.exports = {
   safeParseJson,
   buildPlanContextForUserAndDate,
+  buildDashboardPlanFields,
   findBodyCompGoalForDate,
   getWeekdayKey,
   deriveNutritionTargetsForDay,

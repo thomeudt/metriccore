@@ -7,6 +7,8 @@ const { ensurePlannerSchema, getWorkout } = require("../services/plannerStore");
 const { getIntervalsConfig } = require("../services/integrationConfigStore");
 const { requestIntervals } = require("../services/intervalsRequest");
 const { getPolicy, assertNewDayFormat } = require("../services/sessionCutover");
+const { getUserPlanVariantReadOnly } = require("../config/plans");
+const { buildDashboardPlanFields } = require("../services/trainingPlanContext");
 
 const activeWorkoutOperations = new Set();
 function validReviewedOperation(value) {
@@ -77,6 +79,21 @@ module.exports = function createSessionV2Router(db, databaseReady = Promise.reso
       return res.status(400).json({ error: "Invalid timeline query." });
     }
     res.json(await store.timeline(db, res.locals.userId, kind, from, to, Number(limitText), Number(offsetText)));
+  });
+  router.get("/week", async (req, res) => {
+    const { from, to } = req.query;
+    if (!validDate(from) || !validDate(to) || from > to ||
+        (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 > 6) {
+      return res.status(400).json({ error: "Range must contain at most seven valid dates." });
+    }
+    const items = await store.timelineRange(db, res.locals.userId, from, to);
+    const variant = await getUserPlanVariantReadOnly(db, res.locals.userId);
+    const byDate = {};
+    for (let timestamp = Date.parse(`${from}T00:00:00Z`); timestamp <= Date.parse(`${to}T00:00:00Z`); timestamp += 86400000) {
+      const date = new Date(timestamp).toISOString().slice(0, 10);
+      byDate[date] = variant ? buildDashboardPlanFields(variant, date) : null;
+    }
+    res.json({ from, to, plans: items.plan, actuals: items.actual, byDate });
   });
   router.param("date", (req, res, next, date) => {
     if (!validDate(date)) return res.status(400).json({ error: "Invalid date." });

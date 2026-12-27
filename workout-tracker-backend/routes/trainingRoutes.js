@@ -8,7 +8,7 @@ const {
   upsertUserPlan,
   loadAllPlans,
 } = require("../config/plans");
-const { safeParseJson, buildPlanContextForUserAndDate, phaseProgress } = require("../services/trainingPlanContext");
+const { safeParseJson, buildDashboardPlanFields } = require("../services/trainingPlanContext");
 const { withLegacySnapshot } = require("../services/legacyCompatibility");
 const { all } = require("../services/dailyPlanStore");
 const { readMixedActuals } = require("../services/mixedActuals");
@@ -64,8 +64,7 @@ function createTrainingRouter(db) {
       ? req.query.date : new Date().toISOString().slice(0, 10);
     try {
       const userPlanVariant = await getUserPlanVariant(db, userId);
-      const planContext = userPlanVariant
-        ? buildPlanContextForUserAndDate(userPlanVariant, targetDate) : null;
+      const planFields = buildDashboardPlanFields(userPlanVariant, targetDate);
       let latestRow;
       if (req.query.include_sessions_v2 === "1") {
         [latestRow] = await readMixedActuals(db, userId, null, null, { latestOnly: true });
@@ -75,7 +74,6 @@ function createTrainingRouter(db) {
         latestRow = rawLatest ? { ...rawLatest, data: safeParseJson(rawLatest.data) } : null;
       }
       const observations = latestRow?.source === "v2" ? latestRow.data.observations : latestRow?.data;
-      const macro = planContext?.macro_phase || null;
       const snapshot = {
         latest_date: latestRow?.date || null,
         latest_weight_kg: latestRow?.source === "v2" &&
@@ -83,42 +81,10 @@ function createTrainingRouter(db) {
           ? null : observations?.morning_weight_kg ?? null,
         latest_stress: latestRow?.source === "v2" && typeof observations?.stress !== "string"
           ? null : observations?.stress ?? null,
-        ftp_target: planContext?.ftp_target ?? null,
+        ftp_target: planFields.snapshot.ftp_target,
       };
-      const plan = (userPlanVariant?.data || userPlanVariant) || {};
-      const milestones = Array.isArray(plan?.goals?.milestones) ? plan.goals.milestones : [];
-      const phaseEnd = planContext?.macro_phase?.end_date || null;
-      const milestoneForPhaseEnd = phaseEnd ? milestones.find((m) => m.date === phaseEnd) : null;
-      const nextMilestone = milestones.filter((m) => m?.date && m.date >= targetDate)
-        .sort((a, b) => a.date.localeCompare(b.date))[0] || null;
-      const anchor = milestoneForPhaseEnd || nextMilestone;
-      const cycleGoal = anchor ? {
-        date: anchor.date,
-        label: anchor.label || null,
-        targets: anchor.targets || null,
-      } : null;
       res.set("Cache-Control", "no-store");
-      return res.json({
-        plan_id: userPlanVariant?.id ?? null,
-        masterplan_version: planContext?.masterplan_version ?? null,
-        strategy: planContext?.strategy ?? "",
-        date: targetDate,
-        snapshot,
-        macro_phase: macro,
-        macro_phase_progress: phaseProgress(macro, targetDate),
-        macrocycle: (userPlanVariant?.data || userPlanVariant)?.training?.macrocycle?.map((p) => ({
-          name: p.name, start_date: p.start_date, end_date: p.end_date,
-        })) || [],
-        milestones,
-        cycle_goal: cycleGoal,
-        long_term_weight_goal_kg: planContext?.long_term_weight_goal_kg ?? null,
-        body_comp_goal: planContext?.body_comp_goal || null,
-        training_day: planContext?.training_day || null,
-        nutrition: planContext?.nutrition || null,
-        logging_rules: planContext?.logging_rules || null,
-        performance_goals: planContext?.performance_goals || null,
-        override: planContext?.active_override || null,
-      });
+      return res.json({ ...planFields, snapshot });
     } catch (e) {
       if (e.status === 409) return res.status(409).json({ error: e.message, code: e.code });
       console.error("Error in training dashboard:", e);

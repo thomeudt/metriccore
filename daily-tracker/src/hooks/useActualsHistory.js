@@ -1,5 +1,6 @@
 // src/hooks/useActualsHistory.js
 import { useState, useCallback } from "react";
+import { validateTimelinePage } from "../helpers/sessionTimeline.js";
 
 export function useActualsHistory({ getJson, pageSize = 30 }) {
   const [items, setItems] = useState([]);
@@ -17,14 +18,17 @@ export function useActualsHistory({ getJson, pageSize = 30 }) {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await getJson(`/actuals?limit=${pageSize}&offset=0`);
+      const res = validateTimelinePage(await getJson(`/v2/sessions/timeline?kind=actual&limit=${pageSize}&offset=0`),
+        "actual", 0, pageSize);
 
       if (!res || !Array.isArray(res.items)) {
         console.error("Unerwartete Antwort von /api/actuals:", res);
         throw new Error("Backend hat kein items-Array geliefert.");
       }
 
-      setItems(res.items);
+      setItems(res.items.filter((item) => item.source === "legacy").map((item) => ({
+        id: item.legacy_id, date: item.date, data: item.data, revision: item.revision,
+      })));
       setPagination(
         res.pagination || {
           limit: pageSize,
@@ -49,16 +53,18 @@ export function useActualsHistory({ getJson, pageSize = 30 }) {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await getJson(
-        `/actuals?limit=${pageSize}&offset=${pagination.nextOffset}`
-      );
+      const res = validateTimelinePage(await getJson(
+        `/v2/sessions/timeline?kind=actual&limit=${pageSize}&offset=${pagination.nextOffset}`
+      ), "actual", pagination.nextOffset, pageSize);
 
       if (!res || !Array.isArray(res.items)) {
         console.error("Unerwartete Antwort von /api/actuals (loadMore):", res);
         throw new Error("Backend hat kein items-Array geliefert.");
       }
 
-      setItems((prev) => [...prev, ...res.items]);
+      setItems((prev) => [...prev, ...res.items.filter((item) => item.source === "legacy").map((item) => ({
+        id: item.legacy_id, date: item.date, data: item.data, revision: item.revision,
+      }))]);
       setPagination(
         res.pagination || {
           ...pagination,

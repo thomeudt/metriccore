@@ -21,6 +21,7 @@ import { unreadableTempo } from "../movement/tempo.js";
 import { sportLabel, sportTab } from "../helpers/sessionSport.js";
 import { fmtDayMonth, fmtWeekdayShort } from "../helpers/format.js";
 import { loggerCompatible } from "../helpers/sessionLoggerHistory.js";
+import { recordedVolume } from "../helpers/sessions.js";
 
 const kinds = ["plans", "actuals"];
 const movementOverlay = "session-v2-movement";
@@ -58,17 +59,6 @@ function SetDetails({ initialOpen, register, className, children }) {
   return <details className={className} ref={register} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     {children}
   </details>;
-}
-function recordedVolume(session) {
-  if (session.sets.some((set) => typeof set.reps !== "number" || !Number.isFinite(set.reps) || set.reps < 0)) return null;
-  const sets = session.sets.filter((set) => typeof set.reps === "number" && set.reps > 0);
-  if (!sets.length || sets.some((set) => typeof set.load?.value !== "number" ||
-      !Number.isFinite(set.load.value) || set.load.value < 0 ||
-      typeof set.load.unit !== "string" || set.load.unit.toLowerCase() !== "kg" ||
-      typeof set.load.convention !== "string" || !set.load.convention ||
-      set.load.convention !== sets[0].load.convention || (set.load.label ?? null) !== (sets[0].load.label ?? null))) return null;
-  const total = sets.reduce((sum, set) => sum + set.reps * set.load.value, 0);
-  return Number.isFinite(total) ? total : null;
 }
 function sameJson(left, right) {
   if (Object.is(left, right)) return true;
@@ -142,6 +132,7 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
   const draftsWrittenDuringSave = useRef(new Set());
   const setDetailsRefs = useRef(new Map());
   const loggerRefs = useRef(new Map());
+  const planTargetRef = useRef(null);
   const daysRef = useRef({});
   const linkDrafts = useRef(new Set());
   const loggerDrafts = useRef(new Set());
@@ -149,6 +140,11 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
   const saveRef = useRef(null);
   const dateRef = useRef(date);
   dateRef.current = date;
+  const planLoaded = Boolean(days.plans);
+
+  useEffect(() => {
+    if (planOnly && initialSessionId && planLoaded) planTargetRef.current?.focus();
+  }, [planOnly, initialSessionId, planLoaded]);
 
   useEffect(() => {
     activeRef.current = true;
@@ -954,7 +950,10 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                 </div> : null}
               </div> : null}
               {entryMode && ["gym", "ride", "other"].includes(focus) ? planSessions
-                .filter((session) => sportTab(session.sport) === focus).map((session) => (
+                .filter((session) => sportTab(session.sport) === focus && (!initialSessionId || !selectedSessionId ||
+                  session.session_id === selectedSessionId ||
+                  actual?.sessions?.some((item) => item.session_id === selectedSessionId &&
+                    item.planned_session_id === session.session_id))).map((session) => (
                   <div key={session.session_id}>
                     <p>Geplant: {session.objective || sportLabel(session.sport)}{session.start_time ? ` · ${session.start_time}` : ""}</p>
                     <button type="button" className="secondary" disabled={!actual || actualBlocked || isDirty(planState) || linked.has(session.session_id)}
@@ -976,7 +975,8 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                   {kind === "plans" ? sessionDetails(kind, session, index) : null}
                   {kind === "plans" ? (
                     <>
-                      <label>Ziel<input aria-label={`Ziel, Einheit ${index + 1}`} value={session.objective ?? ""} onChange={(event) => update(kind, (day) => {
+                      <label>Ziel<input ref={planOnly && session.session_id === initialSessionId ? planTargetRef : null}
+                        aria-label={`Ziel, Einheit ${index + 1}`} value={session.objective ?? ""} onChange={(event) => update(kind, (day) => {
                         day.sessions[index].objective = event.target.value || null;
                       })} /></label>
                       {session.exercises.map((exercise, exerciseIndex) => (

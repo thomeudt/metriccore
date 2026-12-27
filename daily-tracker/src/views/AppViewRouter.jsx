@@ -2,7 +2,6 @@
 import React, { useState } from "react";
 import DailyActualsForm from "./DailyActualsForm.jsx";
 import AdminPrepPanel from "./AdminPrepPanel.jsx";
-import HistoryView from "./HistoryView.jsx";
 import HomeDashboard from "./HomeDashboard.jsx";
 import PlanView from "./PlanView.jsx";
 import { todayIso } from "../helpers/todayIso.js";
@@ -56,12 +55,7 @@ export default function AppViewRouter(props) {
 
     // Progress
     historyItems,
-    historyLoading,
-    historyError,
-    historyHasMore,
-    onLoadMore,
     onEditEntry,
-    onStartFromSavedPlan,
     onDeleteEntry,
 
     // Training
@@ -85,7 +79,7 @@ export default function AppViewRouter(props) {
     onOpenPlan,
     homeKey,
     editorDate,
-    lastDailyPlanDate,
+    planSessionId,
     homeDate,
     onOpenDailyPlan,
     onCloseDailyPlan,
@@ -99,6 +93,7 @@ export default function AppViewRouter(props) {
 
   if (view === "sessions-v2") {
     return <SessionV2Editor planOnly date={editorDate} draftOwner={user?.userId} getJson={getJson} putJson={putJson} postJson={postJson}
+      initialSessionId={planSessionId}
       onOpenEntry={onStartEntry}
       nutritionEstimateAvailable={nutritionEstimateAvailable}
       onDirtyChange={onDailyPlanDirtyChange} onBusyChange={onDailyPlanBusyChange}
@@ -197,30 +192,15 @@ export default function AppViewRouter(props) {
         onOpenDailyPlan={onOpenDailyPlan}
         onOpenV2={onOpenSessionV2}
         onStartEntry={onStartEntry}
+        onEditLegacy={onEditEntry}
         onOpenHistory={onOpenHistory}
       />
     );
   }
 
   if (view === "progress") {
-    if (historyError?.code === "SESSION_V2_UPGRADE_REQUIRED") {
-      return <SessionTimeline getJson={getJson} onOpenV2={onStartEntry}
-        onEditLegacy={onEditEntry} onDeleteLegacy={onDeleteEntry} />;
-    }
-    return (
-      <HistoryView
-        historyItems={historyItems}
-        historyLoading={historyLoading}
-        historyError={historyError}
-        historyHasMore={historyHasMore}
-        onLoadMore={onLoadMore}
-        onEditEntry={onEditEntry}
-        onStartFromSavedPlan={onStartFromSavedPlan}
-        getJson={getJson}
-        planDate={lastDailyPlanDate || todayIso()}
-        onDeleteEntry={onDeleteEntry}
-      />
-    );
+    return <SessionTimeline getJson={getJson} onOpenV2={onStartEntry}
+      onEditLegacy={onEditEntry} onDeleteLegacy={onDeleteEntry} />;
   }
 
   if (view === "checkin") {
@@ -246,6 +226,7 @@ export default function AppViewRouter(props) {
         initialDate={homeDate}
         onOpenCheckin={onOpenCheckin}
         onStartEntry={onStartEntry}
+        onEditLegacy={onEditEntry}
         onOpenPlan={onOpenPlan}
         onOpenDailyPlan={onOpenDailyPlan}
         onOpenV2={onOpenSessionV2}

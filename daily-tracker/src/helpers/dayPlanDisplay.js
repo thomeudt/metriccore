@@ -1,4 +1,5 @@
 import { classifySession, entryData, entryDate, sessionTitle } from "./sessions.js";
+import { fmtNum, toNumber } from "./format.js";
 
 export function actualsByDate(entries) {
   const result = new Map();
@@ -21,24 +22,25 @@ export function displayDay(template, plan, data, ready) {
   const gymDone = !!data?.gym?.done;
   const rideDone = !!data?.ride?.done;
   const done = gymDone || rideDone;
+  const gym = plan?.gym, ride = plan?.ride;
   const planned = plan ? {
-    gym: plan.gym.planned,
-    ride: plan.ride.planned,
-    rest: !plan.gym.planned && !plan.ride.planned,
+    gym: !!gym?.planned,
+    ride: !!ride?.planned,
+    rest: !gym?.planned && !ride?.planned,
   } : ready ? classifySession(template) : { gym: false, ride: false, rest: false };
   const planTitle = plan
-    ? [plan.gym.planned && (plan.gym.session_type || "Gym"), plan.ride.planned && (plan.ride.type || "Fahrt")]
+    ? [gym?.planned && (gym.session_type || "Gym"), ride?.planned && (ride.type || "Fahrt")]
       .filter(Boolean).join(" und ") || "Ruhetag"
     : ready ? sessionTitle(template) : "";
   const title = done
     ? [gymDone && (data.gym.session_type || "Gym"), rideDone && (data.ride.type || "Fahrt")].filter(Boolean).join(" und ")
     : planTitle;
   const details = plan ? [
-    plan.gym.planned && plan.gym.targets.map((target) => target.exercise).filter(Boolean).join(", "),
-    plan.ride.planned && [
-      plan.ride.type || "Fahrt",
-      plan.ride.targets.duration_min > 0 && `${plan.ride.targets.duration_min} min`,
-      plan.ride.targets.NP_W > 0 ? `${plan.ride.targets.NP_W} W` : "kein Ziel",
+    gym?.planned && Array.isArray(gym.targets) && gym.targets.map((target) => target?.exercise).filter((value) => typeof value === "string").join(", "),
+    ride?.planned && [
+      ride.type || "Fahrt",
+      toNumber(ride.targets?.duration_min) > 0 && `${fmtNum(ride.targets.duration_min)} min`,
+      toNumber(ride.targets?.NP_W) > 0 ? `${fmtNum(ride.targets.NP_W)} W` : "kein Ziel",
     ].filter(Boolean).join(" · "),
   ].filter(Boolean) : [];
   return {

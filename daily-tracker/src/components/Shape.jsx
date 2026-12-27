@@ -1,9 +1,9 @@
 // Zeichensystem: Quadrat = Gym, Kreis = Rad. Kontur = geplant, gefuellt = erledigt.
 import React from "react";
 
-export function Shapes({ gym, ride, gymDone, rideDone, size = 16 }) {
+export function Shapes({ gym, ride, gymDone, rideDone, other = false, otherDone = false, size = 16 }) {
   const both = gym && ride;
-  const none = !gym && !ride;
+  const none = !gym && !ride && !other;
   return (
     <svg
       className="shapes"
@@ -14,6 +14,7 @@ export function Shapes({ gym, ride, gymDone, rideDone, size = 16 }) {
     >
       {gym ? <rect className={`shape-gym ${gymDone ? "is-done" : ""}`} x="1.5" y="1.5" width="13" height="13" strokeWidth="2" /> : null}
       {ride ? <circle className={`shape-ride ${rideDone ? "is-done" : ""}`} cx={both ? 28 : 8} cy="8" r="6.5" strokeWidth="2" /> : null}
+      {other && !gym && !ride ? <rect className={`shape-other ${otherDone ? "is-done" : ""}`} x="1.5" y="1.5" width="13" height="13" strokeWidth="2" /> : null}
       {none ? <path className="shape-none" d="M3 8h10" strokeWidth="2" /> : null}
     </svg>
   );

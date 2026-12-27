@@ -28,6 +28,7 @@ describe('trainingRoutes', () => {
       safeParseJson: JSON.parse,
       buildPlanContextForUserAndDate: () => null,
       phaseProgress: jest.requireActual('../services/trainingPlanContext').phaseProgress,
+      buildDashboardPlanFields: jest.requireActual('../services/trainingPlanContext').buildDashboardPlanFields,
     }));
 
     jest.doMock('../config/plans', () => ({

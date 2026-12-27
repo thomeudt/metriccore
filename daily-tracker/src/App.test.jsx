@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 import { todayIso } from "./helpers/todayIso.js";
 import { newDayPlan } from "./helpers/dayPlanEditor.js";
-import { addDaysIso } from "./helpers/format.js";
+import { addDaysIso, getWeekDates } from "./helpers/format.js";
 
 const today = todayIso();
 const plan = {
@@ -68,6 +68,27 @@ beforeEach(() => {
         pagination: { limit, offset, total: filtered.length, hasMore, nextOffset: hasMore ? end : null },
       });
     }
+    if (path.startsWith("/v2/sessions/week?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const from = params.get("from"), to = params.get("to");
+      return json({ from, to, byDate: Object.fromEntries(getWeekDates(from).map((day) => [day, null])),
+        plans: plan.date >= from && plan.date <= to
+          ? [{ date: plan.date, source: "legacy", legacy_id: null, revision: 1, data: plan }] : [],
+        actuals: stored.filter((item) => item.date >= from && item.date <= to)
+          .map((item) => ({ date: item.date, source: "legacy", legacy_id: item.id, revision, data: item.data })) });
+    }
+    if (path.startsWith("/v2/sessions/timeline?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const limit = Number(params.get("limit")), offset = Number(params.get("offset"));
+      const kind = params.get("kind");
+      const all = kind === "actual" ? stored.map((item) => ({
+        date: item.date, source: "legacy", legacy_id: item.id, revision, data: item.data,
+      })) : [];
+      const items = all.slice(offset, offset + limit);
+      const hasMore = offset + items.length < all.length;
+      return json({ kind, items, pagination: { offset, limit, total: all.length, hasMore,
+        nextOffset: hasMore ? offset + items.length : null } });
+    }
     if (path.startsWith("/daily-plans")) return json({ plan });
     if (path === "/session-policy") return json({ cutover_date: null, default_format: "v1" });
     if (path.startsWith("/weight")) return json({ points: [] });
@@ -104,12 +125,19 @@ it("warnt beim Verlassen eines geänderten Tagesplans einschließlich Browser-Zu
     if (path.startsWith("/training/dashboard")) return Promise.resolve({
       ok: true, json: async () => ({ training_day: { template: { session: "Upper A" } } }),
     });
+    if (path.startsWith("/v2/sessions/week?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const from = params.get("from"), to = params.get("to");
+      return Promise.resolve({ ok: true, json: async () => ({ from, to,
+        byDate: Object.fromEntries(getWeekDates(from).map((day) => [day, null])),
+        plans: [{ date: today, source: "legacy", legacy_id: null, revision: 3, data: fullPlan }], actuals: [] }) });
+    }
     return fetchDefault(url, options);
   });
   window.history.replaceState(null, "");
   window.confirm.mockReturnValue(false);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Plan bearbeiten" }));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Plan bearbeiten" }))[0]);
   fireEvent.change(await screen.findByLabelText("Notiz zum Tag"), { target: { value: "Offen" } });
   fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
   expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
@@ -154,6 +182,13 @@ it("protects a v2 editor draft during navigation and browser back", async () => 
     }
     if (path === `/v2/sessions/plans/${today}`) return ok({ day: v2Plan, revision: 1 });
     if (path === `/v2/sessions/actuals/${today}`) return ok({ day: v2Actual, revision: 1 });
+    if (path.startsWith("/v2/sessions/week?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const from = params.get("from"), to = params.get("to");
+      return ok({ from, to, byDate: Object.fromEntries(getWeekDates(from).map((day) => [day, null])),
+        plans: [{ date: today, source: "v2", legacy_id: null, revision: 1, data: v2Plan }],
+        actuals: [{ date: today, source: "v2", legacy_id: null, revision: 1, data: v2Actual }] });
+    }
     if (path === "/exercises") return ok({ catalog: { exercises: [
       { id: "press", primary_muscles: ["quadriceps"], variants: [] },
     ] }, personal: [] });
@@ -162,10 +197,9 @@ it("protects a v2 editor draft during navigation and browser back", async () => 
   window.history.replaceState(null, "");
   window.confirm.mockReturnValue(false);
   render(<App />);
-  expect(await screen.findByText(/v2 anhand expliziter IDs/)).toBeInTheDocument();
-  expect(screen.getByTitle("Näherungsweise 2 in 14 Tagen")).toHaveTextContent("~2");
-  expect(screen.getByText(/1 v2-Sätze in 14 Tagen konnten/)).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: `Tagesplan für ${today} öffnen` }));
+  expect(await screen.findByTitle("Näherungsweise 2 in 14 Tagen")).toHaveTextContent("~2");
+  expect(screen.getByText("1 Satz ohne Zuordnung nicht mitgezählt.")).toBeInTheDocument();
+  fireEvent.click((await screen.findAllByRole("button", { name: "Plan bearbeiten" }))[0]);
   fireEvent.change(await screen.findByLabelText("Ziel, Einheit 1"), { target: { value: "Entwurf" } });
   fireEvent.click(screen.getByRole("button", { name: "Plan", exact: true }));
   expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("ungespeicherte"));
@@ -675,6 +709,9 @@ it("opens the experimental editor from the app and saves a synthetic session", a
   const syntheticWrites = [];
   fetch.mockImplementation((url, options = {}) => {
     const path = String(url).replace(/.*\/api/, "");
+    if (path.startsWith("/v2/sessions/week?") || path.startsWith("/v2/sessions/timeline?")) {
+      return fetchDefault(url, options);
+    }
     if (!path.startsWith("/v2/sessions/")) return fetchDefault(url, options);
     if ((options.method ?? "GET") === "GET") {
       return Promise.resolve({ ok: true, json: async () => ({ day: null, revision: 0 }) });

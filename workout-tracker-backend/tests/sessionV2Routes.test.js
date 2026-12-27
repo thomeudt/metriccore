@@ -144,6 +144,50 @@ test("requires authentication and revisions while isolating linked plan and actu
   await get("/plans/2026-02-30").expect(400);
 });
 
+test("reads a bounded week completely and separately for the authenticated user", async () => {
+  await api.get("/api/v2/sessions/week?from=2026-12-21&to=2026-12-27").expect(401);
+  await get("/capabilities").expect(200);
+  for (let i = 0; i < 101; i++) {
+    await run(db, "INSERT INTO actuals (user_id, date, data) VALUES (?, ?, ?)",
+      ["one", "2026-12-24", JSON.stringify({ date: "2026-12-24", gym: { done: false } })]);
+  }
+  await run(db, "INSERT INTO actuals (user_id, date, data) VALUES (?, ?, ?)",
+    ["two", "2026-12-24", JSON.stringify({ date: "2026-12-24" })]);
+  await put(`/plans/${date}`, plan).expect(200);
+  await put(`/actuals/${date}`, actual).expect(200);
+  const response = await get("/week?from=2026-12-21&to=2026-12-27").expect(200);
+  expect(response.headers["cache-control"]).toBe("no-store");
+  expect(response.body.actuals).toHaveLength(102);
+  expect(response.body.actuals.filter((entry) => entry.source === "legacy")).toHaveLength(101);
+  expect(Object.keys(response.body.byDate)).toHaveLength(7);
+  expect((await get("/week?from=2026-12-21&to=2026-12-27", "two")).body.actuals).toHaveLength(1);
+  await get("/week?from=2026-12-21&to=2026-12-28").expect(400);
+  await get("/week?from=2026-02-30&to=2026-03-01").expect(400);
+  await get("/week?from=2026-12-27&to=2026-12-21").expect(400);
+});
+
+test("includes the same strategic plan fields used by the dashboard", async () => {
+  await run(db, "CREATE TABLE user_settings (user_id TEXT, plan_id TEXT)");
+  await run(db, "CREATE TABLE masterplan_versions (user_id TEXT, plan_id TEXT, version INTEGER, created_at TEXT, snapshot TEXT)");
+  const variant = { id: "synthetic", data: {
+    training: { macrocycle: [{ name: "Basis", start_date: "2026-12-01", end_date: "2026-12-31" }],
+      weekly_template: { friday: { type: "gym", session: "Upper A" } } },
+    goals: { long_term_weight_goal_kg: 75, milestones: [
+      { date: "2026-12-31", label: "Ziel", targets: { weight_kg_max: 80 } },
+    ] },
+  } };
+  await run(db, "INSERT INTO user_settings VALUES (?, ?)", ["one", "synthetic"]);
+  await run(db, "INSERT INTO masterplan_versions VALUES (?, ?, ?, ?, ?)",
+    ["one", "synthetic", 2, "2026-01-01", JSON.stringify(variant)]);
+  const response = await get("/week?from=2026-12-21&to=2026-12-27").expect(200);
+  expect(response.body.byDate[date]).toMatchObject({
+    macro_phase: { name: "Basis" }, macro_phase_progress: { total_days: 31, elapsed_days: 25 },
+    macrocycle: [{ name: "Basis" }], milestones: [{ label: "Ziel" }],
+    cycle_goal: { label: "Ziel", targets: { weight_kg_max: 80 } }, long_term_weight_goal_kg: 75,
+    training_day: { template: { session: "Upper A" } },
+  });
+});
+
 test("does not present a legacy day as an empty v2 day", async () => {
   await run(db, "INSERT INTO actuals(user_id,date,data) VALUES(?,?,?)", ["one", date, "{}"]);
   const message = "This day is stored in v1 and cannot be accessed as v2.";

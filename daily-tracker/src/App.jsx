@@ -37,6 +37,7 @@ function App() {
   const [checkinDate, setCheckinDate] = useState(todayIso());
   const [formFocus, setFormFocus] = useState("morning"); // "morning" | "gym" | "ride" | "food"
   const [formSessionId, setFormSessionId] = useState(null);
+  const [planSessionId, setPlanSessionId] = useState(null);
   const [formFormat, setFormFormat] = useState("legacy");
   const [homeKey, setHomeKey] = useState(0);
   const [editorDate, setEditorDate] = useState(null);
@@ -796,10 +797,10 @@ function App() {
     }
   };
 
-  const handleEditEntry = async (entryToEdit) => {
+  const handleEditEntry = async (entryToEdit, focus = "morning") => {
     if (!(await finishDraft())) return;
     try {
-      openDraft(withDraftSections({ ...entryToEdit.data, date: entryToEdit.data.date ?? entryToEdit.date }), entryToEdit.id, "morning", entryToEdit.revision);
+      openDraft(withDraftSections({ ...entryToEdit.data, date: entryToEdit.data.date ?? entryToEdit.date }), entryToEdit.id, focus, entryToEdit.revision);
     } catch (error) {
       console.error("Eintrag konnte nicht geoeffnet werden:", error);
       alert("Der Eintrag konnte nicht sicher geladen werden. Bitte aktualisiere das Backend.");
@@ -928,10 +929,18 @@ function App() {
           onOpenPlan={() => navigate("plan")}
           homeKey={homeKey}
           editorDate={editorDate}
+          planSessionId={planSessionId}
           lastDailyPlanDate={lastDailyPlanDate}
           homeDate={homeDate}
-          onOpenDailyPlan={async (date) => {
+          onOpenDailyPlan={async (date, selection) => {
             if (!(await finishDraft())) return;
+            setPlanSessionId(selection?.sessionId || null);
+            if (selection?.source === "v2" || selection?.source === "legacy") {
+              setEditorDate(date);
+              setHomeDate(date);
+              navigate(selection.source === "v2" ? "sessions-v2" : "plan-editor");
+              return;
+            }
             try {
               const { plan } = await getJson(`/daily-plans/${encodeURIComponent(date)}`);
               setEditorDate(date);
@@ -950,6 +959,7 @@ function App() {
           }}
           onOpenSessionV2={async (date) => {
             if (!(await finishDraft())) return;
+            setPlanSessionId(null);
             setEditorDate(date);
             navigate("sessions-v2");
           }}
