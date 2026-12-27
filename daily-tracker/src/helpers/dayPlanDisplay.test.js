@@ -38,4 +38,13 @@ describe("daily plan display precedence", () => {
     expect(data.gym.done).toBe(true);
     expect(data.ride.done).toBe(true);
   });
+
+  it("accepts partial legacy plans and numeric strings", () => {
+    expect(displayDay(null, { ride: { planned: true, targets: { duration_min: "75", NP_W: "210" } } }, {}, true))
+      .toMatchObject({ title: "Fahrt", details: ["Fahrt · 75 min · 210 W"] });
+    for (const value of [{ gym: { planned: true } }, { gym: { planned: true, targets: null } },
+      { gym: { planned: true, targets: {} } }, { ride: { planned: true, targets: null } }]) {
+      expect(() => displayDay(null, value, {}, true)).not.toThrow();
+    }
+  });
 });

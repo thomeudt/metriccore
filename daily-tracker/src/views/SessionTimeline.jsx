@@ -1,15 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import DailyCard from "./DailyCard.jsx";
-import SessionSummary from "../components/SessionSummary.jsx";
-import SessionDayFields from "../components/SessionDayFields.jsx";
 import { validateTimelinePage } from "../helpers/sessionTimeline.js";
-import { sportLabel, sportTab } from "../helpers/sessionSport.js";
+import { displaySessions } from "../helpers/mixedDayDisplay.js";
 
 const pageSize = 20;
 
 export default function SessionTimeline({ getJson, onOpenV2, onEditLegacy, onDeleteLegacy }) {
   const [state, setState] = useState(null);
   const [refresh, setRefresh] = useState(0);
+  const [filter, setFilter] = useState("all");
   const busy = useRef(false);
   const generation = useRef(0);
   const { items, nextOffset, loading, error } = state?.getJson === getJson && state.refresh === refresh
@@ -58,38 +57,30 @@ export default function SessionTimeline({ getJson, onOpenV2, onEditLegacy, onDel
     }
   }
 
+  const days = new Map();
+  for (const item of items) {
+    if (!days.has(item.date)) days.set(item.date, []);
+    days.get(item.date).push(item);
+  }
+  const visible = [...days].filter(([, entries]) => filter === "all" ||
+    displaySessions([], entries, null).some((session) => session.sport === filter));
   return (
     <section className="page">
       <div className="page-head"><h1>Verlauf</h1></div>
-      <p className="quiet">Alte und neue Einträge werden in ihrem jeweiligen Format angezeigt.
-        Bei Änderungen während des Nachladens kann sich die Reihenfolge verschieben.</p>
-      <button type="button" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>Verlauf aktualisieren</button>
-      {items.map((item) => item.source === "legacy" ? (
-        <section key={`legacy-${item.legacy_id}`} className="block">
-          <h2>{item.date} · bisheriger Eintrag</h2>
-          <DailyCard entry={{ id: item.legacy_id, date: item.date, data: item.data, revision: item.revision }}
-            onEdit={onEditLegacy}
-            onDelete={async (entry) => {
-              await onDeleteLegacy(entry);
-              setRefresh((value) => value + 1);
-            }} />
-        </section>
-      ) : (
-        <section key={`v2-${item.date}`} className="block">
-          <h2>{item.date} · Training</h2>
-          {item.data.sessions.length ? item.data.sessions.map((session) => (
-            <SessionSummary key={session.session_id} session={session} />
-          )) : <p>Keine Einheiten in diesem Tag erfasst.</p>}
-          <SessionDayFields kind="actuals" day={item.data} readOnly />
-          {item.data.sessions.length ? item.data.sessions.map((session, index) => (
-            <button type="button" className="text-button" key={session.session_id}
-              aria-label={item.data.sessions.length > 1 ? `${sportLabel(session.sport)} bearbeiten, Einheit ${index + 1}` : undefined}
-              onClick={() => onOpenV2(item.date, sportTab(session.sport), session.session_id)}>
-              {item.data.sessions.length > 1 ? `${sportLabel(session.sport)} bearbeiten` : "Eintrag bearbeiten"}
-            </button>
-          )) : <button type="button" className="text-button" onClick={() => onOpenV2(item.date, "morning")}>Eintrag bearbeiten</button>}
-        </section>
-      ))}
+      <div className="segmented history-filter" role="group" aria-label="Verlauf filtern">
+        {[["all", "Alle"], ["gym", "Gym"], ["ride", "Rad"]].map(([value, name]) =>
+          <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{name}</button>)}
+      </div>
+      <div className="daily-list">{visible.map(([date, entries]) => {
+        const remove = async (entry) => {
+          await onDeleteLegacy(entry);
+          setRefresh((value) => value + 1);
+        };
+        return entries.length === 1 && entries[0].source === "legacy"
+          ? <DailyCard key={date} entry={{ id: entries[0].legacy_id, date, data: entries[0].data, revision: entries[0].revision }}
+            onEdit={onEditLegacy} onDelete={remove} />
+          : <DailyCard key={date} items={entries} onEdit={onEditLegacy} onDelete={remove} onOpenV2={onOpenV2} />;
+      })}</div>
       {loading ? <p>Verlauf wird geladen …</p> : null}
       {error ? <p className="notice is-error" role="alert">Verlauf konnte nicht geladen werden: {error}</p> : null}
       {!loading && nextOffset !== null ? <button type="button" onClick={loadMore}>Ältere Tage laden</button> : null}

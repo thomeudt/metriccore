@@ -23,6 +23,12 @@ function saveButton(kind) {
     .find((button) => button.classList.contains("primary"));
 }
 
+async function waitForLogger() {
+  const weight = await screen.findByLabelText("Gewicht");
+  await waitFor(() => expect(weight).toBeEnabled());
+  return weight;
+}
+
 beforeEach(() => {
   sessionStorage.clear();
   props = {
@@ -37,6 +43,21 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("versioned session editor", () => {
+  it("focuses the selected planned unit when opening the plan editor", async () => {
+    render(<SessionV2Editor {...props} planOnly initialSessionId="two" />);
+    const target = await screen.findByLabelText("Ziel, Einheit 2");
+    await waitFor(() => expect(target).toHaveFocus());
+    expect(screen.getByLabelText("Ziel, Einheit 1")).toBeVisible();
+  });
+
+  it("shows only the selected planned unit when starting a session", async () => {
+    render(<SessionV2Editor {...props} entryMode focus="gym" initialSessionId="two" />);
+    expect(await screen.findByText("Geplant: Kraft")).toBeVisible();
+    expect(screen.queryByText("Geplant: Kraft ·")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Training starten" })).toHaveLength(1);
+    expect(screen.queryByText("Einheit bereits erfasst")).not.toBeInTheDocument();
+  });
+
   function followUpEditor(sets, extraProps = {}) {
     const stored = structuredClone(actual);
     stored.sessions[0].sets = sets;
@@ -201,7 +222,7 @@ describe("versioned session editor", () => {
       resolveFirst = () => resolve({ day, revision: 5 });
     })).mockImplementationOnce(async (_path, day) => ({ day, revision: 6 }));
     followUpEditor([{ set_id: "set", recorded_name: "Presse" }]);
-    const weight = await screen.findByLabelText("Gewicht");
+    const weight = await waitForLogger();
     await waitFor(() => expect(weight).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Einheitsnotiz, Einheit 1"), { target: { value: "Notiz" } });
     weight.focus();
@@ -411,8 +432,8 @@ describe("versioned session editor", () => {
       return <SessionV2Editor {...props} entryMode focus={focus} onFocusChange={setFocus} />;
     }
     render(<Entry />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     await waitFor(() => expect(props.onDirtyChange).toHaveBeenLastCalledWith(true));
     fireEvent.click(screen.getByRole("button", { name: "Rad" }));
     fireEvent.click(screen.getByRole("button", { name: "Gym" }));
@@ -440,8 +461,8 @@ describe("versioned session editor", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     const key = `metriccore:v2-draft:test-user:${date}:session:done`;
     expect(sessionStorage.getItem(key)).toContain('"load":45');
     fireEvent.click(saveButton("actuals"));
@@ -461,8 +482,8 @@ describe("versioned session editor", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("storage"); });
     fireEvent.click(saveButton("actuals"));
     fireEvent.click(screen.getByRole("button", { name: "Erfasst neu laden" }));
@@ -481,8 +502,8 @@ describe("versioned session editor", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     const key = `metriccore:v2-draft:test-user:${date}:session:done`;
     expect(sessionStorage.getItem(key)).not.toBeNull();
     const section = screen.getByLabelText("Geplante Einheit, Einheit 1").closest("section");
@@ -501,8 +522,8 @@ describe("versioned session editor", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Einheitsnotiz, Einheit 1"), { target: { value: "Lokal" } });
     const prefix = `metriccore:v2-draft:test-user:${date}`;
     const other = `metriccore:v2-draft:other:${date}:session:done`;
@@ -585,8 +606,8 @@ describe("versioned session editor", () => {
       return path.includes("/actuals/") ? { day: structuredClone(stored), revision: 4 } : original(path);
     });
     render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
-    await screen.findByLabelText("Gewicht");
-    const weight = await screen.findByLabelText("Gewicht");
+    await waitForLogger();
+    const weight = await waitForLogger();
     vi.useFakeTimers();
     try {
       fireEvent.change(weight, { target: { value: "45" } });
@@ -650,7 +671,7 @@ describe("versioned session editor", () => {
     render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={() => {}} />);
     const buttons = await screen.findAllByRole("button", { name: "Training starten" });
     await act(async () => fireEvent.click(buttons[0]));
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     const key = Object.keys(sessionStorage).find((item) => item.includes(`test-user:${date}:session:`));
     expect(key).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Training starten" })));
@@ -819,9 +840,9 @@ describe("versioned session editor", () => {
         : { day: structuredClone(stored), revision: 4 };
     });
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    expect(await screen.findByLabelText("Gewicht")).toHaveValue(expectedLoad);
-    expect(screen.getByLabelText("Wiederholungen")).toHaveValue(8);
+    await waitFor(() => expect(screen.getByLabelText("Wiederholungen")).toHaveValue(8));
+    await waitForLogger();
+    expect(screen.getByLabelText("Gewicht")).toHaveValue(expectedLoad);
     expect(props.putJson).not.toHaveBeenCalled();
   });
 
@@ -850,8 +871,8 @@ describe("versioned session editor", () => {
     });
     props.putJson.mockImplementation(async (_path, day) => ({ day, revision: 5 }));
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
+    await waitForLogger();
+    await waitFor(() => expect(screen.getByLabelText("Gewicht")).toHaveValue(80));
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(6);
     expect(screen.getByRole("button", { name: "2" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Satz fertig" })).toBeEnabled();
@@ -892,7 +913,7 @@ describe("versioned session editor", () => {
         : { day: structuredClone(stored), revision: 4 };
     });
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
+    await waitForLogger();
     fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
     expect(await within(await screen.findByRole("dialog")).findByText(/Tempo: 3-0-1-0/)).toBeInTheDocument();
     expect(props.putJson).not.toHaveBeenCalled();
@@ -920,7 +941,7 @@ describe("versioned session editor", () => {
     let revision = 4;
     props.putJson.mockImplementation(async (_path, day) => ({ day, revision: ++revision }));
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
+    await waitForLogger();
     fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(await within(dialog).findByLabelText("Gewicht"), { target: { value: "82" } });
@@ -963,7 +984,7 @@ describe("versioned session editor", () => {
     });
     const mounted = render(<SessionV2Editor {...props} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Training starten" }))[0]);
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "43" } });
+    fireEvent.change(await waitForLogger(), { target: { value: "43" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "9" } });
     const sessionKey = Object.keys(sessionStorage).find((key) => key.includes(`test-user:${date}:session:`));
     expect(JSON.parse(sessionStorage.getItem(sessionKey)).revision).toBe(4);
@@ -971,7 +992,7 @@ describe("versioned session editor", () => {
     mounted.unmount();
     render(<SessionV2Editor {...props} />);
     expect(await screen.findByText("Lokaler Trainingsentwurf wiederhergestellt.")).toBeInTheDocument();
-    await screen.findByLabelText("Gewicht");
+    await waitForLogger();
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(43);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(9);
     expect(props.putJson).not.toHaveBeenCalled();
@@ -1018,8 +1039,8 @@ describe("versioned session editor", () => {
       return { day: server, revision };
     });
     const mounted = render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
     const dialog = await screen.findByRole("dialog");
@@ -1032,7 +1053,7 @@ describe("versioned session editor", () => {
     mounted.unmount();
     window.history.replaceState({ view: "form", depth: 0 }, "");
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
+    await waitForLogger();
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(47);
   });
 
@@ -1049,8 +1070,8 @@ describe("versioned session editor", () => {
     props.putJson.mockImplementation(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
     expect(rejectSave).toBeTypeOf("function");
@@ -1117,7 +1138,7 @@ describe("versioned session editor", () => {
     let rejectSave;
     props.putJson.mockImplementation(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
+    await waitForLogger();
     fireEvent.click(await screen.findByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(await within(dialog).findByLabelText("Gewicht"), { target: { value: "45" } });
@@ -1146,8 +1167,8 @@ describe("versioned session editor", () => {
       confirmSave = () => resolve({ day, revision: 5 });
     }));
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
@@ -1174,8 +1195,8 @@ describe("versioned session editor", () => {
     props.putJson.mockImplementationOnce(async (_path, day) => ({ day, revision: 5 }))
       .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectUndo = reject; }));
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
@@ -1207,8 +1228,8 @@ describe("versioned session editor", () => {
       .mockRejectedValueOnce(Object.assign(new Error("rejected"), { status: 400 }))
       .mockImplementationOnce(async (_path, day) => ({ day, revision: 6 }));
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
-    fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "45" } });
+    await waitForLogger();
+    fireEvent.change(await waitForLogger(), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
     const dialog = await screen.findByRole("dialog");
@@ -1238,7 +1259,7 @@ describe("versioned session editor", () => {
         : { day: structuredClone(stored), revision: 4 };
     });
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
+    await waitForLogger();
     expect(await screen.findByLabelText("Gewicht")).toHaveValue(80);
   });
 
@@ -1257,7 +1278,7 @@ describe("versioned session editor", () => {
     let revision = 4;
     props.putJson.mockImplementation(async (_path, day) => ({ day, revision: ++revision }));
     render(<SessionV2Editor {...props} />);
-    await screen.findByLabelText("Gewicht");
+    await waitForLogger();
     expect(await screen.findByRole("button", { name: "Satz beginnen" })).toBeInTheDocument();
     expect(screen.getByLabelText("Gewicht")).toHaveValue(null);
     expect(screen.getByLabelText("Wiederholungen")).toHaveValue(null);
@@ -1298,8 +1319,8 @@ describe("versioned session editor", () => {
           : { day: structuredClone(stored), revision: 4 };
       });
       render(<SessionV2Editor {...props} />);
-      await screen.findByLabelText("Gewicht");
-      fireEvent.change(await screen.findByLabelText("Gewicht"), { target: { value: "30" } });
+      await waitForLogger();
+      fireEvent.change(await waitForLogger(), { target: { value: "30" } });
       fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "9" } });
       fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
       const dialog = await screen.findByRole("dialog");

@@ -3,17 +3,16 @@ import React, { useEffect, useMemo, useState } from "react";
 import MacroTrafficLight from "./MacroTrafficLight.jsx";
 import WeightChart from "./WeightChart.jsx";
 import CheckInCard from "./CheckInCard.jsx";
-import { HeroShapes, Shapes } from "../components/Shape.jsx";
-import WeekStrip, { WeekArrow } from "../components/WeekStrip.jsx";
-import { useSwipe } from "../hooks/useSwipe.js";
-import { useTrainingWeek } from "../hooks/useTrainingWeek.js";
+import { Shapes } from "../components/Shape.jsx";
+import { useSessionWeek } from "../hooks/useSessionWeek.js";
 import {
-  addDaysIso, daysBetweenIso, fmtDayMonth, fmtDuration, fmtNum, fmtShortDate,
-  fmtWeekday, fmtWeekdayShort, toNumber,
+  addDaysIso, daysBetweenIso, fmtDuration, fmtNum, fmtShortDate,
+  fmtWeekdayShort, toNumber,
 } from "../helpers/format.js";
 import { matchesGroup, muscleGroup } from "../helpers/muscles.js";
-import { entryData, entryDate, loggedSets } from "../helpers/sessions.js";
+import { entryData, entryDate, loggedSets, gymSummary, rideSummary, setCount } from "../helpers/sessions.js";
 import { actualsByDate, displayDay } from "../helpers/dayPlanDisplay.js";
+import { hasMultipleActualDays, legacyRecordedShapes } from "../helpers/mixedDayDisplay.js";
 import { loadTimelineRange } from "../helpers/sessionTimeline.js";
 import SessionWeek from "./SessionWeek.jsx";
 import MixedTrainingAnalytics from "./MixedTrainingAnalytics.jsx";
@@ -74,10 +73,10 @@ function computeRideAnalytics(actualsRows, endIso, trainingDashboard) {
 
         return {
           date,
-          duration_min: Number(ride.duration_min),
-          NP_W: Number(ride.NP_W),
-          HR_drift_pct: Number(ride.HR_drift_pct),
-          RPE: Number(ride.RPE),
+          duration_min: toNumber(ride.duration_min),
+          NP_W: toNumber(ride.NP_W),
+          HR_drift_pct: toNumber(ride.HR_drift_pct),
+          RPE: toNumber(ride.RPE),
         };
       })
       .filter(Boolean);
@@ -193,22 +192,6 @@ function computeWeakpoints(actualsRows, endIso, trainingDashboard, catalog = [])
 }
 
 // ---------- Tagesmodell ----------
-function gymSummary(gym) {
-  return [
-    `${loggedSets(gym).length} Sätze`,
-    toNumber(gym.volume_kg) ? `${fmtNum(gym.volume_kg, 0)} kg` : null,
-    toNumber(gym.RPE) ? `RPE ${fmtNum(gym.RPE)}` : null,
-  ].filter(Boolean).join(", ");
-}
-
-function rideSummary(ride) {
-  return [
-    toNumber(ride.duration_min) ? `${fmtNum(ride.duration_min, 0)} min` : null,
-    toNumber(ride.NP_W) ? `${fmtNum(ride.NP_W, 0)} W NP` : null,
-    toNumber(ride.RPE) ? `RPE ${fmtNum(ride.RPE)}` : null,
-  ].filter(Boolean).join(", ");
-}
-
 function buildDay(iso, dash, data, savedPlan, ready, todayIso, failed) {
   const template = dash?.training_day?.template;
   const display = displayDay(template, savedPlan, data, ready);
@@ -216,12 +199,14 @@ function buildDay(iso, dash, data, savedPlan, ready, todayIso, failed) {
 
   // Ist etwas erledigt, zaehlt das Ist, sonst der Plan
   const day = {
-    iso, data: data || {}, ...display,
+    iso, data: data || {}, ...display, ...legacyRecordedShapes(data),
+    gymRecorded: display.gymDone, rideRecorded: display.rideDone,
     isToday: iso === todayIso,
     isFuture: iso > todayIso,
     hasOverride: !!dash?.override,
   };
 
+  if (!done && plan.rest && !plan.gym && !plan.ride) day.title = "Ruhetag";
   day.title ||= failed ? "Plan nicht verfügbar" : ready && dash ? "Kein Training geplant" : "Plan wird geladen …";
 
   if (done) day.state = "Erledigt";
@@ -232,40 +217,6 @@ function buildDay(iso, dash, data, savedPlan, ready, todayIso, failed) {
 }
 
 // ---------- Bausteine ----------
-function DayHero({ day, override, onStartEntry, onShiftDay, onOpenDailyPlan, canEditPlan }) {
-  const swipe = useSwipe(onShiftDay);
-  const [openNotes, setOpenNotes] = useState(null); // Datum des ausgeklappten Hinweises
-  const summary = [day.gymDone && gymSummary(day.data.gym), day.rideDone && rideSummary(day.data.ride)].filter(Boolean);
-  const start = (focus) => onStartEntry?.(day.iso, focus);
-  const actions = [];
-  if (!day.isFuture) {
-    if (day.ride || (!day.gym && !day.ride)) actions.push([day.rideDone ? "Fahrt bearbeiten" : "Fahrt erfassen", "ride"]);
-    if (day.gym || (!day.gym && !day.ride)) actions.push([day.gymDone ? "Gym bearbeiten" : "Gym erfassen", "gym"]);
-  }
-  return (
-    <section className="hero" aria-live="polite" {...swipe}>
-      <HeroShapes gym={day.gym} ride={day.ride} gymDone={day.gymDone} rideDone={day.rideDone} />
-      <p className="hero-state">{day.state}</p>
-      <div className="hero-text">
-        <h2>{day.title}</h2>
-        {summary.map((s) => <p key={s}>{s}</p>)}
-        {!day.done && day.details.map((detail) => <p key={detail}>{detail}</p>)}
-        {!day.done && day.notes ? <button type="button" className="hero-notes" aria-expanded={openNotes === day.iso} onClick={() => setOpenNotes(openNotes === day.iso ? null : day.iso)}>{day.notes}</button> : null}
-        {day.done && day.planTitle && !day.title.startsWith(day.planTitle) ? <p>Geplant war: {day.planTitle}</p> : null}
-        {override ? <p className="notice">Plananpassung ({override.type}): {override.notes || "aktiv"}</p> : null}
-        {actions.length ? (
-          <div className="hero-actions">
-            {actions.map(([label, focus], i) => (
-              <button key={focus} type="button" className={i ? "secondary" : "primary"} onClick={() => start(focus)}>{label}</button>
-            ))}
-          </div>
-        ) : null}
-        {canEditPlan ? <button type="button" className="secondary wide" onClick={() => onOpenDailyPlan(day.iso)}>Plan bearbeiten</button> : null}
-      </div>
-    </section>
-  );
-}
-
 function MorningBlock({ day, onStartEntry }) {
   const d = day.data;
   const facts = [
@@ -289,7 +240,7 @@ function MorningBlock({ day, onStartEntry }) {
         ) : (
           <>
             <p className="quiet">Für diesen Tag sind keine Morgenwerte erfasst.</p>
-            <button type="button" className="secondary wide" onClick={() => onStartEntry?.(day.iso, "morning")}>Morgenwerte erfassen</button>
+            {onStartEntry ? <button type="button" className="secondary wide" onClick={() => onStartEntry(day.iso, "morning")}>Morgenwerte erfassen</button> : null}
           </>
         )}
       </div>
@@ -299,9 +250,15 @@ function MorningBlock({ day, onStartEntry }) {
 
 function MixedMorningBlock({ date, today, actuals, loaded, onStartEntry }) {
   if (!loaded) return null;
-  if (actuals.length > 1) return <p className="notice is-error" role="alert">
-    Morgenwerte nicht angezeigt: Für diesen Tag liegen mehrere Trainingseinträge vor.
-  </p>;
+  if (actuals.length > 1) return <>{actuals.map((entry, index) => {
+    const data = entry.source === "v2" ? entry.data.observations : entry.data;
+    return data && typeof data === "object" && !Array.isArray(data)
+      ? <MorningBlock key={`${entry.source}-${entry.legacy_id || index}`}
+        day={{ iso: date, data, isFuture: date > today }} />
+      : <p className="notice is-error" role="alert" key={`${entry.source}-${entry.legacy_id || index}`}>
+        Morgenwerte konnten nicht dargestellt werden.
+      </p>;
+  })}</>;
   const entry = actuals[0];
   const data = entry?.source === "v2" ? entry.data.observations : entry?.data;
   if (data != null && (typeof data !== "object" || Array.isArray(data))) return <p className="notice is-error" role="alert">
@@ -312,7 +269,7 @@ function MixedMorningBlock({ date, today, actuals, loaded, onStartEntry }) {
 
 function CollapsibleStrengthProgression({ getJson, date }) {
   const [open, setOpen] = useState(false);
-  return <details className="block" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details className="block more" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Kraftverlauf anzeigen</summary>
     {open ? <StrengthProgression getJson={getJson} date={date} /> : null}
   </details>;
@@ -358,7 +315,7 @@ function SetsBlock({ weakpoints, approximate = false }) {
                 <>
                   <span className="marks" aria-hidden="true">{Array.from({ length: Math.min(n, 14) }, (_, i) => <i key={i} />)}</span>
                   <strong title={`${approximate ? "Näherungsweise " : ""}${w14.bucket[k]?.sets ?? 0} in 14 Tagen`}>
-                    {approximate ? `~${n}` : n}
+                    {approximate && n !== 0 ? `~${n}` : n}
                   </strong>
                 </>
               ) : <span className="quiet sets-unknown">noch nicht zugeordnet</span>}
@@ -370,7 +327,7 @@ function SetsBlock({ weakpoints, approximate = false }) {
   );
 }
 
-function MixedSets({ getJson, date, training }) {
+function useMixedSets(getJson, date) {
   const [result, setResult] = useState(null);
   useEffect(() => {
     let active = true;
@@ -386,17 +343,17 @@ function MixedSets({ getJson, date, training }) {
     );
     return () => { active = false; };
   }, [getJson, date]);
-  const current = result?.date === date && result.getJson === getJson ? result : null;
+  return result?.date === date && result.getJson === getJson ? result : null;
+}
+
+function MixedSets({ current, date, training }) {
   if (!current) return <p>Satzstatistik wird geladen …</p>;
   if (current.error) return <p className="notice is-error" role="alert">Satzstatistik nicht geladen: {current.error}</p>;
   const weakpoints = computeWeakpoints(current.items, date, training, current.catalog);
   return <>
     <SetsBlock weakpoints={weakpoints} approximate />
-    <p className="quiet">Nur Sätze mit Wiederholungen. Näherungsweise Zuordnung: v1 anhand der Übungsnamen,
-      v2 anhand expliziter IDs und grober Hauptmuskelgruppen im aktuellen Katalog.
-      Nicht alle Zielgruppen sind dort unterscheidbar.</p>
     {weakpoints.w14.unmatchedV2Sets ? <p className="notice">
-      {weakpoints.w14.unmatchedV2Sets} v2-Sätze in 14 Tagen konnten keiner Katalogübung zugeordnet werden und fehlen.
+      {setCount(weakpoints.w14.unmatchedV2Sets)} ohne Zuordnung nicht mitgezählt.
     </p> : null}
     {current.catalogError ? <p className="notice is-error" role="alert">
       Übungskatalog nicht geladen: {current.catalogError}
@@ -474,18 +431,33 @@ function useResource(getJson, path) {
 }
 
 // ---------- Main ----------
-export default function HomeDashboard({ getJson, date, initialDate, onOpenCheckin, onStartEntry, onOpenPlan, onOpenDailyPlan, onOpenV2, onOpenHistory }) {
+export default function HomeDashboard({ getJson, date, initialDate, onOpenCheckin, onStartEntry, onEditLegacy, onOpenPlan, onOpenDailyPlan, onOpenV2, onOpenHistory }) {
   const [viewDate, setViewDate] = useState(initialDate || date);
   const [weightRange, setWeightRange] = useState("30");
 
-  const week = useTrainingWeek(getJson, viewDate);
+  const [weekVersion, setWeekVersion] = useState(0);
+  const sessionWeek = useSessionWeek(getJson, viewDate, weekVersion);
+  const weekData = sessionWeek.data;
+  const week = {
+    dates: sessionWeek.dates,
+    byDate: Object.fromEntries(Object.entries(weekData?.byDate || {}).map(([iso, value]) => [iso,
+      value ? { ...value, snapshot: { ...value.snapshot, ftp_target: value.ftp_target ?? value.snapshot?.ftp_target } } : null])),
+    plans: weekData ? Object.fromEntries(weekData.plans.filter((item) => item.source === "legacy")
+      .map((item) => [item.date, item.data])) : null,
+    actuals: weekData?.actuals.filter((item) => item.source === "legacy").map((item) => ({
+      id: item.legacy_id, date: item.date, revision: item.revision, data: item.data,
+    })) || [],
+    error: sessionWeek.error, dailyError: "", loading: sessionWeek.loading,
+  };
   const checkin = useResource(getJson, `/checkin/status?date=${encodeURIComponent(viewDate)}`);
-  const actualsRes = useResource(getJson, "/actuals?limit=120&offset=0");
-  const mixed = [actualsRes.errorCode, week.errorCode, week.dailyErrorCode].includes("SESSION_V2_UPGRADE_REQUIRED");
-  const mixedQuery = mixed ? "&include_sessions_v2=1" : "";
+  const actualsRes = useResource(getJson, "/v2/sessions/timeline?kind=actual&limit=100&offset=0");
+  const mixed = [...(weekData?.plans || []), ...(weekData?.actuals || []), ...(actualsRes.data?.items || [])]
+    .some((item) => item.source === "v2");
+  const mixedQuery = "&include_sessions_v2=1";
   const summary = useResource(getJson, `/nutrition/summary?date=${encodeURIComponent(date)}${mixedQuery}`);
   const weight = useResource(getJson, `/weight/series?end=${encodeURIComponent(date)}&days=${encodeURIComponent(weightRange)}${mixedQuery}`);
-  const sessionSummary = useResource(getJson, mixed ? `/training/session-summary?end=${encodeURIComponent(date)}` : null);
+  const sessionSummary = useResource(getJson, `/training/session-summary?end=${encodeURIComponent(date)}`);
+  const mixedSets = useMixedSets(getJson, date);
 
   const actuals = useMemo(() => normalizeActualsResponse(actualsRes.data), [actualsRes.data]);
   const entryByDate = useMemo(() => actualsByDate(week.actuals), [week.actuals]);
@@ -503,21 +475,11 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
   ));
   const day = days.find((d) => d.iso === viewDate) || days[0];
 
-  const errors = [
-    week.error && `Wochenplan (${week.error})`,
-    week.dailyError && `Tagespläne (${week.dailyError})`,
-    actualsRes.error && `Trainingsdaten (${actualsRes.error})`,
-    summary.error && `Ernährung (${summary.error})`,
-    weight.error && `Gewicht (${weight.error})`,
-  ].filter(Boolean);
-
   const goals = {
     cycle_max_kg: training?.cycle_goal?.targets?.weight_kg_max,
     aspirational_kg: training?.cycle_goal?.targets?.aspirational_weight_kg,
     long_term_kg: training?.long_term_weight_goal_kg,
   };
-
-  const shiftWeek = (n) => setViewDate(addDaysIso(viewDate, n * 7));
 
   const rangeToggle = (
     <div className="segmented" role="group" aria-label="Zeitraum für das Gewicht">
@@ -527,11 +489,19 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
     </div>
   );
 
-  if (mixed) {
-    return <SessionWeek getJson={getJson} date={date} initialDate={viewDate}
+  const selectedTemplate = weekData?.byDate[viewDate]?.training_day?.template;
+  const noPlan = !!weekData && !weekData.plans.some((item) => item.date === viewDate) &&
+    !weekData.actuals.some((item) => item.date === viewDate &&
+      (item.source === "v2" ? item.data.sessions.length : item.data?.gym?.done || item.data?.ride?.done)) &&
+    !selectedTemplate?.type && !selectedTemplate?.session;
+  const mixedDisplay = mixed || noPlan || hasMultipleActualDays(weekData?.actuals || []);
+  return <SessionWeek getJson={getJson} date={date} initialDate={viewDate}
       onDateChange={setViewDate}
-      onOpenV2={onOpenV2} onOpenHistory={onOpenHistory} onOpenDailyPlan={onOpenDailyPlan} onStartEntry={onStartEntry}
-      dashboard={({ date: selectedDate, actuals: selectedActuals, loaded }) => <div className="home-side">
+      sharedWeek={sessionWeek} onRetry={() => setWeekVersion((value) => value + 1)}
+      onOpenV2={onOpenV2} onOpenHistory={onOpenHistory} onOpenDailyPlan={onOpenDailyPlan} onStartEntry={onStartEntry} onEditLegacy={onEditLegacy}
+      mainExtras={!mixedDisplay && actualsRes.data ? <><RecentSessions actuals={actuals} />
+        <div className="home-training"><SetsBlock weakpoints={weakpoints} /><RideBlock analytics={rideAnalytics} /></div></> : null}
+      dashboard={({ date: selectedDate, actuals: selectedActuals, loaded }) => mixedDisplay ? <div className="home-side">
         {summary.error || weight.error || sessionSummary.error ? <p className="notice is-error" role="alert">
           Nicht geladen: {[summary.error && `Ernährung (${summary.error})`, weight.error && `Gewicht (${weight.error})`,
             sessionSummary.error && `Training (${sessionSummary.error})`].filter(Boolean).join(", ")}.
@@ -545,38 +515,11 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
         <PhaseBlock training={training} date={date} onOpenPlan={onOpenPlan} />
         {sessionSummary.data ? <MixedTrainingAnalytics data={sessionSummary.data} /> : null}
         <CollapsibleStrengthProgression getJson={getJson} date={date} />
-        <MixedSets getJson={getJson} date={date} training={training} />
-      </div>} />;
-  }
-
-  return (
-    <div className="home">
-      <div className="page-head">
-        <h1><span className="wide-only">{fmtWeekday(viewDate)}, </span><span className="narrow-only">{fmtWeekdayShort(viewDate)}, </span>{fmtDayMonth(viewDate)}</h1>
-        <div className="week-nav">
-          {viewDate !== date ? <button type="button" className="text-button" onClick={() => setViewDate(date)}>Heute</button> : null}
-          <WeekArrow direction={-1} className="icon-button wide-only" onClick={() => shiftWeek(-1)} />
-          <WeekArrow direction={1} className="icon-button wide-only" onClick={() => shiftWeek(1)} />
-        </div>
-      </div>
-
-      {errors.length ? <p className="notice is-error" role="alert">Nicht geladen: {errors.join(", ")}. Lade die Seite neu, um es noch einmal zu versuchen.</p> : null}
-
-      <WeekStrip days={days} viewDate={viewDate} onPick={setViewDate} onShiftWeek={shiftWeek} />
-
-      <div className="home-columns">
-        <div className="home-main">
-          <DayHero day={day} override={trainingView?.override} onStartEntry={onStartEntry} onShiftDay={(n) => setViewDate(addDaysIso(viewDate, n))}
-            onOpenDailyPlan={onOpenDailyPlan} canEditPlan={!!onOpenDailyPlan && !!week.plans && !day.done} />
-          <RecentSessions actuals={actuals} />
-          {actualsRes.data ? (
-            <div className="home-training">
-              <SetsBlock weakpoints={weakpoints} />
-              <RideBlock analytics={rideAnalytics} />
-            </div>
-          ) : null}
-        </div>
-        <div className="home-side">
+        <MixedSets current={mixedSets} date={date} training={training} />
+      </div> : <div className="home-side">
+          {actualsRes.error || summary.error || weight.error ? <p className="notice is-error" role="alert">
+            Nicht geladen: {[actualsRes.error, summary.error, weight.error].filter(Boolean).join(", ")}.
+          </p> : null}
           <div className="home-first">
             {actualsRes.data ? <MorningBlock day={day} onStartEntry={onStartEntry} /> : null}
             {!weight.data ? (weight.loading ? <p className="quiet">Gewicht wird geladen …</p> : null) : <WeightChart points={weight.data.points || []} actions={rangeToggle} goals={goals} />}
@@ -584,8 +527,5 @@ export default function HomeDashboard({ getJson, date, initialDate, onOpenChecki
           <MacroTrafficLight summary={summary.data} planTargets={trainingToday?.nutrition?.targets} onLog={onStartEntry ? () => onStartEntry(date, "food") : null} />
           <CheckInCard date={viewDate} status={checkin.data} loading={checkin.loading} error={checkin.error} onOpen={() => onOpenCheckin?.(viewDate)} />
           <PhaseBlock training={training} date={date} onOpenPlan={onOpenPlan} />
-        </div>
-      </div>
-    </div>
-  );
+        </div>} />;
 }

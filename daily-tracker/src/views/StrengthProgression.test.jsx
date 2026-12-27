@@ -23,8 +23,9 @@ it("loads mixed history and displays the provenance and incomplete warning", asy
     path === "/training/strength-progression/mappings" ? Promise.resolve({ available: true, mappings: [], omitted: 0 }) : pages());
   render(<StrengthProgression getJson={getJson} date="2025-01-02" />);
   fireEvent.click(await screen.findByText("Row"));
-  expect(screen.getByText(/2025-01-01 · v1 · 8 Wdh. · 40 kg/)).toBeInTheDocument();
-  expect(screen.getByText(/2025-01-02 · v2 · gym · 9 Wdh. · 42 kg · total/)).toBeInTheDocument();
+  expect(screen.getByText(/1\. Januar 2025 · 8 Wdh. · 40 kg/)).toBeInTheDocument();
+  expect(screen.getByText(/2\. Januar 2025 · 9 Wdh. · 42 kg · total/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/2025-01-0[12]|\bv[12]\b|\bgym\b|unbekannt/);
   expect(screen.getByText(/1 nicht klassifizierte Einheiten/)).toBeInTheDocument();
   expect(getJson).toHaveBeenCalledWith("/v2/sessions/timeline?kind=actual&to=2025-01-02&limit=100&offset=0");
   expect(getJson).toHaveBeenCalledWith("/v2/sessions/timeline?kind=actual&to=2025-01-02&limit=100&offset=1");
@@ -57,8 +58,8 @@ it("shows differently named v1 and v2 sets together only with a confirmed occurr
   });
   render(<StrengthProgression getJson={getJson} date="2025-01-02" />);
   fireEvent.click(await screen.findByText("New row / Old row"));
-  expect(screen.getByText(/2025-01-01 · v1 · Old row · 8 Wdh./)).toBeInTheDocument();
-  expect(screen.getByText(/2025-01-02 · v2 · gym · New row · 9 Wdh./)).toBeInTheDocument();
+  expect(screen.getByText(/1\. Januar 2025 · Old row · 8 Wdh./)).toBeInTheDocument();
+  expect(screen.getByText(/2\. Januar 2025 · New row · 9 Wdh./)).toBeInTheDocument();
   expect(screen.getByText(/1 veraltete oder nicht unterstützte/)).toBeInTheDocument();
 });
 
@@ -89,10 +90,10 @@ it("shows conflicting same-name identities separately with a clear warning", asy
       pagination: { offset: 0, limit: 100, total: 2, hasMore: false, nextOffset: null } });
   });
   render(<StrengthProgression getJson={getJson} date="2025-01-02" />);
-  const first = await screen.findByText("Row · Getrennt 1 (Übung: one)");
+  const first = await screen.findByText("Row · Getrennt 1");
   fireEvent.click(first);
-  fireEvent.click(screen.getByText("Row · Getrennt 2 (Übung: two)"));
-  expect(screen.getByText(/1 Namen mit widersprüchlichen IDs \(getrennt angezeigt\)/)).toBeInTheDocument();
-  expect(screen.getByText(/2025-01-01 · v1 · 8 Wdh. · 40 kg/)).toBeInTheDocument();
-  expect(screen.getByText(/2025-01-02 · v2 · gym · 9 Wdh. · 42 kg/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Row · Getrennt 2"));
+  expect(screen.getByText(/1 Namen mit widersprüchlicher Zuordnung \(getrennt angezeigt\)/)).toBeInTheDocument();
+  expect(screen.getByText(/1\. Januar 2025 · 8 Wdh. · 40 kg/)).toBeInTheDocument();
+  expect(screen.getByText(/2\. Januar 2025 · 9 Wdh. · 42 kg/)).toBeInTheDocument();
 });

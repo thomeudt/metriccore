@@ -117,6 +117,50 @@ paths:
           $ref: '#/components/responses/Unauthorized'
       tags:
         - Session days
+  /api/v2/sessions/week:
+    get:
+      operationId: getSessionWeek
+      summary: Read user-scoped mixed session days and master plan context
+      description: >-
+        Returns every source-tagged plan and actual in the inclusive range, without converting or merging records.
+        The range is limited to seven days. The two session lists are read from one SQLite snapshot.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Inclusive from and to dates, plans, actuals, and byDate master plan contexts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, plans, actuals, byDate]
+                properties:
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  plans: { type: array, items: { type: object } }
+                  actuals: { type: array, items: { type: object } }
+                  byDate: { type: object, additionalProperties: { type: [object, 'null'] } }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: More than 10000 records or 20 MiB of stored JSON per list
+        '503':
+          description: Session storage is unavailable
+      tags:
+        - Session days
   '/api/v2/sessions/{kind}/{date}':
     parameters:
       - name: kind

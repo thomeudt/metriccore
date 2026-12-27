@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { loadTimelineRange } from "../helpers/sessionTimeline.js";
 import { strengthProgression } from "../helpers/strengthProgression.js";
+import { fmtDayMonth } from "../helpers/format.js";
+import { setCount } from "../helpers/sessions.js";
 
 export default function StrengthProgression({ getJson, date }) {
   const [result, setResult] = useState(null);
@@ -43,7 +45,7 @@ export default function StrengthProgression({ getJson, date }) {
     {!current ? <p>Verlauf wird geladen …</p> : current.error
       ? <p className="notice is-error" role="alert">Kraftverlauf nicht geladen: {current.error}</p>
       : <>
-        <p className="quiet">Gesamter erfasster Zeitraum bis {date}. Zusammengeführt werden exakt gleiche Namen
+        <p className="quiet">Gesamter erfasster Zeitraum bis {fmtDayMonth(date)} {date.slice(0, 4)}. Zusammengeführt werden exakt gleiche Namen
           oder ausdrücklich erfasste, bestätigte persönliche Übungen. Satzart, Einheit und Lastkonvention beachten.</p>
         {current.mappingUnavailable ? <p className="notice">Persönliche Übungszuordnungen nicht geladen;
           unterschiedliche Namen können getrennt bleiben. Der Verlauf kann unvollständig sein.</p> : null}
@@ -54,22 +56,20 @@ export default function StrengthProgression({ getJson, date }) {
           {" "}{current.data.incomplete.unclassified} nicht klassifizierte Einheiten,
           {" "}{current.data.incomplete.uncertainDays} Tage mit unklarem oder widersprüchlichem Gym-Status,
           {" "}{current.data.incomplete.missingSets} Einheiten ohne Satzdaten,
-          {" "}{current.data.incomplete.missingIdentity} Sätze ohne Übungsnamen,
-          {" "}{current.data.incomplete.missingMeasurements} Sätze mit unvollständigen oder unklaren Messwerten,
-          {" "}{current.data.incomplete.conflictingNames} Namen mit widersprüchlichen IDs (getrennt angezeigt),
+          {" "}{setCount(current.data.incomplete.missingIdentity)} ohne Übungsnamen,
+          {" "}{setCount(current.data.incomplete.missingMeasurements)} mit unvollständigen oder unklaren Messwerten,
+          {" "}{current.data.incomplete.conflictingNames} Namen mit widersprüchlicher Zuordnung (getrennt angezeigt),
           {" "}{current.data.incomplete.unverifiedMappings} ungeprüfte oder widersprüchliche persönliche Zuordnungen.
         </p> : null}
         {!current.data.exercises.length ? <p className="quiet">Keine zugeordneten Sätze vorhanden.</p> : null}
         {current.data.exercises.map((exercise) => <details key={exercise.key}>
-          <summary>{exercise.name}{exercise.conflicting ? ` · Getrennt ${exercise.separationIndex} (${
-            exercise.identity.map((value, index) => value && `${["Persönlich", "Übung", "Variante"][index]}: ${value}`)
-              .filter(Boolean).join(" · ") || "Identität ungeklärt"})` : ""}</summary>
+          <summary>{exercise.name}{exercise.conflicting ? ` · Getrennt ${exercise.separationIndex}` : ""}</summary>
           <ul>{exercise.points.map((point, index) => <li key={index}>
-            {point.date} · {point.source === "legacy" ? "v1" : "v2"}
-            {point.sessionId ? ` · ${point.sessionId}` : ""}
+            {fmtDayMonth(point.date)} {point.date.slice(0, 4)}
             {point.uncertainStatus ? " · Gym-Status unklar" : ""}
             {exercise.names.length > 1 ? ` · ${point.name}` : ""}
-            {" · "}{point.reps ?? "?"} Wdh. · {point.load ?? "?"} {point.unit ?? "Einheit unbekannt"}
+            {point.reps != null ? ` · ${point.reps} Wdh.` : ""}
+            {point.load != null ? ` · ${point.load}${point.unit ? ` ${point.unit}` : " (Einheit fehlt)"}` : ""}
             {point.type ? ` · ${point.type}` : ""}
             {point.convention ? ` · ${point.convention}` : ""}
             {point.label ? ` · ${point.label}` : ""}

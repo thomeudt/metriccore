@@ -197,6 +197,24 @@ async function timeline(db, userId, kind, from, to, limit, offset) {
   }, "DEFERRED");
 }
 
+async function timelineRange(db, userId, from, to) {
+  return transaction(db, async (conn) => {
+    const result = {};
+    for (const kind of ["plan", "actual"]) {
+      const { query, params } = timelineQuery(userId, kind, from, to);
+      const [size] = await all(conn, `${query} SELECT COUNT(*) AS count,
+        COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) AS bytes FROM entries`, params);
+      if (size.count > 10000 || size.bytes > 20 * 1024 * 1024) {
+        throw failure(413, "Session range exceeds the size limit.");
+      }
+      const rows = await all(conn, `${query} SELECT * FROM entries
+        ORDER BY date DESC, source ASC, legacy_id ASC`, params);
+      result[kind] = rows.map((row) => timelineItem(kind, row));
+    }
+    return result;
+  }, "DEFERRED");
+}
+
 async function exportDays(db, userId) {
   return transaction(db, async (conn) => {
     const result = {};
@@ -803,6 +821,6 @@ async function importActivity(db, userId, date, session) {
   });
 }
 
-module.exports = { initialize, get, timeline, exportDays, save, setWorkoutLink, previewMove, movePlan, importActivity,
+module.exports = { initialize, get, timeline, timelineRange, exportDays, save, setWorkoutLink, previewMove, movePlan, importActivity,
   workoutSyncStatus, beginWorkoutSync, beginWorkoutDeletion, markWorkoutSyncSending, markWorkoutSyncUncertain,
   failWorkoutSyncBeforeSend, cancelPreparedWorkoutSync, releaseUncertainWorkoutSync, finishWorkoutSync, finishWorkoutDeletion };

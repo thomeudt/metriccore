@@ -2,24 +2,26 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import PlanView from "./PlanView.jsx";
-import { useTrainingWeek } from "../hooks/useTrainingWeek.js";
+import { useSessionWeek } from "../hooks/useSessionWeek.js";
 
-vi.mock("../hooks/useTrainingWeek.js", () => ({ useTrainingWeek: vi.fn() }));
+vi.mock("../hooks/useSessionWeek.js", () => ({ useSessionWeek: vi.fn() }));
 vi.mock("../components/PlanSelector.jsx", () => ({ default: () => null }));
 
 const date = "2026-03-02";
 
 function showPlan(dashboard) {
-  useTrainingWeek.mockReturnValue({ dates: [date], byDate: { [date]: dashboard }, error: "", loading: false });
+  useSessionWeek.mockReturnValue({ dates: [date], data: { byDate: { [date]: dashboard }, plans: [], actuals: [] },
+    error: "", loading: false });
   render(<PlanView date={date} />);
 }
 
 describe("PlanView", () => {
   it("keeps strategic planning visible and opens mixed session days", async () => {
-    useTrainingWeek.mockReturnValue({
-      dates: [date], byDate: { [date]: { macro_phase: { name: "Aufbau" } } },
-      error: "", loading: false, dailyError: "upgrade", dailyErrorCode: "SESSION_V2_UPGRADE_REQUIRED",
-    });
+    const data = { version: "DAY_PLAN v2", date, sessions: [{ session_id: "p", sport: "strength", exercises: [] }] };
+    useSessionWeek.mockReturnValue({ dates: [date], data: {
+      byDate: { [date]: { macro_phase: { name: "Aufbau" } } },
+      plans: [{ date, source: "v2", legacy_id: null, revision: 1, data }], actuals: [],
+    }, error: "", loading: false });
     const getJson = vi.fn(async (path) => {
       const kind = new URLSearchParams(path.split("?")[1]).get("kind");
       const data = kind === "plan"
@@ -31,7 +33,7 @@ describe("PlanView", () => {
     const onStartEntry = vi.fn();
     render(<PlanView date={date} getJson={getJson} onStartEntry={onStartEntry} onOpenHistory={vi.fn()} />);
     expect(screen.getByText("Aufbau")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: `Training für ${date} erfassen` }));
+    fireEvent.click(await screen.findByRole("button", { name: "Training starten" }));
     expect(onStartEntry).toHaveBeenCalledWith(date, "gym", "p");
   });
 

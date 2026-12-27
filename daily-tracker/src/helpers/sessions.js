@@ -34,7 +34,40 @@ export function entryDate(entry) {
 }
 
 export function loggedSets(gym) {
-  return Array.isArray(gym?.sets) ? gym.sets.filter((s) => Number(s?.reps) > 0) : [];
+  return Array.isArray(gym?.sets) ? gym.sets.filter((s) => toNumber(s?.reps) > 0) : [];
+}
+
+export function setCount(count) {
+  return `${count} ${count === 1 ? "Satz" : "Sätze"}`;
+}
+
+export function recordedVolume(session) {
+  const all = Array.isArray(session?.sets) ? session.sets : [];
+  if (all.some((set) => typeof set?.reps !== "number" || !Number.isFinite(set.reps) || set.reps < 0)) return null;
+  const sets = all.filter((set) => set.reps > 0);
+  if (!sets.length || sets.some((set) => typeof set.load?.value !== "number" ||
+      !Number.isFinite(set.load.value) || set.load.value < 0 ||
+      typeof set.load.unit !== "string" || set.load.unit.toLowerCase() !== "kg" ||
+      typeof set.load.convention !== "string" || !set.load.convention ||
+      set.load.convention !== sets[0].load.convention || (set.load.label ?? null) !== (sets[0].load.label ?? null))) return null;
+  const total = sets.reduce((sum, set) => sum + set.reps * set.load.value, 0);
+  return Number.isFinite(total) ? total : null;
+}
+
+export function gymSummary(gym) {
+  return [
+    setCount(loggedSets(gym).length),
+    toNumber(gym.volume_kg) ? `${fmtNum(gym.volume_kg, 0)} kg` : null,
+    toNumber(gym.RPE) ? `RPE ${fmtNum(gym.RPE)}` : null,
+  ].filter(Boolean).join(", ");
+}
+
+export function rideSummary(ride) {
+  return [
+    toNumber(ride.duration_min) ? `${fmtNum(ride.duration_min, 0)} min` : null,
+    toNumber(ride.NP_W) ? `${fmtNum(ride.NP_W, 0)} W NP` : null,
+    toNumber(ride.RPE) ? `RPE ${fmtNum(ride.RPE)}` : null,
+  ].filter(Boolean).join(", ");
 }
 
 // In der Erfassung gilt ein Satz erst mit Wiederholungen und Last als erledigt

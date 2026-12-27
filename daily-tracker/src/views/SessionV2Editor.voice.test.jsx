@@ -35,6 +35,7 @@ it.each([
     ? { day: plan, revision: 1 } : { day: actual, revision: 1 });
   render(<SessionV2Editor date={date} draftOwner="test-user" getJson={getJson}
     putJson={vi.fn()} postJson={vi.fn()} onDirtyChange={vi.fn()} onBusyChange={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByLabelText("Ziel, Einheit 1");
   const buttons = await screen.findAllByRole("button", { name: "Satz abgeschlossen · Pause starten" });
   vi.useFakeTimers();
   fireEvent.click(buttons[0]);

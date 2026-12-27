@@ -27,7 +27,7 @@ export default function WeekStrip({ days, viewDate, onPick, onShiftWeek }) {
         >
           <span className="week-name">{fmtWeekdayShort(d.iso)}</span>
           <strong>{dayNumber(d.iso)}</strong>
-          <Shapes gym={d.gym} ride={d.ride} gymDone={d.gymDone} rideDone={d.rideDone} />
+          <Shapes gym={d.gym} ride={d.ride} other={d.other} gymDone={d.gymDone} rideDone={d.rideDone} otherDone={d.otherDone} />
           <span className="week-title">{d.title}</span>
         </button>
       ))}
