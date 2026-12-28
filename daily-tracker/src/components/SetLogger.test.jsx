@@ -10,7 +10,7 @@ const history = [{ id: 1, date: "2026-12-18", data: { date: "2026-12-18", gym: {
 let current;
 const record = (gym) => { current = gym; };
 
-function Harness({ sets, onState, onBack, restSince, onRestStart, getJson, postJson, putJson }) {
+function Harness({ sets, onState, onBack, restSince, onRestStart, getJson, postJson, putJson, continuous = false }) {
   const [gym, setGym] = useState({ done: false, sets });
   useEffect(() => onState(gym), [gym, onState]);
   useViewHistory("form", onBack ?? (() => {}));
@@ -26,9 +26,67 @@ function Harness({ sets, onState, onBack, restSince, onRestStart, getJson, postJ
       getJson={getJson}
       postJson={postJson}
       putJson={putJson}
+      continuous={continuous}
+      onSetSaved={() => Promise.resolve(true)}
     /></div>
   );
 }
+
+it.each([
+  ["one exercise", ["A", "A", "A"], [3]],
+  ["four exercises and eleven sets", ["A", "A", "A", "B", "B", "B", "C", "C", "C", "D", "D"], [3, 3, 3, 2]],
+  ["thirty sets", Array(30).fill("A"), [30]],
+  ["superset", ["A", "B", "A", "B"], [1, 1, 1, 1]],
+  ["repeated exercise", ["A", "A", "B", "A", "A"], [2, 1, 2]],
+])("groups progress in order for %s", (_, names, sizes) => {
+  const sets = names.map((name, i) => ({ ...open(name), set_id: `set-${i}` }));
+  const { container } = render(<Harness onState={record} sets={sets} />);
+  const groups = [...container.querySelectorAll(".logger-progress-group")];
+  expect(groups.map((item) => item.querySelectorAll("i").length)).toEqual(sizes);
+  expect(groups[0]).toHaveClass("is-current");
+  expect(groups[0]).toHaveAccessibleName(`Übung 1 von ${sizes.length}, A, 0 von ${sizes[0]} Sätzen erledigt, aktuelle Übung`);
+  expect(screen.getByText(`Übung 1 von ${sizes.length}`)).toBeInTheDocument();
+  expect(current.sets.map((set) => set.set_id)).toEqual(sets.map((set) => set.set_id));
+});
+
+it("marks the selected occurrence of a repeated exercise and keeps long names intact", () => {
+  const longName = "Sehr langer erfundener Übungsname für die Darstellung";
+  render(<Harness onState={record} sets={[open(longName), open("B"), open(longName)]} />);
+  const list = screen.getByRole("list");
+  const buttons = within(list).getAllByRole("button", { name: new RegExp(longName) });
+  fireEvent.click(buttons[1]);
+  expect(buttons[0]).not.toHaveAttribute("aria-current");
+  expect(buttons[1]).toHaveAttribute("aria-current", "step");
+  expect(screen.getByText("Übung 3 von 3")).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: `Übung 3 von 3, ${longName}, 0 von 1 Sätzen erledigt, aktuelle Übung` })).toBeInTheDocument();
+  expect(current.sets.map((set) => set.exercise)).toEqual([longName, "B", longName]);
+});
+
+it("does not mark a current exercise after every set is finished", () => {
+  const { container } = render(<Harness onState={record} sets={[
+    { ...open("A"), reps: 8, load: 40 }, { ...open("B"), reps: 10, load: 50 },
+  ]} />);
+  expect(container.querySelector(".logger-progress-group.is-current")).not.toBeInTheDocument();
+  expect(container.querySelector("[aria-current]")).not.toBeInTheDocument();
+  expect(container.querySelectorAll(".logger-list .is-complete")).toHaveLength(2);
+  fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /B/ }));
+  expect(screen.getByText("Übung 2 von 2")).toBeInTheDocument();
+  expect(container.querySelector("[aria-current='step']")).toHaveTextContent("B");
+});
+
+it.each([
+  ["the same group", [open("Beinstrecker"), open("Beinstrecker")], "Nächster Satz"],
+  ["a new group", [open("Beinstrecker"), open("Latzug")], "Nächste Übung"],
+  ["a repeated exercise in a later group", [open("Beinstrecker"), { ...open("Latzug"), reps: 8, load: 40 }, open("Beinstrecker")], "Nächste Übung"],
+])("shows the correct rest transition for %s", async (_, sets, label) => {
+  window.history.replaceState({ view: "form", depth: 0 }, "");
+  render(<Harness onState={record} sets={sets} continuous />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText(label)).toBeInTheDocument();
+  expect(within(dialog).queryByText(label === "Nächster Satz" ? "Nächste Übung" : "Nächster Satz")).not.toBeInTheDocument();
+  expect(current.sets.map((set) => set.exercise)).toEqual(sets.map((set) => set.exercise));
+});
 
 it("carries a v1 plan tempo through the set logger into the active set", async () => {
   const plan = { date: "2026-12-24", gym: { planned: true, targets: [

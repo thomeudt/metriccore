@@ -366,14 +366,17 @@ input[type="radio"] { accent-color: var(--ink); }
 .stepper-value input:not([type="radio"], [type="checkbox"]) { min-height: 42px; padding: 0; border: 0; background: transparent; text-align: center; font-size: 40px; line-height: 1; font-weight: 600; letter-spacing: -0.03em; appearance: textfield; }
 .stepper-value input::-webkit-inner-spin-button { appearance: none; margin: 0; }
 
-.logger-progress > div { display: flex; gap: 4px; }
-.logger-progress i { flex: 0 1 16px; aspect-ratio: 1; border: 2px solid var(--gym); }
+.logger-progress-groups { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.logger-progress-group { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 4px; max-width: 100%; padding-bottom: 5px; border-bottom: 3px solid transparent; }
+.logger-progress-group.is-current { border-bottom-color: var(--ink); }
+.logger-progress i { flex: 0 0 16px; width: 16px; height: 16px; border: 2px solid var(--gym); }
 .logger-progress .is-done, .logger-list .is-done { background: var(--gym); }
 .logger-progress p { display: flex; justify-content: space-between; margin-top: 6px; font-size: 15px; }
 .logger-progress [role="timer"] { font-weight: 600; }
 .logger-current { margin: 10px -20px 0; padding: 14px 20px 18px; background: var(--surface); }
 .logger-current h3 { font-size: 24px; line-height: 1.15; letter-spacing: -0.02em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .logger-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.logger-exercise-position { color: var(--muted); font-size: 14px; font-weight: 600; }
 .movement-preview { flex: 0 0 80px; width: 80px; height: 60px; padding: 0; border: 1px solid var(--line); background: var(--surface); }
 .movement-preview svg { display: block; width: 100%; height: 100%; }
 .logger-current > .quiet { margin-top: 4px; }
@@ -381,10 +384,10 @@ input[type="radio"] { accent-color: var(--ink); }
 .field > span { display: block; margin-bottom: 6px; }
 .gym-action { width: 100%; min-height: 58px; border-color: var(--gym); background: var(--gym); color: var(--on-accent); font-size: 18px; }
 .logger-list { margin: 20px 0 8px; border-top: 2px solid var(--ink); }
-.logger-list button { width: 100%; min-height: 52px; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line); background: var(--surface); text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.logger-list li:nth-child(odd) button { background: color-mix(in srgb, var(--gym) 9%, var(--surface)); }
-.logger-list li:nth-child(even) button { background: var(--recess); }
-.logger-list [aria-pressed="true"] { font-weight: 700; }
+.logger-list button { width: 100%; min-height: 52px; padding: 8px 10px; border: 2px solid transparent; border-bottom-color: var(--line); background: transparent; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.logger-list button > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.logger-list button.is-complete { color: var(--muted); }
+.logger-list [aria-current="step"] { border-color: var(--ink); background: var(--surface); font-weight: 700; }
 .logger-list i { width: 14px; height: 14px; border: 2px solid var(--gym); background: none; }
 .logger-list i.is-done { background: var(--gym); }
 .add-exercise { margin-top: 20px; }
@@ -417,6 +420,10 @@ input[type="radio"] { accent-color: var(--ink); }
 .active-start { width: 100%; min-height: 44px; margin-top: 10px; }
 .active-set { min-height: calc(100dvh - 40px); display: flex; flex-direction: column; gap: 10px; }
 .active-set-main { flex: 1; display: grid; gap: 10px; align-content: start; }
+.rest-next-exercise { display: flex; align-items: center; gap: 16px; }
+.rest-next-exercise strong { font-size: 24px; line-height: 1.15; overflow-wrap: anywhere; }
+.rest-next-image { flex: 0 0 120px; max-width: 35%; background: var(--surface); }
+.rest-next-image svg { display: block; width: 100%; height: auto; }
 .active-set .movement-figure { max-width: 440px; }
 .active-phase { display: grid; gap: 4px; padding: 12px; background: var(--surface); }
 .active-phase strong { font-size: 32px; line-height: 1.1; }
