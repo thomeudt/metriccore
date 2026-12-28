@@ -522,6 +522,23 @@ describe("API security regression tests", () => {
     expect(JSON.parse(row.data)).toEqual({ ...original, sleep_h: 8 });
   });
 
+  test("preserves gym sets when partially updating the strength session RPE", async () => {
+    const user = "gym-rpe-owner";
+    const date = "2026-06-11";
+    const gym = { done: true, session_type: "strength", sets: [{ exercise: "Squat", reps: 8, load: 60 }] };
+    const created = await request(app).post("/api/actuals").set("X-Test-User", user)
+      .send({ date, gym }).expect(201);
+    const saved = await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+      .set("If-Match", `"${created.body.revision}"`).send({ changes: { gym: { RPE: 5.5 } } }).expect(200);
+    expect(saved.body.after).toEqual({ gym: { RPE: 5.5 } });
+    const readback = await request(app).get(`/api/actuals/${created.body.id}`).set("X-Test-User", user).expect(200);
+    expect(readback.body.item.data.gym).toMatchObject({ ...gym, RPE: 5.5 });
+    for (const RPE of [-1, 10.1]) {
+      await request(app).patch(`/api/actuals/by-date/${date}`).set("X-Test-User", user)
+        .set("If-Match", `"${saved.body.revision}"`).send({ changes: { gym: { RPE } } }).expect(400);
+    }
+  });
+
   test("does not silently drop unknown legacy fields during replacement", async () => {
     const user = "retained-legacy";
     const original = { date: "2026-06-12", custom: { nested: { note: "keep", value: 3 } } };

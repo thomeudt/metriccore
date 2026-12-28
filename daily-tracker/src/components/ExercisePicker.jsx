@@ -11,7 +11,7 @@ function matches(entry, query) {
   return !search || entry.names.some((name) => name.toLocaleLowerCase("de").includes(search));
 }
 
-export default function ExercisePicker({ history, getJson, postJson, putJson, onAdd, onCatalog, onDraftChange, onBusyChange }) {
+export default function ExercisePicker({ history, getJson, postJson, putJson, onAdd, onCatalog, onDraftChange, onBusyChange, disabled = false }) {
   const instance = useId();
   const [query, setQuery] = useState("");
   const [registry, setRegistry] = useState(null);
@@ -78,7 +78,7 @@ export default function ExercisePicker({ history, getJson, postJson, putJson, on
   function add(event) {
     event.preventDefault();
     const name = query.trim();
-    if (!name) return;
+    if (!name || disabled) return;
     if (onAdd({ exercise: name, ...(selected?.refs ?? {}) }) === false) return;
     setQuery("");
     setSelected(null);
@@ -121,7 +121,7 @@ export default function ExercisePicker({ history, getJson, postJson, putJson, on
           onChange={(event) => { setQuery(event.target.value); setPersonalName(event.target.value); setSelected(null); setSettings(""); setNotes("");
             onDraftChange?.(!!event.target.value); }}
           onKeyDown={(event) => { if (event.key === "Enter") add(event); }} />
-        <button type="button" className="secondary" onClick={add} disabled={!query.trim()}>Hinzufügen</button>
+        <button type="button" className="secondary" onClick={add} disabled={disabled || !query.trim()}>Hinzufügen</button>
       </div>
       <datalist id={`${instance}-known-exercises`}>{recent.map((name) => <option key={name} value={name} />)}</datalist>
       {error && <p className="notice is-error" role="alert">{error}</p>}

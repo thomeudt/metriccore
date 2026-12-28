@@ -71,8 +71,8 @@ export function rideSummary(ride) {
 }
 
 // In der Erfassung gilt ein Satz erst mit Wiederholungen und Last als erledigt
-export function isSetDone(set) {
-  return Number(set?.reps) > 0 && set.load !== "" && set.load != null;
+export function isSetDone(set, allowMissingLoad = false) {
+  return Number(set?.reps) > 0 && (allowMissingLoad || (set.load !== "" && set.load != null));
 }
 
 export function sameExercise(first, second) {

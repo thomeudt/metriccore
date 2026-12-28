@@ -1,8 +1,10 @@
 import React from "react";
 import Stepper from "./Stepper.jsx";
+import { fmtNum, toNumber } from "../helpers/format.js";
 
 export default function SetInputFields({ draft, onChange, disabled = false }) {
   const loadStep = Number(draft.load) < 20 ? 0.5 : 2.5;
+  const rir = toNumber(draft.RIR);
   return <>
     <Stepper label="Gewicht" unit="Kilogramm" value={draft.load} step={loadStep} inputStep="any"
       disabled={disabled} onChange={(load) => onChange({ load })} />
@@ -13,10 +15,11 @@ export default function SetInputFields({ draft, onChange, disabled = false }) {
       <div className="segmented">
         {[0, 1, 2, 3, 4].map((n) => (
           <button key={n} type="button" className="segment" disabled={disabled}
-            aria-pressed={draft.RIR != null && (n === 4 ? draft.RIR >= 4 : Math.floor(draft.RIR) === n)}
-            onClick={() => onChange({ RIR: n })}>{n === 4 ? "4+" : n}</button>
+            aria-pressed={rir !== null && (n === 4 ? rir >= 4 : rir === n)}
+            onClick={() => onChange({ RIR: n === 4 && rir >= 4 ? rir : n })}>{n === 4 ? "4+" : n}</button>
         ))}
       </div>
+      {rir !== null && (rir > 4 || !Number.isInteger(rir)) && <span className="quiet">RIR: {fmtNum(rir, 20)}</span>}
     </div>
   </>;
 }

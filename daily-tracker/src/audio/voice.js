@@ -125,7 +125,7 @@ export function unlockVoice() {
     if (!context) {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (!AudioContext) throw new Error("Web Audio API wird nicht unterstützt");
-      setAudioSessionType("playback");
+      setAudioSessionType("ambient");
       context = new AudioContext();
       const audio = context;
       audio.onstatechange = () => {
@@ -278,7 +278,4 @@ export async function playVoiceSample() {
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopVoice(); });
-  for (const event of ["touchend", "click", "keydown"]) {
-    document.addEventListener(event, unlockVoice, true);
-  }
 }

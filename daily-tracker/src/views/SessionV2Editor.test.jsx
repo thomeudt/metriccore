@@ -184,6 +184,129 @@ describe("versioned session editor", () => {
     expect(sets[1].recorded_name).toBe("Presse");
   });
 
+  it.each([[false, false], [true, false], [false, true], [true, true]])(
+    "saves an extra set after the last planned set (already completed: %s, with load: %s)", async (alreadyCompleted, withLoad) => {
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    let server = structuredClone(actual);
+    server.sessions[0].sets = [{
+      set_id: "planned", recorded_name: "Presse",
+      ...(alreadyCompleted ? { reps: 8, load: { value: 40, unit: "kg" }, rir: 2 } : {}),
+    }];
+    let revision = 4;
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(server), revision };
+    });
+    props.putJson.mockImplementation(async (_path, day) => {
+      server = structuredClone(day);
+      return { day: structuredClone(server), revision: ++revision };
+    });
+    const mounted = render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
+    if (!alreadyCompleted) {
+      fireEvent.change(await waitForLogger(), { target: { value: "40" } });
+      fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "8" } });
+      fireEvent.click(screen.getByRole("button", { name: "2" }));
+      fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(await within(dialog).findByRole("button", { name: "Fertig" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    } else {
+      await screen.findByText("Alle Sätze fertig");
+      await waitFor(() => expect(screen.queryByText("Frühere Leistungen werden geladen …")).not.toBeInTheDocument());
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Satz für Presse hinzufügen" }));
+    fireEvent.change(screen.getByLabelText("Gewicht"), { target: { value: withLoad ? "42.5" : "" } });
+    fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "3" }));
+    expect(screen.getByRole("button", { name: "Satz fertig" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("button", { name: "Fertig" });
+    expect(server.sessions[0].sets).toMatchObject([
+      { set_id: "planned", reps: 8, load: { value: 40, unit: "kg" }, rir: 2 },
+      { set_id: expect.any(String), recorded_name: "Presse", reps: 10, rir: 3 },
+    ]);
+    expect(server.sessions[0].sets[1].load).toEqual(withLoad ? { value: 42.5, unit: "kg" } : undefined);
+    mounted.unmount();
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
+    await screen.findByText("Alle Sätze fertig");
+    expect(screen.getByRole("img", { name: "2 von 2 Sätzen" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Wiederholungen, Satz 2, Einheit 1")).toHaveValue(10);
+    expect(screen.getByLabelText("RIR, Satz 2, Einheit 1")).toHaveValue(3);
+    expect(screen.getByLabelText("Last, Satz 2, Einheit 1")).toHaveValue(withLoad ? "42,5" : "");
+  });
+
+  it("disables adding a set until the history has loaded", async () => {
+    let finishHistory;
+    const stored = structuredClone(actual);
+    stored.sessions[0].sets = [{ set_id: "one", recorded_name: "Presse", reps: 8, load: { value: 40, unit: "kg" } }];
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return new Promise((resolve) => { finishHistory = resolve; });
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(stored), revision: 4 };
+    });
+    render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
+    const add = await screen.findByRole("button", { name: "Satz für Presse hinzufügen" });
+    expect(add).toBeDisabled();
+    await act(async () => finishHistory({
+      kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+    }));
+    expect(add).toBeEnabled();
+    fireEvent.click(add);
+    expect(screen.getByLabelText("Wiederholungen")).toBeVisible();
+  });
+
+  it.each([[5, "5"], [4.25, "4,25"]])("preserves an existing RIR of %s and saves the last selection on another set", async (existingRir, displayRir) => {
+    let server = structuredClone(actual);
+    server.sessions[0].sets = [
+      { set_id: "one", recorded_name: "Presse", reps: 8, load: { value: 40, unit: "kg" }, rir: existingRir },
+      { set_id: "two", recorded_name: "Rudern" },
+    ];
+    let revision = 4;
+    props.getJson.mockImplementation(async (path) => {
+      if (path.startsWith("/v2/sessions/timeline?")) return {
+        kind: "actual", items: [], pagination: { offset: 0, limit: 100, total: 0, hasMore: false, nextOffset: null },
+      };
+      if (path === "/exercises") return { catalog: { exercises: [] }, personal: [] };
+      return path.includes("/plans/") ? { day: structuredClone(plan), revision: 3 }
+        : { day: structuredClone(server), revision };
+    });
+    props.putJson.mockImplementation(async (_path, day) => {
+      server = structuredClone(day);
+      return { day: structuredClone(server), revision: ++revision };
+    });
+    const mounted = render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
+    await waitForLogger();
+    fireEvent.click(screen.getByRole("button", { name: /Presse.*1 von 1 Sätzen/ }));
+    expect(screen.getByText(`RIR: ${displayRir}`)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "4+" }));
+    fireEvent.click(screen.getByRole("button", { name: "Satz ändern" }));
+    await waitFor(() => expect(server.sessions[0].sets[0].rir).toBe(existingRir));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Zurück zum Satz" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Rudern.*0 von 1 Sätzen/ }));
+    fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "1" }));
+    fireEvent.click(screen.getByRole("button", { name: "2" }));
+    fireEvent.click(screen.getByRole("button", { name: "3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+    await waitFor(() => expect(server.sessions[0].sets[1].rir).toBe(3));
+    expect(server.sessions[0].sets[0].rir).toBe(existingRir);
+    mounted.unmount();
+    window.history.replaceState({ view: "form", depth: 0 }, "");
+    render(<SessionV2Editor {...props} entryMode focus="gym" onFocusChange={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByText("Frühere Leistungen werden geladen …")).not.toBeInTheDocument());
+    fireEvent.click(await screen.findByRole("button", { name: /Rudern.*1 von 1 Sätzen/ }));
+    expect(screen.getByRole("button", { name: "3" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("follow-up: does not remount set details or lose focus while changing compatibility", async () => {
     followUpEditor([{ set_id: "set", recorded_name: "Presse" }]);
     const input = await screen.findByLabelText("Last, Satz 1, Einheit 1");

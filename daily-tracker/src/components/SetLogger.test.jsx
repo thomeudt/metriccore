@@ -87,6 +87,22 @@ it("keeps distinct personal exercises separate and preserves identity when addin
   expect(current.sets[2].personal_exercise_id).toBe("machine-b");
 });
 
+it("adds and restores an extra legacy set after the planned sets are complete", () => {
+  const original = { ...open("Presse"), reps: 8, load: 40, RIR: 2 };
+  const mounted = render(<Harness onState={record} sets={[original]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Satz für Presse hinzufügen" }));
+  fireEvent.change(screen.getByLabelText("Gewicht"), { target: { value: "42.5" } });
+  fireEvent.change(screen.getByLabelText("Wiederholungen"), { target: { value: "10" } });
+  fireEvent.click(screen.getByRole("button", { name: "3" }));
+  fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
+  expect(current.sets).toMatchObject([original, { exercise: "Presse", reps: 10, load: 42.5, RIR: 3 }]);
+  const saved = structuredClone(current.sets);
+  mounted.unmount();
+  render(<Harness onState={record} sets={saved} />);
+  expect(screen.getByRole("img", { name: "2 von 2 Sätzen" })).toBeInTheDocument();
+  expect(current.sets).toEqual(saved);
+});
+
 it("uses the variant movement instead of the generic definition", async () => {
   const set = { ...open("Latzug neutral"), exercise_id: "lat-pulldown", variant_id: "neutral-grip" };
   const getJson = vi.fn().mockResolvedValue({ personal: [], catalog: { exercises: [{

@@ -381,7 +381,9 @@ input[type="radio"] { accent-color: var(--ink); }
 .field > span { display: block; margin-bottom: 6px; }
 .gym-action { width: 100%; min-height: 58px; border-color: var(--gym); background: var(--gym); color: var(--on-accent); font-size: 18px; }
 .logger-list { margin: 20px 0 8px; border-top: 2px solid var(--ink); }
-.logger-list button { width: 100%; min-height: 52px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.logger-list button { width: 100%; min-height: 52px; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line); background: var(--surface); text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.logger-list li:nth-child(odd) button { background: color-mix(in srgb, var(--gym) 9%, var(--surface)); }
+.logger-list li:nth-child(even) button { background: var(--recess); }
 .logger-list [aria-pressed="true"] { font-weight: 700; }
 .logger-list i { width: 14px; height: 14px; border: 2px solid var(--gym); background: none; }
 .logger-list i.is-done { background: var(--gym); }
@@ -539,6 +541,7 @@ input[type="radio"] { accent-color: var(--ink); }
   .form-head h1 { font-size: 36px; letter-spacing: -0.03em; }
   .history-filter { position: static; margin: 0; padding: 0; }
   .action-bar { position: static; padding: 0 20px 20px; border: 0; }
+  .session-entry .action-bar { position: static; }
   .action-button-container button, .wide { width: auto; }
 }
 
