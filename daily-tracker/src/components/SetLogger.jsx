@@ -9,7 +9,7 @@ import { movementFor } from "../movement/movementFor.js";
 import { closeHistoryOverlay, openHistoryOverlay } from "../hooks/useViewHistory.js";
 import MovementDialog from "../movement/MovementDialog.jsx";
 import ExercisePicker from "./ExercisePicker.jsx";
-import { playVoice, stopVoice } from "../audio/voice.js";
+import { playVoice, stopVoice, unlockVoice } from "../audio/voice.js";
 
 const MovementPreview = lazy(() => import("../movement/MovementPreview.jsx"));
 const MOVEMENT_OVERLAY = "movement";
@@ -19,21 +19,22 @@ function firstNumber(text) {
   return m ? Number(m[0]) : null;
 }
 
-function activeMovement(set, index, startImmediately, catalog) {
+function activeMovement(set, index, startImmediately, catalog, setDone) {
   const approved = movementFor(set, catalog, false);
   const matched = approved ?? movementFor(set, catalog, true);
   return {
     mode: "active", id: approved?.id ?? (matched?.guidedTempo === false ? matched.id : null),
     name: set.exercise, tempo: set.tempo, setIndex: index, startImmediately,
-    alreadyRecorded: isSetDone(set),
-prescription: { reps: set.planned_reps, load: set.planned_load, rir: isSetDone(set) ? set.RIR : set.planned_rir ?? set.RIR,
+    alreadyRecorded: setDone(set),
+prescription: { reps: set.planned_reps, load: set.planned_load, rir: setDone(set) ? set.RIR : set.planned_rir ?? set.RIR,
       rest: set.rest_seconds == null ? null : `${set.rest_seconds} s` }
   };
 }
 
 export default function SetLogger({ gym, date, history, onNestedChange, onActualsChange, onSetSaved, onClose, restSince, restSeconds, restAnnouncements = false, onRestStart, onRestExtend, onRestCancel, onActiveSetChange, getJson, postJson, putJson, onDraftChange, requireExplicitValues = false, v2Suggestions = false, continuous = false, busy = false, draftEditableWhileBusy = false, saveError = "", draftWarning = "", initialDrafts = {}, onDraftsChange, historicalLoadCompatible = () => true, currentLoadCompatible = historicalLoadCompatible }) {
   const sets = gym.sets;
-  const firstOpen = sets.findIndex((s) => !isSetDone(s));
+  const setDone = useCallback((set) => isSetDone(set, requireExplicitValues), [requireExplicitValues]);
+  const firstOpen = sets.findIndex((s) => !setDone(s));
   const [picked, setPickedState] = useState(null);
   const [drafts, setDrafts] = useState(initialDrafts);
   const draftsRef = useRef(initialDrafts);
@@ -88,7 +89,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         const current = navigationRef.current;
         const target = current.sets[data.setIndex];
         if (target && current.index === data.setIndex && !data.completed) {
-          setMovement(activeMovement(target, data.setIndex, false, current.catalog));
+          setMovement(activeMovement(target, data.setIndex, false, current.catalog, setDone));
         } else {
           window.history.back();
         }
@@ -97,7 +98,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         setPickedState({ index: data.nextIndex, id: navigationRef.current.sets[data.nextIndex]?.set_id ?? null });
         setMovement(data);
       } else if (event.state?.overlay === MOVEMENT_OVERLAY && continuous && data?.mode === "finished" &&
-                 navigationRef.current.sets.every(isSetDone)) {
+                 navigationRef.current.sets.every(setDone)) {
         setMovement(data);
       } else if (event.state?.overlay === MOVEMENT_OVERLAY && findExercise({ id: data?.id })) {
         setMovement({ mode: "preview", id: data.id, tempo: data.tempo });
@@ -109,7 +110,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [continuous]);
+  }, [continuous, setDone]);
   const closeMovement = useCallback(() => {
     stopVoice();
     if (window.history.state?.overlay === MOVEMENT_OVERLAY) closeHistoryOverlay(MOVEMENT_OVERLAY);
@@ -140,13 +141,13 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
 
   function suggestion(targetIndex) {
     const target = sets[targetIndex];
-    if (isSetDone(target)) return { load: target.load, reps: target.reps, RIR: toNumber(target.RIR) };
+    if (setDone(target)) return { load: target.load, reps: target.reps, RIR: toNumber(target.RIR) };
     const targetGroup = groups.find((item) => item.idx.includes(targetIndex));
     const position = targetGroup.idx.indexOf(targetIndex);
     const previous = v2Suggestions
       ? sets.slice(0, targetIndex).filter((item) => sameExercise(target, item))
       : targetGroup.idx.slice(0, position).map((i) => sets[i]);
-    const before = previous.filter(isSetDone).pop();
+    const before = previous.filter(setDone).pop();
     const priorHistory = targetIndex === index ? last : lastSetsFor(history, target.exercise, date, target);
     const recent = priorHistory?.sets[position] || priorHistory?.sets.at(-1);
     // Reihenfolge: vorheriger Satz, dann Plan, dann letztes Mal
@@ -179,7 +180,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   }
 
   const addForm = <ExercisePicker history={history} getJson={getJson} postJson={postJson} putJson={putJson}
-    onDraftChange={setPickerDirty}
+    onDraftChange={setPickerDirty} disabled={busy || savePending || undoPending}
     onAdd={(exercise) => addSet(exercise, sets.length)} onCatalog={setCatalog} />;
 
   if (!set) return <div className="logger"><p className="quiet">Für diesen Tag sind keine Übungen geplant. Füge die erste hinzu.</p>{addForm}</div>;
@@ -187,8 +188,9 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   const key = draftKey(set, index);
   const draft = { ...suggestion(index), ...drafts[key] };
   const change = (patch) => updateDrafts({ ...draftsRef.current, [key]: { ...draftsRef.current[key], ...patch } });
-  const canSave = !busy && !undoPending && Number(draft.reps) > 0 && toNumber(draft.load) !== null;
-  const doneCount = sets.filter(isSetDone).length;
+  const canSave = !busy && !undoPending && Number(draft.reps) > 0 &&
+    ((requireExplicitValues && (draft.load === "" || draft.load == null)) || toNumber(draft.load) !== null);
+  const doneCount = sets.filter(setDone).length;
   const plan = [set.planned_reps && `${set.planned_reps} Wdh.`, set.planned_load && set.planned_load !== "N/A" && set.planned_load].filter(Boolean).join(", ");
   const exercise = movementFor(set, catalog);
 
@@ -202,7 +204,8 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
 
   function saveSet(scheduledAt) {
     if (!canSave || savingRef.current) return null;
-    const alreadyDone = isSetDone(set);
+    unlockVoice();
+    const alreadyDone = setDone(set);
     if (continuous) updateDrafts({ ...draftsRef.current, [key]: { ...draft } });
     if (onActualsChange("gym", "sets", { reps: draft.reps, load: draft.load, RIR: draft.RIR ?? "" }, index) === false) return null;
     if (!gym.done) onNestedChange(["gym", "done"], true);
@@ -235,7 +238,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
     }
     setUndoStack((u) => [...u, { index, key, draft: { ...draft }, before: { reps: set.reps, load: set.load, RIR: set.RIR } }]);
     // Weiter zum naechsten offenen Satz, zuerst innerhalb der Uebung
-    const open = (i) => i !== index && !isSetDone(sets[i]);
+    const open = (i) => i !== index && !setDone(sets[i]);
     const rest = sets.map((_, i) => i).filter(open);
     onRestStart?.(set.rest_seconds, { announce: !alreadyDone && rest.length > 0 });
     if (!alreadyDone && !continuous && rest.length) void playVoice("set-complete");
@@ -254,9 +257,10 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function startActiveSet() {
     if (window.history.state?.overlay === MOVEMENT_OVERLAY) return;
     onRestCancel?.();
+    unlockVoice();
     void playVoice("ready");
     openHistoryOverlay(MOVEMENT_OVERLAY, { mode: "active", setIndex: index });
-    setMovement(activeMovement(set, index, true, catalog));
+    setMovement(activeMovement(set, index, true, catalog, setDone));
   }
 
   const completeActiveSet = (now, scheduledAt) => {
@@ -289,7 +293,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function completeFromLogger(now, scheduledAt) {
     const result = saveSet(scheduledAt);
     if (!result) return;
-    const next = result.nextIndex == null ? activeMovement(set, index, false, catalog) : completedMovement(result, now);
+    const next = result.nextIndex == null ? activeMovement(set, index, false, catalog, setDone) : completedMovement(result, now);
     openHistoryOverlay(MOVEMENT_OVERLAY, next);
     setMovement(next);
     if (result.nextIndex == null) finishAfterConfirmation(result);
@@ -362,19 +366,20 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   function startNextSet() {
     if (busy || saveError || savingRef.current || movement?.mode !== "rest") return;
     const target = sets[movement.nextIndex];
-    if (!target || isSetDone(target)) return;
+    if (!target || setDone(target)) return;
     onRestCancel?.();
+    unlockVoice();
     void playVoice("ready");
     setPicked(movement.nextIndex);
-    updateMovement(activeMovement(target, movement.nextIndex, true, catalog));
+    updateMovement(activeMovement(target, movement.nextIndex, true, catalog, setDone));
   }
 
   async function undoRest() {
     if (movement?.mode !== "rest") return;
     const previous = undoStack.at(-1);
     if (!previous || !await undo()) return;
-    updateMovement({ ...activeMovement(sets[previous.index], previous.index, false, catalog),
-      alreadyRecorded: isSetDone(previous.before) });
+    updateMovement({ ...activeMovement(sets[previous.index], previous.index, false, catalog, setDone),
+      alreadyRecorded: setDone(previous.before) });
   }
 
   function extendRest(now) {
@@ -391,7 +396,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
   return (
     <div className="logger">
       <div className="logger-progress">
-        <div aria-hidden="true">{sets.map((s, i) => <i key={i} className={isSetDone(s) ? "is-done" : ""} />)}</div>
+        <div aria-hidden="true">{sets.map((s, i) => <i key={i} className={setDone(s) ? "is-done" : ""} />)}</div>
         <p><span>{doneCount} von {sets.length} Sätzen</span>{restSince && !isFinished ? <RestTimer key={restSince} since={restSince} plannedSeconds={restSeconds}
           announcementsEnabled={restAnnouncements && !busy && !savePending && !saveError && !localError &&
             !undoPending && firstOpen >= 0 && movement?.mode !== "active"} /> : null}</p>
@@ -422,7 +427,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
             )}
           </div>
           <p className="quiet">
-            Satz {group.idx.indexOf(index) + 1} von {group.idx.length}{isSetDone(set) ? ", erledigt" : ""}{plan ? `, Plan ${plan}` : ""}
+            Satz {group.idx.indexOf(index) + 1} von {group.idx.length}{setDone(set) ? ", erledigt" : ""}{plan ? `, Plan ${plan}` : ""}
             {last ? <><br />{fmtShortDate(last.date)} {describeSets(last.sets)}</> : null}
           </p>
           <button ref={activeTrigger} type="button" className="secondary active-start" onClick={startActiveSet}>Satz beginnen</button>
@@ -430,29 +435,29 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         </div>
       )}
 
+      <ul className="logger-list">
+        {groups.map((g) => (
+          <li key={g.idx[0]}>
+            <button type="button" className="logger-exercise" aria-pressed={!isFinished && g === group} onClick={() => setPicked(g.idx.find((i) => !setDone(sets[i])) ?? g.idx[0])}>
+              <span>{g.exercise}</span>
+              <span className="marks" role="img" aria-label={`${g.idx.filter((i) => setDone(sets[i])).length} von ${g.idx.length} Sätzen`}>
+                {g.idx.map((i) => <i key={i} className={setDone(sets[i]) ? "is-done" : ""} />)}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="text-button" disabled={busy || savePending || undoPending}
+        onClick={() => addSet(set, group.idx.at(-1) + 1)}>Satz für {set.exercise} hinzufügen</button>
+      {addForm}
       <div className="action-bar">
         <button type="button" className="undo-button" aria-label="Letzten Satz zurücknehmen" onClick={undo} disabled={!undoStack.length || busy}>
           <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M8 3L3 8l5 5M3 8h10a5 5 0 010 10H8" /></svg>
         </button>
         {isFinished
           ? <button type="button" className="gym-action" onClick={onClose}>Einheit abschließen</button>
-          : <button type="button" className="gym-action" onClick={() => continuous ? completeFromLogger(Date.now(), performance.now()) : saveSet()} disabled={!canSave}>{isSetDone(set) ? "Satz ändern" : "Satz fertig"}</button>}
+          : <button type="button" className="gym-action" onClick={() => continuous ? completeFromLogger(Date.now(), performance.now()) : saveSet()} disabled={!canSave}>{setDone(set) ? "Satz ändern" : "Satz fertig"}</button>}
       </div>
-
-      <ul className="logger-list">
-        {groups.map((g) => (
-          <li key={g.idx[0]}>
-            <button type="button" className="logger-exercise" aria-pressed={!isFinished && g === group} onClick={() => setPicked(g.idx.find((i) => !isSetDone(sets[i])) ?? g.idx[0])}>
-              <span>{g.exercise}</span>
-              <span className="marks" role="img" aria-label={`${g.idx.filter((i) => isSetDone(sets[i])).length} von ${g.idx.length} Sätzen`}>
-                {g.idx.map((i) => <i key={i} className={isSetDone(sets[i]) ? "is-done" : ""} />)}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="text-button" onClick={() => addSet(set, group.idx.at(-1) + 1)}>Satz für {set.exercise} hinzufügen</button>
-      {addForm}
       {movement && <MovementDialog mode={movement.mode} id={movement.id}
         name={movement.name ?? findExercise({ id: movement.id })?.name} tempo={movement.tempo}
         prescription={movement.prescription} startImmediately={movement.startImmediately} alreadyRecorded={movement.alreadyRecorded}

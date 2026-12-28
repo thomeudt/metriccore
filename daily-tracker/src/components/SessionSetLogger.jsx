@@ -89,8 +89,9 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
   const initialDrafts = Object.fromEntries(Object.entries(savedDrafts).filter(([id, draft]) => {
     const set = session.sets.find((item) => item.set_id === id);
     if (!set || !draft || typeof draft !== "object") return false;
-    return !(loggerCompatible(set) && typeof set.reps === "number" && typeof set.load?.value === "number" &&
-      Number(draft.reps) === set.reps && Number(draft.load) === set.load.value &&
+    return !(loggerCompatible(set) && typeof set.reps === "number" &&
+      Number(draft.reps) === set.reps &&
+      (draft.load === "" || draft.load == null ? null : Number(draft.load)) === (set.load?.value ?? null) &&
       (draft.RIR === "" || draft.RIR == null ? null : Number(draft.RIR)) === (set.rir ?? null));
   }));
   return (
@@ -183,8 +184,8 @@ export default function SessionSetLogger({ session, plannedSession, date, draftO
         const after = structuredClone(current);
         if (Object.hasOwn(changes, "reps")) after.reps = changes.reps === "" ? null : changes.reps;
         if (Object.hasOwn(changes, "load")) {
-          after.load = { ...after.load, value: changes.load === "" ? null : changes.load,
-            ...(changes.load === "" ? {} : { unit: "kg" }) };
+          if (changes.load !== "") after.load = { ...after.load, value: changes.load, unit: "kg" };
+          else if (after.load != null) after.load = { ...after.load, value: null };
         }
         if (Object.hasOwn(changes, "RIR")) after.rir = changes.RIR === "" ? null : changes.RIR;
         if (onUpdate((sets) => {

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import SetLogger from "./SetLogger.jsx";
-import { playVoice, stopVoice } from "../audio/voice.js";
+import { playVoice, stopVoice, unlockVoice } from "../audio/voice.js";
 
 vi.mock("../audio/voice.js", () => ({
   getVoiceMode: vi.fn(() => "sets"), playVoice: vi.fn(), stopVoice: vi.fn(),
@@ -30,8 +30,10 @@ it("announces new legacy sets but not an unconfirmed workout completion, correct
   const cancel = vi.fn();
   const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "", rest_seconds: 30 };
   render(<Harness sets={[set, { ...set }]} onRestStart={rest} onRestCancel={cancel} />);
+  expect(unlockVoice).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
   expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete"]);
+  expect(unlockVoice.mock.invocationCallOrder[0]).toBeLessThan(playVoice.mock.invocationCallOrder[0]);
   expect(rest).toHaveBeenLastCalledWith(30, { announce: true });
   fireEvent.click(screen.getByRole("button", { name: "Satz fertig" }));
   expect(playVoice.mock.calls.map(([name]) => name)).toEqual(["set-complete"]);
@@ -47,10 +49,12 @@ it("keeps the completion prompt playing after the active dialog closes", async (
   window.history.replaceState({ view: "form", depth: 0 }, "");
   const set = { exercise: "Übung", planned_reps: "8", planned_load: "40", reps: "", load: "", RIR: "" };
   render(<Harness sets={[set, { ...set }]} />);
+  expect(unlockVoice).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Satz beginnen" }));
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByRole("button", { name: "Satz fertig" });
   expect(playVoice).toHaveBeenCalledWith("ready");
+  expect(unlockVoice.mock.invocationCallOrder[0]).toBeLessThan(playVoice.mock.invocationCallOrder[0]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Satz fertig" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(playVoice).toHaveBeenCalledWith("set-complete");

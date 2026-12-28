@@ -140,6 +140,7 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
             playback.pause();
             stopVoice();
           } else {
+            unlockVoice();
             if (playback.elapsed === -PREPARATION_MS) void playVoice("ready");
             playback.play();
           }
@@ -148,7 +149,7 @@ export default function ActiveSetView({ id, name, tempo: inputTempo, prescriptio
         </button>}
         <button type="button" className="secondary" onClick={onClose}>Anleitung stoppen</button>
         <button type="button" className="gym-action" onClick={onComplete} disabled={!canComplete}>Satz fertig</button>
-        {!canComplete && <span>{busy ? "Speichern läuft …" : draft ? "Wiederholungen und Gewicht eingeben." : "Zum Erfassen der Werte zurück zum Satz."}</span>}
+        {!canComplete && <span>{busy ? "Speichern läuft …" : draft ? "Eingaben prüfen." : "Zum Erfassen der Werte zurück zum Satz."}</span>}
       </div>
     </div>
   );

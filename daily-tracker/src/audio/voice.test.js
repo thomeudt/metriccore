@@ -80,18 +80,20 @@ it("does not start delayed file requests after voice is switched off", async () 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it.each(["touchend", "click"])("unlocks saved voice mode on %s but not pointerdown", async (gesture) => {
+it("keeps background audio untouched until workout audio is explicitly unlocked", async () => {
   const { voice, contexts, started } = await setup({ stored: "tempo" });
   expect(voice.getVoiceMode()).toBe("tempo");
-  expect(listeners.filter(([type]) => ["touchend", "click", "keydown"].includes(type))
-    .every(([, , options]) => options === true)).toBe(true);
   document.dispatchEvent(new Event("pointerdown"));
   document.dispatchEvent(new Event("touchstart"));
+  document.dispatchEvent(new Event("touchend"));
+  document.dispatchEvent(new Event("click"));
+  document.dispatchEvent(new Event("keydown"));
   expect(contexts).toHaveLength(0);
-  document.dispatchEvent(new Event(gesture));
+  expect(navigator.audioSession.type).toBe("auto");
+  voice.unlockVoice();
   expect(contexts).toHaveLength(1);
-  expect(contexts[0].sessionTypeAtCreation).toBe("playback");
-  expect(navigator.audioSession.type).toBe("playback");
+  expect(contexts[0].sessionTypeAtCreation).toBe("ambient");
+  expect(navigator.audioSession.type).toBe("ambient");
   expect(started[0]).toEqual({ silent: true });
   expect(contexts[0].resume).toHaveBeenCalledOnce();
   await voice.playVoice("hold");
@@ -101,14 +103,14 @@ it.each(["touchend", "click"])("unlocks saved voice mode on %s but not pointerdo
 it("closes a stuck context after one second and never waits on its resume promise", async () => {
   const { voice, contexts, started } = await setup({ stored: "sets", stuckFirst: true });
   vi.useFakeTimers();
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   expect(contexts[0].state).toBe("suspended");
   await vi.advanceTimersByTimeAsync(1000);
   expect(contexts[0].close).toHaveBeenCalledOnce();
   navigator.audioSession.type = "auto";
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   expect(contexts).toHaveLength(2);
-  expect(contexts[1].sessionTypeAtCreation).toBe("playback");
+  expect(contexts[1].sessionTypeAtCreation).toBe("ambient");
   expect(contexts[1].state).toBe("running");
   await voice.playVoice("hold");
   expect(started).toContainEqual({ decoded: true });
@@ -125,7 +127,7 @@ it("leaves audio session untouched when voice starts and remains off", async () 
 
 it("stops and closes before restoring auto, and can be enabled again", async () => {
   const { voice, contexts, stopSource } = await setup({ stored: "sets" });
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   await voice.playVoice("hold");
   let finishClose;
   contexts[0].close.mockImplementation(() => new Promise((resolve) => { finishClose = resolve; }));
@@ -133,40 +135,40 @@ it("stops and closes before restoring auto, and can be enabled again", async () 
   expect(contexts[0].close).toHaveBeenCalledOnce();
   expect(stopSource).toHaveBeenCalledOnce();
   expect(stopSource.mock.invocationCallOrder[0]).toBeLessThan(contexts[0].close.mock.invocationCallOrder[0]);
-  expect(navigator.audioSession.type).toBe("playback");
+  expect(navigator.audioSession.type).toBe("ambient");
   voice.setVoiceMode("off");
   finishClose();
   await vi.waitFor(() => expect(navigator.audioSession.type).toBe("auto"));
   voice.setVoiceMode("tempo");
-  document.dispatchEvent(new Event("click"));
-  expect(contexts[1].sessionTypeAtCreation).toBe("playback");
+  voice.unlockVoice();
+  expect(contexts[1].sessionTypeAtCreation).toBe("ambient");
   await expect(voice.playVoiceSample()).resolves.toBeUndefined();
 });
 
 it("does not reset a newly enabled session when an earlier close finishes", async () => {
   const { voice, contexts } = await setup({ stored: "sets" });
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   let finishClose;
   contexts[0].close.mockImplementation(() => new Promise((resolve) => { finishClose = resolve; }));
   voice.setVoiceMode("off");
   voice.setVoiceMode("tempo");
-  document.dispatchEvent(new Event("click"));
-  expect(contexts[1].sessionTypeAtCreation).toBe("playback");
+  voice.unlockVoice();
+  expect(contexts[1].sessionTypeAtCreation).toBe("ambient");
   finishClose();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(navigator.audioSession.type).toBe("playback");
+  expect(navigator.audioSession.type).toBe("ambient");
   await expect(voice.playVoiceSample()).resolves.toBeUndefined();
 });
 
 it("waits for a recovery close before restoring auto when switched off", async () => {
   const { voice, contexts } = await setup({ stored: "sets", stuckFirst: true });
   vi.useFakeTimers();
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   let finishClose;
   contexts[0].close.mockImplementation(() => new Promise((resolve) => { finishClose = resolve; }));
   await vi.advanceTimersByTimeAsync(1000);
   voice.setVoiceMode("off");
-  expect(navigator.audioSession.type).toBe("playback");
+  expect(navigator.audioSession.type).toBe("ambient");
   finishClose();
   await vi.advanceTimersByTimeAsync(0);
   expect(navigator.audioSession.type).toBe("auto");
@@ -178,37 +180,37 @@ it.each([
 ])("plays normally when audioSession is $title", async ({ session }) => {
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   const { voice, started } = await setup({ stored: "sets", audioSession: session });
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   await expect(voice.playVoiceSample()).resolves.toBeUndefined();
   expect(started).toContainEqual({ decoded: true });
   voice.setVoiceMode("off");
   voice.setVoiceMode("sets");
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   await expect(voice.playVoiceSample()).resolves.toBeUndefined();
   if (session) expect(warning).toHaveBeenCalled();
 });
 
 it("reuses decoded clips after a suspended context is replaced", async () => {
   const { voice, contexts } = await setup({ stored: "sets" });
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
   contexts[0].state = "suspended";
   contexts[0].resume.mockImplementation(() => new Promise(() => {}));
   vi.useFakeTimers();
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   await vi.advanceTimersByTimeAsync(1000);
   expect(contexts[0].close).toHaveBeenCalledOnce();
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   await voice.playVoice("hold");
   expect(contexts[1].decodeAudioData).not.toHaveBeenCalled();
 });
 
 it("does not reuse a pending decode from a replaced context", async () => {
   const { voice, contexts, started } = await setup({ stored: "sets", stuckFirst: true, stuckFirstDecode: true });
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
   await vi.waitFor(() => expect(contexts[0].close).toHaveBeenCalledOnce(), { timeout: 1500 });
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   await voice.playVoice("hold");
   expect(contexts[1].decodeAudioData).toHaveBeenCalled();
   expect(started).toContainEqual({ decoded: true });
@@ -216,11 +218,11 @@ it("does not reuse a pending decode from a replaced context", async () => {
 
 it("plays a timed cue if the current context resumes within its deadline", async () => {
   const { voice, contexts, started } = await setup({ stored: "sets" });
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
   contexts[0].state = "suspended";
   contexts[0].resume.mockImplementation(() => new Promise(() => {}));
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   const cue = voice.playVoice("hold");
   await Promise.resolve();
   contexts[0].state = "running";
@@ -233,7 +235,7 @@ it("reports the specific unlock failure to the sample", async () => {
   const { voice } = await setup({ stored: "sets" });
   vi.stubGlobal("AudioContext", undefined);
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   await expect(voice.playVoiceSample()).rejects.toThrow("Web Audio API wird nicht unterstützt");
 });
 
@@ -244,7 +246,7 @@ it("plays a slowly loaded sample but still discards late timed cues", async () =
     ? readyResponse : Promise.resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }));
   const { voice, started } = await setup({ stored: "tempo", fetchAudio });
   const now = vi.spyOn(performance, "now").mockReturnValue(0);
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   const sample = voice.playVoiceSample();
   await vi.waitFor(() => expect(fetchAudio.mock.calls.some(([url]) => String(url).includes("ready"))).toBe(true));
   now.mockReturnValue(2000);
@@ -257,7 +259,7 @@ it("plays a slowly loaded sample but still discards late timed cues", async () =
 
 it("discards hidden cues and contains playback errors", async () => {
   const { voice, contexts, started } = await setup({ stored: "sets" });
-  document.dispatchEvent(new Event("click"));
+  voice.unlockVoice();
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
   await voice.playVoice("hold");
   expect(started.filter((buffer) => buffer?.decoded)).toHaveLength(0);
@@ -273,7 +275,7 @@ it("discards hidden cues and contains playback errors", async () => {
 it("reports a sample that cannot be unlocked within five seconds", async () => {
   const { voice } = await setup({ stored: "sets", stuckFirst: true });
   vi.useFakeTimers();
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   const result = expect(voice.playVoiceSample()).rejects.toThrow("5 Sekunden");
   await vi.advanceTimersByTimeAsync(5000);
   await result;
@@ -300,7 +302,7 @@ it("prefetches saved voice files before a context exists", async () => {
 it("replaces a playing phase clip with the next one after one second", async () => {
   const { voice, contexts, started, stopSource } = await setup({ stored: "tempo" });
   const now = vi.spyOn(performance, "now").mockReturnValue(0);
-  document.dispatchEvent(new Event("touchend"));
+  voice.unlockVoice();
   await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledTimes(11));
   await voice.playVoice("move");
   now.mockReturnValue(1000);
