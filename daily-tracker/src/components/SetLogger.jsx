@@ -392,11 +392,24 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
 
   const nextSet = movement?.mode === "rest" ? sets[movement.nextIndex] : null;
   const nextDraft = nextSet ? { ...suggestion(movement.nextIndex), ...drafts[draftKey(nextSet, movement.nextIndex)] } : null;
+  const finishedGroup = movement?.mode === "rest" ? groups.find((item) => item.idx.includes(movement.finishedIndex)) : null;
+  const nextGroup = movement?.mode === "rest" ? groups.find((item) => item.idx.includes(movement.nextIndex)) : null;
+  const nextExercise = Boolean(finishedGroup && nextGroup && finishedGroup !== nextGroup);
+  const nextMovement = nextExercise && nextSet ? movementFor(nextSet, catalog, false) : null;
 
   return (
     <div className="logger">
       <div className="logger-progress">
-        <div aria-hidden="true">{sets.map((s, i) => <i key={i} className={setDone(s) ? "is-done" : ""} />)}</div>
+        <div className="logger-progress-groups" aria-label="Satzfortschritt">
+          {groups.map((item, groupIndex) => {
+            const completed = item.idx.filter((i) => setDone(sets[i])).length;
+            const current = !isFinished && item === group;
+            return <div key={item.idx[0]} className={`logger-progress-group${current ? " is-current" : ""}`}
+              role="group" aria-label={`Übung ${groupIndex + 1} von ${groups.length}, ${item.exercise}, ${completed} von ${item.idx.length} Sätzen erledigt${current ? ", aktuelle Übung" : ""}`}>
+              {item.idx.map((i) => <i key={i} aria-hidden="true" className={setDone(sets[i]) ? "is-done" : ""} />)}
+            </div>;
+          })}
+        </div>
         <p><span>{doneCount} von {sets.length} Sätzen</span>{restSince && !isFinished ? <RestTimer key={restSince} since={restSince} plannedSeconds={restSeconds}
           announcementsEnabled={restAnnouncements && !busy && !savePending && !saveError && !localError &&
             !undoPending && firstOpen >= 0 && movement?.mode !== "active"} /> : null}</p>
@@ -411,6 +424,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         <div className="logger-current">
           <div className="logger-heading">
             <div>
+              <p className="logger-exercise-position">Übung {groups.indexOf(group) + 1} von {groups.length}</p>
               <h3>{set.exercise}</h3>
               {exercise?.review.status === "draft" && <span className="movement-draft">Entwurf</span>}
             </div>
@@ -438,7 +452,9 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
       <ul className="logger-list">
         {groups.map((g) => (
           <li key={g.idx[0]}>
-            <button type="button" className="logger-exercise" aria-pressed={!isFinished && g === group} onClick={() => setPicked(g.idx.find((i) => !setDone(sets[i])) ?? g.idx[0])}>
+            <button type="button" className={`logger-exercise${g.idx.every((i) => setDone(sets[i])) ? " is-complete" : ""}`}
+              aria-current={!isFinished && g === group ? "step" : undefined} aria-pressed={!isFinished && g === group}
+              onClick={() => setPicked(g.idx.find((i) => !setDone(sets[i])) ?? g.idx[0])}>
               <span>{g.exercise}</span>
               <span className="marks" role="img" aria-label={`${g.idx.filter((i) => setDone(sets[i])).length} von ${g.idx.length} Sätzen`}>
                 {g.idx.map((i) => <i key={i} className={setDone(sets[i]) ? "is-done" : ""} />)}
@@ -463,7 +479,7 @@ export default function SetLogger({ gym, date, history, onNestedChange, onActual
         prescription={movement.prescription} startImmediately={movement.startImmediately} alreadyRecorded={movement.alreadyRecorded}
         draft={continuous && movement.mode === "active" ? draft : null} onDraftChange={change}
         rest={movement.mode === "rest" ? movement : null}
-        next={nextSet ? { name: nextSet.exercise, ...nextDraft } : null}
+        next={nextSet ? { name: nextSet.exercise, ...nextDraft, isNewExercise: nextExercise, imageId: nextMovement?.id } : null}
         busy={busy} saveError={saveError || localError} draftWarning={draftWarning}
         onExtend={() => extendRest(Date.now())} onNext={startNextSet} onUndo={undoRest}
         canComplete={movement.mode === "active" && movement.setIndex === index && canSave}
