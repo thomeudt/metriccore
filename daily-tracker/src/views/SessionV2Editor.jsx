@@ -21,7 +21,7 @@ import { unreadableTempo } from "../movement/tempo.js";
 import { sportLabel, sportTab } from "../helpers/sessionSport.js";
 import { fmtDayMonth, fmtWeekdayShort } from "../helpers/format.js";
 import { loggerCompatible } from "../helpers/sessionLoggerHistory.js";
-import { recordedVolume } from "../helpers/sessions.js";
+import { isSetDone, recordedVolume } from "../helpers/sessions.js";
 
 const kinds = ["plans", "actuals"];
 const movementOverlay = "session-v2-movement";
@@ -1282,10 +1282,10 @@ export default function SessionV2Editor({ date, draftOwner, getJson, putJson, po
                       {rest?.sessionId === session.session_id &&
                         (sportTab(session.sport) !== "gym" ||
                           !session.sets.some((item) => loggerCompatible(item) &&
-                            !(Number(item.reps) > 0 && item.load?.value != null)))
+                            !isSetDone(item, true)))
                         ? <RestTimer since={rest.since} plannedSeconds={rest.seconds}
                         announcementsEnabled={rest.announce && !activeSetOpen && loggingSession !== session.session_id &&
-                          session.sets.some((item) => !(Number(item.reps) > 0 && item.load?.value != null))} /> : null}
+                          session.sets.some((item) => !isSetDone(item, true))} /> : null}
                       <button type="button" className="secondary" onClick={() => {
                         const last = session.sets.at(-1);
                         if (!last || typeof last.recorded_name !== "string" || !last.recorded_name.trim()) {
