@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { transaction } = require("./dailyPlanStore");
 
 const SUPPORTED_METRICS = Object.freeze({
   hrv_sdnn: "ms",
@@ -230,18 +231,6 @@ async function consent(db, userId, provider, { upload_enabled, coaching_share_en
   return status(db, userId, provider);
 }
 
-async function withImmediateTransaction(db, operation) {
-  await run(db, "BEGIN IMMEDIATE");
-  try {
-    const result = await operation();
-    await run(db, "COMMIT");
-    return result;
-  } catch (error) {
-    await run(db, "ROLLBACK").catch(() => {});
-    throw error;
-  }
-}
-
 function immutableEqual(left, right) {
   const keys = [
     "metric", "start_at", "end_at", "timezone", "value", "unit", "category",
@@ -265,7 +254,7 @@ async function batch(db, userId, provider, body) {
     throw Object.assign(new Error("Synchronization epoch is outdated"), { status: 409, code: "SYNC_EPOCH_OUTDATED" });
   }
 
-  return withImmediateTransaction(db, async () => {
+  return transaction(db, async (db) => {
     const authoritative = await get(db, `
       SELECT upload_enabled AS uploadEnabled, sync_epoch AS syncEpoch
       FROM health_provider_states WHERE user_id = ? AND provider = ?
@@ -480,7 +469,7 @@ async function deleteProvider(db, userId, provider, body) {
   if (typeof body.expected_sync_epoch !== "string" || body.expected_sync_epoch !== state.syncEpoch) {
     throw Object.assign(new Error("Synchronization epoch is outdated"), { status: 409, code: "SYNC_EPOCH_OUTDATED" });
   }
-  return withImmediateTransaction(db, async () => {
+  return transaction(db, async (db) => {
     const authoritative = await get(db, `
       SELECT sync_epoch AS syncEpoch FROM health_provider_states
       WHERE user_id = ? AND provider = ?
@@ -678,7 +667,7 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
       const hours = unionDuration(intervals.map(({ start, end }) => ({ start, end })));
       if (hours === null) return null;
       const sourceRows = intervals.map((item) => item.row);
-const latest = sourceRows.reduce((current, row) =>
+      const latest = sourceRows.reduce((current, row) =>
         Date.parse(row.end_at) > Date.parse(current) ? row.end_at : current, sourceRows[0].end_at);
       const coverageIntervals = rows.filter((row) => row.metric === "sleep_analysis")
         .map((row) => ({
