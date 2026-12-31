@@ -107,7 +107,7 @@ app.use("/api", async (req, res, next) => {
   }
   if (!(await requireUser(req, res))) return;
   if (requireCsrf && !(await requireCsrf(req, res))) return;
-  if (!["POST", "PUT", "PATCH"].includes(req.method) || !req.is("application/json")) return next();
+  if (!req.is("application/json")) return next();
   const route = req.path.toLowerCase().replace(/\/$/, "");
   const parser = route === "/actuals/import"
     ? parseImport

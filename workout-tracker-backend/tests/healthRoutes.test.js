@@ -9,6 +9,7 @@ jest.mock("../config/auth", () => ({
 }));
 
 const createHealthRouter = require("../routes/healthRoutes");
+const { dailySummary } = require("../services/healthObservationStore");
 
 function run(db, sql, params = []) {
   return new Promise((resolve, reject) => db.run(sql, params, function (error) {
@@ -239,5 +240,105 @@ describe("health observations v1", () => {
     await request(app).delete("/api/v1/health/providers/apple_health").set("X-User", "a")
       .send({ confirmed: true, expected_sync_epoch: epochA }).expect(200);
     expect((await status("b")).body.sync_epoch).toBe(epochB);
+  });
+
+  test("rejects impossible dates in either timestamp while accepting leap days", async () => {
+    await request(app).put("/api/v1/health/consent")
+      .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+    const epoch = (await status()).body.sync_epoch;
+    const observation = {
+      external_id: "date", metric: "hrv_sdnn",
+      start_at: "2028-02-29T05:30:00Z", end_at: "2028-02-29T05:30:00Z",
+      value: 48, unit: "ms", source: { name: "Synthetic", bundle_identifier: "synthetic" },
+    };
+    const send = (sample) => request(app).post("/api/v1/health/observations/batch")
+      .send({ schema_version: "1.0", provider: "apple_health", sync_epoch: epoch,
+        events: [{ operation: "upsert", observation: sample }] });
+    await send({ ...observation, start_at: "2027-02-30T05:30:00Z" }).expect(400);
+    await send({ ...observation, end_at: "2028-02-30T05:30:00Z" }).expect(400);
+    await send(observation).expect(200);
+  });
+
+  test("paginates newest imports first without changing the default order", async () => {
+    await request(app).put("/api/v1/health/consent")
+      .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+    const epoch = (await status()).body.sync_epoch;
+    const events = Array.from({ length: 12 }, (_, index) => ({
+      operation: "upsert",
+      observation: {
+        external_id: `sample-${index}`, metric: "hrv_sdnn",
+        start_at: "2027-01-03T05:30:00Z", end_at: "2027-01-03T05:30:00Z",
+        value: index, unit: "ms", source: { name: "Synthetic", bundle_identifier: "synthetic" },
+      },
+    }));
+    await request(app).post("/api/v1/health/observations/batch")
+      .send({ schema_version: "1.0", provider: "apple_health", sync_epoch: epoch, events }).expect(200);
+    const first = await request(app).get("/api/v1/health/observations")
+      .query({ limit: 10, order: "desc" }).expect(200);
+    expect(first.body.items.map((item) => item.external_id))
+      .toEqual(Array.from({ length: 10 }, (_, index) => `sample-${11 - index}`));
+    const second = await request(app).get("/api/v1/health/observations")
+      .query({ limit: 10, order: "desc", cursor: first.body.next_cursor }).expect(200);
+    expect(second.body.items.map((item) => item.external_id)).toEqual(["sample-1", "sample-0"]);
+    expect(second.body.next_cursor).toBeNull();
+    const ascending = await request(app).get("/api/v1/health/observations").query({ limit: 1 }).expect(200);
+    expect(ascending.body.items[0].external_id).toBe("sample-0");
+    await request(app).get("/api/v1/health/observations").query({ order: "invalid" }).expect(400);
+  });
+
+  test("bounds summary ranges before reading observations", async () => {
+    await request(app).get("/api/v1/health/daily-summary")
+      .query({ from: "1900-01-01", to: "9999-12-31", timezone: "UTC" }).expect(400);
+    await request(app).get("/api/v1/health/daily-summary")
+      .query({ from: "2024-01-01", to: "2024-12-31", timezone: "UTC" }).expect(200)
+      .expect(({ body }) => expect(body.items).toHaveLength(366));
+    await request(app).get("/api/v1/health/daily-summary")
+      .query({ from: "2024-01-01", to: "2025-01-01", timezone: "UTC" }).expect(400);
+    await request(app).get("/api/v1/health/daily-summary")
+      .query({ from: "9999-12-31", to: "9999-12-31", timezone: "UTC" }).expect(200)
+      .expect(({ body }) => expect(body.items).toHaveLength(1));
+  });
+
+  test("includes timezone boundary and previous-evening sleep and marks old medians stale", async () => {
+    await request(app).put("/api/v1/health/consent")
+      .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+    const epoch = (await status()).body.sync_epoch;
+    const source = { name: "Synthetic", bundle_identifier: "synthetic" };
+    const samples = [
+      { external_id: "hrv", metric: "hrv_sdnn", start_at: "2027-01-04T07:30:00Z",
+        end_at: "2027-01-04T07:30:00Z", value: 48, unit: "ms", source },
+      { external_id: "hrv-offset", metric: "hrv_sdnn", start_at: "2027-01-03T23:59:00+14:00",
+        end_at: "2027-01-03T23:59:00+14:00", value: 52, unit: "ms", source },
+      { external_id: "respiratory", metric: "respiratory_rate", start_at: "2027-01-03T01:00:00-08:00",
+        end_at: "2027-01-03T01:00:00-08:00", value: 14, unit: "breaths/min", source },
+      { external_id: "sleep", metric: "sleep_analysis", start_at: "2027-01-03T02:30:00Z",
+        end_at: "2027-01-03T04:30:00Z", category: "asleep_deep", source },
+      { external_id: "east", metric: "body_mass", start_at: "2027-01-02T10:30:00Z",
+        end_at: "2027-01-02T10:30:00Z", value: 70, unit: "kg", source },
+      { external_id: "dst", metric: "sleep_analysis", start_at: "2027-03-14T08:00:00Z",
+        end_at: "2027-03-14T11:00:00Z", category: "asleep_deep", source },
+    ];
+    await request(app).post("/api/v1/health/observations/batch")
+      .send({ schema_version: "1.0", provider: "apple_health", sync_epoch: epoch,
+        events: samples.map((observation) => ({ operation: "upsert", observation })) }).expect(200);
+    const query = { from: "2027-01-03", to: "2027-01-03", timezone: "America/Los_Angeles" };
+    const summary = await dailySummary(db, "synthetic-a", "apple_health", query, new Date("2027-01-06T00:00:00Z"));
+    const measurements = summary.items[0].measurements;
+    expect(measurements.find((item) => item.metric === "hrv_sdnn")).toMatchObject({
+      value: 50, stale: true, latest_measurement_at: "2027-01-04T07:30:00Z",
+    });
+    expect(measurements.find((item) => item.metric === "respiratory_rate")).toMatchObject({ value: 14, stale: true });
+    expect(measurements.find((item) => item.window_type === "overnight")).toMatchObject({ value: 2 });
+    const fresh = await dailySummary(db, "synthetic-a", "apple_health", query, new Date("2027-01-04T08:00:00Z"));
+    expect(fresh.items[0].measurements.find((item) => item.metric === "hrv_sdnn").stale).toBe(false);
+    expect(fresh.items[0].measurements.find((item) => item.metric === "respiratory_rate").stale).toBe(false);
+    const east = await dailySummary(db, "synthetic-a", "apple_health",
+      { from: "2027-01-03", to: "2027-01-03", timezone: "Pacific/Kiritimati" });
+    expect(east.items[0].measurements.find((item) => item.metric === "body_mass")).toMatchObject({ value: 70 });
+    const dst = await dailySummary(db, "synthetic-a", "apple_health",
+      { from: "2027-03-14", to: "2027-03-14", timezone: "America/Los_Angeles" });
+    expect(dst.items[0].measurements.find((item) => item.window_type === "calendar_day"))
+      .toMatchObject({ value: 3, window_start: "2027-03-14T08:00:00.000Z",
+        window_end: "2027-03-15T07:00:00.000Z" });
   });
 });

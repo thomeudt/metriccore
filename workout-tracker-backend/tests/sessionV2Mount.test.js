@@ -73,4 +73,18 @@ describe("new installation session API integration", () => {
     const legacy = await request(app).get("/api/actuals").set("X-Test-User", "owner").expect(409);
     expect(legacy.body.code).toBe("SESSION_V2_UPGRADE_REQUIRED");
   });
+
+  test("parses authenticated provider DELETE JSON after CSRF validation", async () => {
+    const url = "/api/v1/health/providers/apple_health";
+    const status = await request(app).get("/api/v1/health/status")
+      .set("X-Test-User", "health-owner").expect(200);
+    const payload = { confirmed: true, expected_sync_epoch: status.body.sync_epoch };
+    await request(app).delete(url).send(payload).expect(401);
+    await request(app).delete(url).set("X-Test-User", "health-owner").send(payload).expect(403);
+    await request(app).delete(url).set("X-Test-User", "health-owner")
+      .set("X-Test-Csrf", "valid").send(payload).expect(200)
+      .expect(({ body }) => expect(body.deleted).toBe(true));
+    await request(app).delete(url).set("X-Test-User", "health-owner")
+      .set("X-Test-Csrf", "valid").set("Content-Type", "application/json").send("{").expect(400);
+  });
 });

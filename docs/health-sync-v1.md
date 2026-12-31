@@ -176,7 +176,9 @@ No partial acknowledgement is returned.
 `GET /api/v1/health/observations?provider=apple_health&from=2027-01-01&to=2027-01-31&metric=hrv_sdnn&limit=30&cursor=0`
 
 Filtering is bounded to the requested date range and metric. Pagination uses a
-stable ascending database-key cursor. `next_cursor` is null at the end.
+stable database-key cursor, ascending by default. Set `order=desc` for newest
+imports first and use the same order with each cursor. `next_cursor` is null at
+the end.
 
 ```json
 {
@@ -194,6 +196,8 @@ stable ascending database-key cursor. `next_cursor` is null at the end.
 ## Daily summary
 
 `GET /api/v1/health/daily-summary?provider=apple_health&from=2027-01-01&to=2027-01-07&timezone=Europe/Berlin`
+
+The range may contain at most 366 inclusive days.
 
 The summary contains derived values only:
 

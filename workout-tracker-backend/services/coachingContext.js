@@ -427,7 +427,7 @@ async function buildLegacyCoachingContext(db, userId, date, from, end, includeAc
   return {
     as_of: date, history: { from, to: date }, planning_horizon: { from: date, to: end },
     strategy: strategy(plan, date, end), readiness,
-    ...(includeHealth ? { health } : {}),
+    ...(health !== null ? { health } : {}),
     strength: includeActuals ? { ...strength(legacyRows, date, from, [
       ...duplicates.map((item) => item.date),
       ...invalidRecords.filter((item) => item.id !== undefined).map((item) => item.date),

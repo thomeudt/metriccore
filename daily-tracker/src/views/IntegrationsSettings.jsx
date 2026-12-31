@@ -28,7 +28,7 @@ export default function IntegrationsSettings({
   async function loadHealth() {
     const status = await getJson("/v1/health/status");
     setHealthStatus(status);
-    const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10");
+    const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10&order=desc");
     setHealthObservations(observations.items || []);
     const date = todayIso();
     const summary = await getJson(`/v1/health/daily-summary?provider=apple_health&from=${date}&to=${date}&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`);
@@ -53,7 +53,7 @@ export default function IntegrationsSettings({
     getJson("/v1/health/status").then(async (status) => {
       if (!active) return;
       setHealthStatus(status);
-      const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10");
+      const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10&order=desc");
       if (!active) return;
       setHealthObservations(observations.items || []);
       const date = todayIso();

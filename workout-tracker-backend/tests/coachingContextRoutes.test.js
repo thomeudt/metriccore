@@ -164,6 +164,13 @@ test("adds derived health only to authorized coaching responses", async () => {
     .query({ date: "2026-03-15", history_days: "28", planning_days: "7", timezone: "Europe/Berlin" })
     .expect(200)
     .expect(({ body }) => expect(body).not.toHaveProperty("health"));
+
+  await run("UPDATE health_provider_states SET coaching_share_enabled = 0 WHERE user_id = 'a'");
+  await request(app).get("/api/training/coaching-context")
+    .set("X-Test-User", "a").set("X-Health-Read", "1")
+    .query({ date: "2026-03-15", history_days: "28", planning_days: "7", timezone: "Europe/Berlin" })
+    .expect(200)
+    .expect(({ body }) => expect(body).not.toHaveProperty("health"));
 });
 
 test("returns isolated context without training writes and never reads future actuals", async () => {

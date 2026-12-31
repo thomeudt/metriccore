@@ -161,9 +161,17 @@ paths:
             default: 30
         - name: cursor
           in: query
+          description: Keyset cursor; retain the same order for subsequent pages.
           schema:
             type: integer
             minimum: 1
+        - name: order
+          in: query
+          description: Database insertion order, ascending or newest first.
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
       responses:
         '200':
           description: Keyset-paginated observations
@@ -183,6 +191,7 @@ paths:
     get:
       operationId: getHealthDailySummary
       summary: Read deterministic derived daily health measurements
+      description: The requested date range may contain at most 366 inclusive days.
       parameters:
         - name: provider
           in: query

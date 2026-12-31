@@ -92,6 +92,7 @@ function validExternalId(value) {
 function validTimestamp(value) {
   if (typeof value !== "string" ||
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false;
+  if (!validDate(value.slice(0, 10))) return false;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) && new Date(parsed).toISOString().length > 0;
 }
@@ -395,6 +396,10 @@ function validDate(value) {
 async function observations(db, userId, provider, query) {
   const where = ["user_id = ?", "provider = ?"];
   const params = [userId, provider];
+  const order = query.order === undefined ? "asc" : query.order;
+  if (order !== "asc" && order !== "desc") {
+    throw Object.assign(new Error("Invalid order"), { status: 400 });
+  }
   if (query.from !== undefined) {
     if (!validDate(query.from)) throw Object.assign(new Error("Invalid from date"), { status: 400 });
     where.push("substr(start_at, 1, 10) >= ?");
@@ -431,7 +436,7 @@ async function observations(db, userId, provider, query) {
     cursor = Number(query.cursor);
   }
   if (cursor) {
-    where.push("id > ?");
+    where.push(order === "desc" ? "id < ?" : "id > ?");
     params.push(cursor);
   }
   const rows = await all(db, `
@@ -439,7 +444,7 @@ async function observations(db, userId, provider, query) {
       source_name, source_bundle_identifier, source_version, imported_at
     FROM health_observations
     WHERE ${where.join(" AND ")}
-    ORDER BY id ASC
+    ORDER BY id ${order === "desc" ? "DESC" : "ASC"}
     LIMIT ?
   `, [...params, limit + 1]);
   const hasMore = rows.length > limit;
@@ -531,14 +536,15 @@ function isoTimeParts(date, timezone) {
 
 function zonedBoundary(date, hour, timezone) {
   const [year, month, day] = date.split("-").map(Number);
-  let candidate = Date.UTC(year, month - 1, day, hour, 0, 0);
+  const desired = Date.UTC(year, month - 1, day, hour, 0, 0);
+  let candidate = desired;
   for (let i = 0; i < 4; i++) {
     const parts = isoTimeParts(new Date(candidate), timezone);
     const represented = Date.UTC(
       Number(parts.year), Number(parts.month) - 1, Number(parts.day),
       Number(parts.hour), Number(parts.minute), Number(parts.second),
     );
-    const adjustment = candidate - represented;
+    const adjustment = desired - represented;
     candidate += adjustment;
   }
   return candidate;
@@ -547,7 +553,7 @@ function zonedBoundary(date, hour, timezone) {
 function addDate(value, days) {
   const date = new Date(`${value}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
+  return date.toISOString().split("T")[0];
 }
 
 function unionDuration(intervals) {
@@ -586,6 +592,11 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
   if (!validDate(query.from) || !validDate(query.to) || query.from > query.to) {
     throw Object.assign(new Error("Invalid date range"), { status: 400 });
   }
+  const fromTime = Date.parse(`${query.from}T00:00:00.000Z`);
+  const toTime = Date.parse(`${query.to}T00:00:00.000Z`);
+  if ((toTime - fromTime) / 86400000 >= 366) {
+    throw Object.assign(new Error("Date range must not exceed 366 days"), { status: 400 });
+  }
   const timezone = typeof query.timezone === "string" ? query.timezone : null;
   if (!validTimezone(timezone) || timezone === null) {
     throw Object.assign(new Error("timezone must be a valid IANA timezone"), { status: 400 });
@@ -595,10 +606,11 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
       source_name, source_bundle_identifier, source_version
     FROM health_observations
     WHERE user_id = ? AND provider = ?
-      AND substr(start_at, 1, 10) <= ?
-      AND substr(end_at, 1, 10) >= ?
+      AND julianday(start_at) <= ?
+      AND julianday(end_at) >= ?
     ORDER BY end_at ASC, id ASC
-  `, [userId, provider, query.to, query.from]);
+  `, [userId, provider, (toTime + 2 * 86400000) / 86400000 + 2440587.5,
+    (fromTime - 2 * 86400000) / 86400000 + 2440587.5]);
 
   const items = [];
   for (let date = query.from; date <= query.to; date = addDate(date, 1)) {
@@ -623,6 +635,8 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
 
     function numeric(metric, values, aggregation, sourceRows, latestTimestamp = null) {
       if (!values.length) return null;
+      const latest = latestTimestamp ?? sourceRows.reduce((current, row) =>
+        Date.parse(row.end_at) > Date.parse(current) ? row.end_at : current, sourceRows[0].end_at);
       return {
         metric,
         value: aggregation === "median" ? median(values) : values.at(-1),
@@ -631,11 +645,9 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
         observation_count: sourceRows.length,
         sources: sourceInfo(sourceRows),
         coverage: "complete",
-        latest_measurement_at: latestTimestamp ?? sourceRows.map((row) => row.end_at).sort().at(-1),
+        latest_measurement_at: latest,
         missing: false,
-        stale: latestTimestamp
-          ? now.valueOf() - Date.parse(latestTimestamp) > 36 * 3600000
-          : sourceRows.length === 0,
+        stale: now.valueOf() - Date.parse(latest) > 36 * 3600000,
       };
     }
 
@@ -706,6 +718,7 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
       missing,
       stale: measurements.filter((item) => item.stale).map((item) => item.metric),
     });
+    if (date === query.to) break;
   }
   return { schema_version: "1.0", provider, timezone, items };
 }
