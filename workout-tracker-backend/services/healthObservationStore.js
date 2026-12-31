@@ -678,7 +678,8 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
       const hours = unionDuration(intervals.map(({ start, end }) => ({ start, end })));
       if (hours === null) return null;
       const sourceRows = intervals.map((item) => item.row);
-      const latest = sourceRows.map((row) => row.end_at).sort().at(-1);
+const latest = sourceRows.reduce((current, row) =>
+        Date.parse(row.end_at) > Date.parse(current) ? row.end_at : current, sourceRows[0].end_at);
       const coverageIntervals = rows.filter((row) => row.metric === "sleep_analysis")
         .map((row) => ({
           start: Math.max(Date.parse(row.start_at), windowStart),
