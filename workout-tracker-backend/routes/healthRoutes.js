@@ -50,7 +50,7 @@ module.exports = function createHealthRouter(db) {
     if (!exactKeys(req.body, ["provider", "upload_enabled", "coaching_share_enabled"])) {
       return res.status(400).json({ error: "Invalid consent payload" });
     }
-    const provider = typeof req.body.provider === "string" ? req.body.provider : "apple_health";
+const provider = req.body.provider;
     if (!validProvider(provider) ||
         (req.body.upload_enabled !== undefined && typeof req.body.upload_enabled !== "boolean") ||
         (req.body.coaching_share_enabled !== undefined && typeof req.body.coaching_share_enabled !== "boolean")) {
