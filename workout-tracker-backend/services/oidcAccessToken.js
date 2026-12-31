@@ -7,6 +7,8 @@ const DISCOVERY_CACHE_MS = 5 * 60 * 1000;
 const SCOPES = Object.freeze({
   read: "metriccore:read",
   write: "metriccore:write",
+  healthRead: "health:read",
+  healthWrite: "health:write",
   intervalsRead: "intervals:read",
   intervalsWrite: "intervals:write",
 });
@@ -225,6 +227,16 @@ function rejectAccessToken(reason) {
 
 function getRequiredScope(method, requestPath = "/") {
   const pathname = String(requestPath).split("?", 1)[0].toLowerCase().replace(/\/+$/, "") || "/";
+  if (pathname === "/api/v1/health/status" ||
+      pathname === "/api/v1/health/observations" ||
+      pathname === "/api/v1/health/daily-summary") {
+    return ["GET", "HEAD"].includes(method) ? SCOPES.healthRead : SCOPES.healthWrite;
+  }
+  if (pathname === "/api/v1/health/consent" ||
+      pathname === "/api/v1/health/observations/batch" ||
+      /^\/api\/v1\/health\/providers\/[^/]+$/.test(pathname)) {
+    return SCOPES.healthWrite;
+  }
   const intervalsPath = pathname === "/api/integrations/intervals" ||
     pathname.startsWith("/api/integrations/intervals/");
   if (intervalsPath) {
@@ -299,6 +311,9 @@ async function verifyOidcAccessToken(token, db, method, requestPath, {
       role: identity.role,
       identity: { issuer: claims.iss, subject: claims.sub },
       authMethod: "oidc_access_token",
+      scopes: typeof claims.scope === "string"
+        ? claims.scope.split(/\s+/).filter(Boolean)
+        : [],
     };
   } catch (error) {
     console.error("[AUTH] OIDC identity mapping failed:", error.message);

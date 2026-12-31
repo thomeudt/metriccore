@@ -3,8 +3,9 @@ info:
   title: MetricCore API
   version: 1.0.0
   description: >-
-    Training, nutrition, check-ins, per-user integrations, and planner APIs. Most JSON requests are limited to
-    256 KiB; Intervals workout and Planner document writes are limited to 2 MiB.
+    Training, nutrition, health observations, check-ins, per-user integrations, and planner APIs. Most JSON
+    requests are limited to 256 KiB; health observation batches are limited to 64 KiB and 100 events;
+    Intervals workout and Planner document writes are limited to 2 MiB.
 servers:
   - url: 'http://localhost:8000'
     description: Local Express server
@@ -13,6 +14,251 @@ security:
   - oidcUserAccessToken: []
   - browserSession: []
 paths:
+  /api/v1/health/status:
+    get:
+      operationId: getHealthStatus
+      summary: Read provider connection, consent and synchronization status
+      parameters:
+        - name: provider
+          in: query
+          schema:
+            type: string
+            default: apple_health
+      responses:
+        '200':
+          description: Provider status and observation coverage
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The bearer or browser session lacks the required health scope or consent.
+      tags:
+        - Health
+  /api/v1/health/consent:
+    put:
+      operationId: setHealthConsent
+      summary: Enable or disable health uploads and coaching sharing independently
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - provider
+              properties:
+                provider:
+                  type: string
+                  enum:
+                    - apple_health
+                upload_enabled:
+                  type: boolean
+                coaching_share_enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated provider status
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The bearer or browser session lacks the required health scope or consent.
+      tags:
+        - Health
+  /api/v1/health/observations/batch:
+    post:
+      operationId: importHealthObservationBatch
+      summary: Atomically upsert or delete bounded health observations
+      description: JSON body is limited to 64 KiB and at most 100 events are accepted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - schema_version
+                - provider
+                - sync_epoch
+                - events
+              properties:
+                schema_version:
+                  type: string
+                  const: '1.0'
+                provider:
+                  type: string
+                  enum:
+                    - apple_health
+                sync_epoch:
+                  type: string
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+      responses:
+        '200':
+          description: All events committed and acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Outdated epoch, immutable conflict or deleted observation
+        '413':
+          description: JSON body exceeds the 64 KiB limit
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The bearer or browser session lacks the required health scope or consent.
+      tags:
+        - Health
+  /api/v1/health/observations:
+    get:
+      operationId: listHealthObservations
+      summary: Read bounded, user-scoped health observations
+      parameters:
+        - name: provider
+          in: query
+          schema:
+            type: string
+            default: apple_health
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: metric
+          in: query
+          schema:
+            type: string
+            enum:
+              - hrv_sdnn
+              - resting_heart_rate
+              - respiratory_rate
+              - body_mass
+              - sleep_analysis
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+        - name: cursor
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Keyset-paginated observations
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The bearer or browser session lacks the required health scope or consent.
+      tags:
+        - Health
+  /api/v1/health/daily-summary:
+    get:
+      operationId: getHealthDailySummary
+      summary: Read deterministic derived daily health measurements
+      parameters:
+        - name: provider
+          in: query
+          schema:
+            type: string
+            default: apple_health
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: timezone
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Daily derived measurements and missing/stale indicators
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The bearer or browser session lacks the required health scope or consent.
+      tags:
+        - Health
+  /api/v1/health/providers/{provider}:
+    delete:
+      operationId: deleteHealthProvider
+      summary: Explicitly delete synchronized provider observations
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - confirmed
+                - expected_sync_epoch
+              properties:
+                confirmed:
+                  type: boolean
+                  const: true
+                expected_sync_epoch:
+                  type: string
+      responses:
+        '200':
+          description: Provider observations deleted and synchronization epoch rotated
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Outdated synchronization epoch
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The bearer or browser session lacks the required health scope or consent.
+      tags:
+        - Health
   /api/session-policy:
     get:
       operationId: getSessionPolicy
@@ -3914,8 +4160,9 @@ components:
       bearerFormat: JWT
       description: >-
         User-delegated access token for the exact MetricCore resource audience. MetricCore routes require
-        metriccore:read or metriccore:write; Intervals routes require intervals:read or intervals:write. The
-        signed groups claim must be allowlisted. ID tokens are not API credentials.
+        metriccore:read or metriccore:write; health routes require health:read or health:write; Intervals routes
+        require intervals:read or intervals:write. The signed groups claim must be allowlisted. ID tokens are
+        not API credentials.
     browserSession:
       type: apiKey
       in: cookie
@@ -6317,6 +6564,8 @@ components:
         event_id: 12345
         operation_id: example-operation
 tags:
+  - name: Health
+    description: Provider-neutral health observations, consent, summaries and synchronized provider deletion.
   - name: Session days
     description: Read and manage versioned training days and their lifecycle.
   - name: Planned workouts

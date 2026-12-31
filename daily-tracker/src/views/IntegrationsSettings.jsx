@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import GoogleLoginButton from "../components/GoogleLoginButton.jsx";
+import { todayIso } from "../helpers/todayIso.js";
 
 export default function IntegrationsSettings({
   getJson, putJson, postJson, deleteJson,
@@ -13,12 +14,25 @@ export default function IntegrationsSettings({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [healthStatus, setHealthStatus] = useState(null);
+  const [healthObservations, setHealthObservations] = useState([]);
+  const [healthSummary, setHealthSummary] = useState(null);
 
   async function load() {
     const result = await getJson("/integrations/intervals");
     setConfig(result);
     setAthleteId(result.athleteId || "");
     setWorkoutType(result.workoutType || "WORKOUT");
+  }
+
+  async function loadHealth() {
+    const status = await getJson("/v1/health/status");
+    setHealthStatus(status);
+    const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10");
+    setHealthObservations(observations.items || []);
+    const date = todayIso();
+    const summary = await getJson(`/v1/health/daily-summary?provider=apple_health&from=${date}&to=${date}&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`);
+    setHealthSummary(summary);
   }
 
   useEffect(() => {
@@ -30,6 +44,24 @@ export default function IntegrationsSettings({
       setWorkoutType(result.workoutType || "WORKOUT");
     }).catch(() => {
       if (active) setError("Could not load integration settings.");
+    });
+    return () => { active = false; };
+  }, [getJson]);
+
+  useEffect(() => {
+    let active = true;
+    getJson("/v1/health/status").then(async (status) => {
+      if (!active) return;
+      setHealthStatus(status);
+      const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10");
+      if (!active) return;
+      setHealthObservations(observations.items || []);
+      const date = todayIso();
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const summary = await getJson(`/v1/health/daily-summary?provider=apple_health&from=${date}&to=${date}&timezone=${encodeURIComponent(timezone)}`);
+      if (active) setHealthSummary(summary);
+    }).catch(() => {
+      if (active) setHealthStatus(null);
     });
     return () => { active = false; };
   }, [getJson]);
@@ -95,6 +127,46 @@ export default function IntegrationsSettings({
     }
   }
 
+  async function saveHealthConsent(patch) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const next = await putJson("/v1/health/consent", {
+        provider: "apple_health",
+        ...patch,
+      });
+      setHealthStatus(next);
+      await loadHealth();
+      setMessage("Health consent settings saved.");
+    } catch (saveError) {
+      setError(saveError.message || "Could not save health consent.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteHealthProvider() {
+    if (!healthStatus?.sync_epoch || !window.confirm(
+      "All synchronized Apple Health observations for this account will be deleted. Continue?",
+    )) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await deleteJson("/v1/health/providers/apple_health", {
+        confirmed: true,
+        expected_sync_epoch: healthStatus.sync_epoch,
+      });
+      await loadHealth();
+      setMessage("Synchronized Apple Health observations deleted.");
+    } catch (deleteError) {
+      setError(deleteError.message || "Could not delete health observations.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="page">
       <header className="page-head"><h1>Integrations</h1></header>
@@ -142,6 +214,67 @@ export default function IntegrationsSettings({
           ) : null}
           {message ? <p className="notice" role="status">{message}</p> : null}
           {error ? <p className="notice is-error" role="alert">{error}</p> : null}
+        </div>
+      </section>
+      <section className="block" aria-labelledby="health-heading">
+        <h2 id="health-heading">Apple Health</h2>
+        <div className="block-body">
+          <p>Apple Health observations stay separate from manual training entries. Upload and coaching sharing are controlled independently.</p>
+          <p role="status">
+            {healthStatus
+              ? `${healthStatus.upload_enabled ? "Uploads enabled" : "Uploads disabled"} · ${healthStatus.coaching_share_enabled ? "Coaching sharing enabled" : "Coaching sharing disabled"}`
+              : "Health data unavailable"}
+          </p>
+          <div className="button-row">
+            <button type="button" disabled={busy} onClick={() => saveHealthConsent({
+              upload_enabled: !healthStatus?.upload_enabled,
+            })}>{healthStatus?.upload_enabled ? "Disable uploads" : "Enable uploads"}</button>
+            <button type="button" disabled={busy} onClick={() => saveHealthConsent({
+              coaching_share_enabled: !healthStatus?.coaching_share_enabled,
+            })}>{healthStatus?.coaching_share_enabled ? "Disable coaching sharing" : "Enable coaching sharing"}</button>
+          </div>
+          {healthStatus?.latest_successful_import ? (
+            <p className="quiet">Latest successful import: {healthStatus.latest_successful_import}</p>
+          ) : <p className="quiet">No successful health import.</p>}
+          {healthStatus?.observation_coverage?.length ? (
+            <ul>
+              {healthStatus.observation_coverage.map((item) => (
+                <li key={item.metric}>{item.metric}: {item.count} observations · latest {item.latest_at}</li>
+              ))}
+            </ul>
+          ) : <p className="quiet">No observation coverage.</p>}
+          {healthObservations.length ? (
+            <details>
+              <summary>Latest imported observations</summary>
+              <ul>
+                {healthObservations.slice(0, 10).map((item) => (
+                  <li key={`${item.external_id}-${item.start_at}`}>
+                    {item.metric} · {item.value ?? item.category ?? "available"} · {item.start_at}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          {healthSummary?.items?.length ? (
+            <details>
+              <summary>Daily summary</summary>
+              {healthSummary.items.map((day) => (
+                <div key={day.date}>
+                  <strong>{day.date}</strong>
+                  {day.measurements.map((item) => (
+                    <p key={`${item.metric}-${item.window_type || "day"}`}>
+                      {item.metric}: {item.value == null ? "missing" : item.value} {item.unit}
+                      {item.window_type ? ` · ${item.window_type}` : ""}
+                    </p>
+                  ))}
+                  {day.missing.length ? <p className="quiet">Missing: {day.missing.join(", ")}</p> : null}
+                </div>
+              ))}
+            </details>
+          ) : null}
+          <button type="button" className="text-button" disabled={busy || !healthStatus} onClick={deleteHealthProvider}>
+            Delete synchronized health data
+          </button>
         </div>
       </section>
       {user?.authMethod === "oidc_browser" && googleEnabled ? (

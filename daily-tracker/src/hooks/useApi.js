@@ -46,15 +46,23 @@ export function useApi(authHeaders) {
     );
 
     const deleteJson = useCallback(
-        async (path, extraHeaders = {}) => {
+        async (path, bodyOrHeaders = {}, extraHeaders = {}) => {
+            const isHeaderObject = Object.keys(bodyOrHeaders).some((key) =>
+                key.toLowerCase().startsWith("if-") ||
+                key.toLowerCase() === "x-csrf-token" ||
+                key.toLowerCase() === "authorization"
+            );
+            const body = isHeaderObject ? undefined : bodyOrHeaders;
+            const headers = isHeaderObject ? bodyOrHeaders : extraHeaders;
             const res = await fetch(withApi(path), {
                 method: "DELETE",
                 credentials: "include",
                 headers: {
                     "Content-Type": "application/json",
                     ...authHeaders(),
-                    ...extraHeaders,
-                }
+                    ...headers,
+                },
+                ...(body && Object.keys(body).length ? { body: JSON.stringify(body) } : {}),
             });
 
             return readJson(res);

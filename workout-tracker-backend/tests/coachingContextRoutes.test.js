@@ -5,10 +5,15 @@ const { promisify } = require("node:util");
 
 jest.mock("../config/auth", () => ({
   requireUser: async (req, res) => req.get("X-Test-User")
-    ? { userId: req.get("X-Test-User") }
+    ? {
+      userId: req.get("X-Test-User"),
+      authMethod: req.get("X-Health-Read") ? "oidc_access_token" : "oidc_browser",
+      scopes: req.get("X-Health-Read") ? ["health:read"] : [],
+    }
     : (res.sendStatus(401), null),
 }));
 const createRouter = require("../routes/coachingContextRoutes");
+const { initialize: initializeHealth } = require("../services/healthObservationStore");
 
 let db, app, run, all, previousCutover, previousV2Flag;
 beforeEach(async () => {
@@ -130,6 +135,35 @@ test("refuses duplicate v2 identities across days rather than inferring links or
     await run("INSERT INTO session_v2_days VALUES (?, ?, ?, ?, ?)", ["a", "actual", date, JSON.stringify(day), 1]);
   }
   expect((await get().expect(409)).body.code).toBe("SESSION_V2_AMBIGUOUS_IDENTITY");
+});
+
+test("adds derived health only to authorized coaching responses", async () => {
+  await initializeHealth(db);
+  await run(`
+    INSERT INTO health_provider_states (
+      user_id, provider, upload_enabled, coaching_share_enabled, sync_epoch
+    ) VALUES ('a', 'apple_health', 1, 1, 'synthetic-epoch')
+  `);
+  await run(`
+    INSERT INTO health_observations (
+      user_id, provider, external_id, metric, start_at, end_at, timezone,
+      value, unit, category, source_name, source_bundle_identifier, source_version, imported_at
+    ) VALUES ('a', 'apple_health', 'synthetic-hrv', 'hrv_sdnn',
+      '2026-03-15T05:30:00Z', '2026-03-15T05:30:00Z', 'Europe/Berlin',
+      48, 'ms', NULL, 'Synthetic Watch', 'synthetic.watch', NULL, '2026-03-15T08:00:00Z')
+  `);
+  const authorized = await request(app).get("/api/training/coaching-context")
+    .set("X-Test-User", "a").set("X-Health-Read", "1")
+    .query({ date: "2026-03-15", history_days: "28", planning_days: "7", timezone: "Europe/Berlin" })
+    .expect(200);
+  expect(authorized.body.health).toMatchObject({ sharing_enabled: true });
+  expect(JSON.stringify(authorized.body.health)).not.toContain("synthetic-hrv");
+
+  await request(app).get("/api/training/coaching-context")
+    .set("X-Test-User", "a")
+    .query({ date: "2026-03-15", history_days: "28", planning_days: "7", timezone: "Europe/Berlin" })
+    .expect(200)
+    .expect(({ body }) => expect(body).not.toHaveProperty("health"));
 });
 
 test("returns isolated context without training writes and never reads future actuals", async () => {
