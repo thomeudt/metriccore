@@ -248,7 +248,7 @@ function getRequiredScope(method, requestPath = "/") {
   return ["GET", "HEAD"].includes(method) ? SCOPES.read : SCOPES.write;
 }
 
-async function verifyOidcAccessToken(token, db, method, requestPath, {
+async function validateOidcAccessToken(token, {
   config = getOidcResourceConfig(),
   nowSeconds = Math.floor(Date.now() / 1000),
 } = {}) {
@@ -293,6 +293,13 @@ async function verifyOidcAccessToken(token, db, method, requestPath, {
       claims.exp - claims.iat > MAX_TOKEN_LIFETIME_SECONDS ||
       (claims.nbf !== undefined &&
         (!Number.isSafeInteger(claims.nbf) || claims.nbf > nowSeconds + CLOCK_SKEW_SECONDS))) return rejectAccessToken("token_time");
+  return claims;
+}
+
+async function verifyOidcAccessToken(token, db, method, requestPath, options = {}) {
+  const config = options.config === undefined ? getOidcResourceConfig() : options.config;
+  const claims = await validateOidcAccessToken(token, { ...options, config });
+  if (!claims) return null;
   if (!hasScope(claims, getRequiredScope(method, requestPath))) return rejectAccessToken("scope");
   const path = String(requestPath).split("?", 1)[0].toLowerCase().replace(/\/+$/, "");
   if (method === "POST" &&
@@ -321,6 +328,22 @@ async function verifyOidcAccessToken(token, db, method, requestPath, {
   }
 }
 
+async function verifyConnectAccessToken(token, options = {}) {
+  const config = options.config === undefined ? getOidcResourceConfig() : options.config;
+  const claims = await validateOidcAccessToken(token, { ...options, config });
+  if (!claims) return "invalid_token";
+  const nativeClientId = process.env.METRICCORE_CONNECT_CLIENT_ID?.trim();
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if ((nativeClientId && audiences.includes(nativeClientId)) || claims.token_use === "id") {
+    return "invalid_token";
+  }
+  if (!hasAllowedGroup(claims, config.allowedGroups)) return "account_not_allowed";
+  if (!hasScope(claims, SCOPES.healthRead) || !hasScope(claims, SCOPES.healthWrite)) {
+    return "insufficient_scope";
+  }
+  return null;
+}
+
 function resetOidcMetadataCacheForTests() {
   discoveryCache = undefined;
   jwksCache = undefined;
@@ -332,6 +355,7 @@ module.exports = {
   getProtectedResourceMetadata,
   getProtectedResourceMetadataUrl,
   verifyOidcAccessToken,
+  verifyConnectAccessToken,
   verifyOidcIdToken,
   getDiscovery,
   hasAllowedGroup,

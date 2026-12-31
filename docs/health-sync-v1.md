@@ -6,6 +6,23 @@ provider-neutral and must not be redesigned around Apple-specific fields.
 
 ## Authorization
 
+MetricCore Connect discovers its configuration with the unauthenticated
+`GET /.well-known/metriccore-connect`. The JSON provides `schema_version`,
+`service`, `name`, `server_url`, `issuer`, native `client_id`, API `resource`
+and the scopes `openid profile groups offline_access health:read health:write`.
+`server_url` is the resource URI's origin, not the request Host. Missing OIDC
+configuration or a missing/non-distinct native client returns HTTP 503 with
+`code: "connect_not_configured"`. A successful response is publicly cacheable
+for 300 seconds; errors are not cached.
+
+After authorization, `GET /api/v1/connect/status` accepts only an OIDC bearer
+access token. It returns `schema_version: "1.0"`, `connected: true` and
+`server_name` on success; HTTP 401 `invalid_token` for invalid authentication,
+HTTP 403 `account_not_allowed` for a disallowed group, or HTTP 403
+`insufficient_scope` if either health scope is missing. Group membership is
+checked before scopes, after token verification. Responses are not cached.
+This check does not enable uploads or change health consent.
+
 - User-delegated OIDC access tokens must have the exact MetricCore resource
   audience, expiration, signed allowed `groups` claim and one of:
   `health:read` or `health:write`.
@@ -26,6 +43,7 @@ Register a separate native public OIDC client for the iOS companion. Configure:
 - A unique state and nonce.
 - A public-client redirect URI owned by the native app.
 - No embedded client secret.
+- Exact redirect URI `com.metriccore.connect:/oauth2redirect`.
 - Resource audience `METRICCORE_OIDC_AUDIENCE`, for example
   `https://metriccore.example/api`.
 - Scope grants for `health:read` and `health:write`, plus only the general

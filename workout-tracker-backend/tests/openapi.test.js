@@ -338,6 +338,35 @@ describe("registered Express routes", () => {
     await promisify(db.close.bind(db))();
   });
 
+  test("serves Connect JSON before static and SPA handling using an isolated database", async () => {
+    const keys = ["METRICCORE_OIDC_ISSUER", "METRICCORE_OIDC_AUDIENCE", "METRICCORE_OIDC_JWKS_URI",
+      "OIDC_ALLOWED_GROUPS", "METRICCORE_CONNECT_CLIENT_ID", "METRICCORE_OIDC_CLIENT_ID"];
+    const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+    try {
+      Object.assign(process.env, {
+        METRICCORE_OIDC_ISSUER: "https://id.example",
+        METRICCORE_OIDC_AUDIENCE: "https://metriccore.example/api",
+        METRICCORE_OIDC_JWKS_URI: "https://id.example/jwks",
+        OIDC_ALLOWED_GROUPS: "synthetic",
+        METRICCORE_CONNECT_CLIENT_ID: "native-client",
+        METRICCORE_OIDC_CLIENT_ID: "browser-client",
+      });
+      const metadata = await request(app).get("/.well-known/metriccore-connect")
+        .set("Host", "other.example").expect(200).expect("Content-Type", /json/);
+      expect(metadata.body.server_url).toBe("https://metriccore.example");
+      const status = await request(app).get("/api/v1/connect/status").expect(401);
+      expect(status.body.code).toBe("invalid_token");
+      delete process.env.METRICCORE_CONNECT_CLIENT_ID;
+      const unavailable = await request(app).get("/.well-known/metriccore-connect").expect(503);
+      expect(unavailable.body.code).toBe("connect_not_configured");
+    } finally {
+      for (const key of keys) {
+        if (previous[key] === undefined) delete process.env[key];
+        else process.env[key] = previous[key];
+      }
+    }
+  });
+
   test("documented and registered methods and paths agree, with explicit routing exceptions", () => {
     const normalize = (url) => url.replace(/:[A-Za-z0-9_]+|\{[^}]+\}/g, "{}").replace(/\/$/, "") || "/";
     const actual = new Set();

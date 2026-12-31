@@ -92,7 +92,7 @@ In Pocket ID, an administrator should:
    configured everywhere).
 3. Add these exact permission keys to the API:
    `metriccore:read`, `metriccore:write`, `intervals:read`, and
-   `intervals:write`. Descriptions/icons are for consent; the keys are the
+   `intervals:write`, `health:read`, and `health:write`. Descriptions/icons are for consent; the keys are the
    permission values checked by MetricCore.
 4. On the API **Clients** tab, grant the MCP client **On behalf of people** for
    only the permissions it needs. Do not grant **As itself** or a
@@ -101,14 +101,14 @@ In Pocket ID, an administrator should:
 5. Restrict each client on its **Access** tab to the intended invitee group(s).
    Confirm the resulting signed token contains a `groups` string array whose
    exact values match MetricCore's configured allowlists. `groups` is a Pocket
-   ID scope/claim, not one of the four MetricCore API permission keys.
+   ID scope/claim, not a MetricCore API permission key.
 
 Pocket ID's built-in claim mapping includes `groups` in ID tokens and userinfo,
-but not in access tokens. For the MCP client, enable **Claim mappings**, create
+but not in access tokens. For the MCP and native clients, enable **Claim mappings**, create
 a policy based on the built-in policy, and include the existing `groups` claim
 in **Access token** as well as its existing destinations. Keep its user-groups
-source and `groups` scope. Assign this policy to the MCP client only, and use
-the client's data preview to confirm that its access token contains the exact
+source and `groups` scope. Assign this policy to the clients that need it, and use
+each client's data preview to confirm that its access token contains the exact
 allowed group. Changes apply when tokens are refreshed or a user signs in again.
 Do not share token contents when diagnosing failures. See Pocket ID's
 [scopes and claims documentation](https://pocket-id.org/docs/guides/scopes-and-claims).
@@ -144,6 +144,25 @@ isolated:
   a secret server-side; otherwise register the public client and use PKCE.
   Keep the MCP client credentials and refresh-token encryption key in the MCP
   secret manager, distinct from MetricCore credentials.
+
+### MetricCore Connect native client checklist
+
+- Register a separate public client without a secret, using authorization code
+  flow with PKCE S256.
+- Register the exact redirect URI `com.metriccore.connect:/oauth2redirect`.
+- Add `health:read` and `health:write` to the MetricCore API and grant both to
+  the native client **On behalf of people**, not as itself.
+- Allow `offline_access` so a refresh token can be issued.
+- Include the signed `groups` claim in access tokens and restrict the native
+  client to the allowed group.
+- Set access-token lifetime to at most 60 minutes; MetricCore rejects longer
+  lifetimes.
+- Configure the public native ID as `METRICCORE_CONNECT_CLIENT_ID`, distinct
+  from `METRICCORE_OIDC_CLIENT_ID`. Optionally set
+  `METRICCORE_CONNECT_SERVER_NAME`; it defaults to `MetricCore`. Keep the
+  existing issuer, audience and mandatory pinned JWKS URI configuration.
+- Signing in does not grant health upload consent. Do not change the live
+  provider or deploy without separate approval.
 
 For authorization-code login, request PKCE S256, unique `state`, and `nonce`.
 For MCP resource authorization request the one resource URI and only the

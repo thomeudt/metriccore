@@ -135,11 +135,21 @@ Auth / access control:
 - `OIDC_ALLOWED_GROUPS` - comma-separated exact group names; the signed token must contain at least one in its `groups` claim
 - `OIDC_ADMIN_GROUPS` - optional comma-separated exact groups mapped to `ADMIN`; other users default to `ATHLETE` (admins do not gain access to other users' private data)
 - `METRICCORE_OIDC_CLIENT_ID` - registered browser OIDC client ID for authorization-code login
+- `METRICCORE_CONNECT_CLIENT_ID` - public native Connect client ID, distinct from the browser client ID
+- `METRICCORE_CONNECT_SERVER_NAME` - optional Connect display name (default `MetricCore`)
 - `METRICCORE_OIDC_CLIENT_SECRET` - optional confidential-client secret; configure in a secret manager
 - `METRICCORE_OIDC_REDIRECT_URI` - exact registered OIDC callback URL
 - `METRICCORE_WEB_ORIGIN` - exact web app origin for credentialed CORS when not same-origin
 - `METRICCORE_SESSION_SECRET` - at least 32 bytes of entropy for OIDC flow encryption and sessions
 - `METRICCORE_INTEGRATION_ENCRYPTION_KEY` - 32-byte hex/base64 key for per-user integration secrets
+
+The Apple Health integration displays a locally generated Connect QR code
+containing only the configured server address. The iPhone app discovers the
+issuer, public client ID, resource and scopes from
+`/.well-known/metriccore-connect` and verifies its access token at
+`/api/v1/connect/status`. Signing in does not enable health uploads; consent
+remains separate. See [Health Sync API v1](health-sync-v1.md) and the
+[native-client setup checklist](identity-and-integrations-rollout.md).
 
 OpenAI (optional; needed for nutrition estimation).
 Without a key, nutrition estimation returns HTTP 503 and its button is hidden;
