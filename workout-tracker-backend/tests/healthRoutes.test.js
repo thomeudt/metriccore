@@ -1,11 +1,19 @@
 const express = require("express");
 const request = require("supertest");
 const sqlite3 = require("sqlite3").verbose();
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
 jest.mock("../config/auth", () => ({
   requireUser: async (req, res) => req.get("X-Deny")
     ? (res.sendStatus(401), null)
-    : { userId: req.get("X-User") || "synthetic-a", authMethod: "oidc_access_token", scopes: ["health:read", "health:write"] },
+    : {
+      userId: req.get("X-User") || "synthetic-a",
+      authMethod: req.get("X-Auth-Method") || "oidc_access_token",
+      scopes: req.get("X-Scopes") === undefined
+        ? ["health:read", "health:write"] : req.get("X-Scopes").split(" "),
+    },
 }));
 
 const createHealthRouter = require("../routes/healthRoutes");
@@ -36,6 +44,123 @@ describe("health observations v1", () => {
   async function status(user = "synthetic-a") {
     return request(app).get("/api/v1/health/status").set("X-User", user).expect(200);
   }
+
+  test("requires health scopes for access tokens while allowing browser sessions", async () => {
+    const routes = [
+      ["get", "/api/v1/health/status"],
+      ["get", "/api/v1/health/observations"],
+      ["get", "/api/v1/health/daily-summary"],
+      ["put", "/api/v1/health/consent"],
+      ["post", "/api/v1/health/observations/batch"],
+      ["delete", "/api/v1/health/providers/apple_health"],
+    ];
+    for (const [method, path] of routes) {
+      await request(app)[method](path).set("X-Auth-Method", "google").expect(403);
+      await request(app)[method](path).set("X-Scopes",
+        method === "get" ? "health:write" : "health:read").expect(403);
+    }
+    await request(app).get("/api/v1/health/status")
+      .set("X-Auth-Method", "oidc_browser").set("X-Scopes", "").expect(200);
+    await request(app).put("/api/v1/health/consent")
+      .set("X-Auth-Method", "oidc_browser").set("X-Scopes", "")
+      .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+    await request(app).get("/api/v1/health/status").set("X-Scopes", "health:read").expect(200);
+    await request(app).head("/api/v1/health/status").set("X-Scopes", "health:read").expect(200);
+    await request(app).head("/api/v1/health/status").set("X-Scopes", "health:write").expect(403);
+    await request(app).put("/api/v1/health/consent").set("X-Scopes", "health:write")
+      .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+  });
+
+  test("requires the provider on consent updates without rotating the epoch", async () => {
+    const before = (await status()).body.sync_epoch;
+    await request(app).put("/api/v1/health/consent").send({}).expect(400);
+    await request(app).put("/api/v1/health/consent").send({ upload_enabled: true }).expect(400);
+    expect((await status()).body.sync_epoch).toBe(before);
+  });
+
+  test("preserves independent concurrent consent changes", async () => {
+    const before = (await status()).body.sync_epoch;
+    const results = await Promise.all([
+      request(app).put("/api/v1/health/consent")
+        .send({ provider: "apple_health", upload_enabled: true }),
+      request(app).put("/api/v1/health/consent")
+        .send({ provider: "apple_health", coaching_share_enabled: true }),
+    ]);
+    expect(results.map((response) => response.status)).toEqual([200, 200]);
+    expect(results[0].body.sync_epoch).not.toBe(results[1].body.sync_epoch);
+    const after = (await status()).body;
+    expect(after).toMatchObject({ upload_enabled: true, coaching_share_enabled: true });
+    expect(after.sync_epoch).not.toBe(before);
+  });
+
+  test("serializes concurrent batches and provider deletions", async () => {
+    await request(app).put("/api/v1/health/consent")
+      .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+    const epoch = (await status()).body.sync_epoch;
+    const responses = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+      request(app).post("/api/v1/health/observations/batch").send({
+        schema_version: "1.0", provider: "apple_health", sync_epoch: epoch,
+        events: [{ operation: "delete", external_id: `concurrent-${index}` }],
+      })));
+    expect(responses.map((response) => response.status)).toEqual(Array(10).fill(200));
+    const deletions = await Promise.all(Array.from({ length: 2 }, () =>
+      request(app).delete("/api/v1/health/providers/apple_health")
+        .send({ confirmed: true, expected_sync_epoch: epoch })));
+    expect(deletions.map((response) => response.status).sort()).toEqual([200, 409]);
+  });
+
+  test("commits concurrent health transactions on a file-backed database", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "health-transactions-"));
+    const fileDb = new sqlite3.Database(path.join(directory, "test.sqlite"));
+    const fileApp = express();
+    fileApp.use(express.json());
+    fileApp.use(createHealthRouter(fileDb));
+    try {
+      const updates = await Promise.all([
+        request(fileApp).put("/api/v1/health/consent")
+          .send({ provider: "apple_health", upload_enabled: true }),
+        request(fileApp).put("/api/v1/health/consent")
+          .send({ provider: "apple_health", coaching_share_enabled: true }),
+      ]);
+      expect(updates.map((result) => result.status)).toEqual([200, 200]);
+      const consent = await request(fileApp).get("/api/v1/health/status").expect(200);
+      expect(consent.body).toMatchObject({ upload_enabled: true, coaching_share_enabled: true });
+      const results = await Promise.all(Array.from({ length: 3 }, (_, index) =>
+        request(fileApp).post("/api/v1/health/observations/batch").send({
+          schema_version: "1.0", provider: "apple_health", sync_epoch: consent.body.sync_epoch,
+          events: [{ operation: "delete", external_id: `file-${index}` }],
+        })));
+      expect(results.map((result) => result.status)).toEqual([200, 200, 200]);
+      const rows = await new Promise((resolve, reject) => fileDb.all(
+        "SELECT external_id FROM health_observation_tombstones ORDER BY external_id",
+        (error, records) => error ? reject(error) : resolve(records)));
+      expect(rows.map((row) => row.external_id)).toEqual(["file-0", "file-1", "file-2"]);
+    } finally {
+      await new Promise((resolve, reject) => fileDb.close((error) => error ? reject(error) : resolve()));
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("orders sleep timestamps by instant when offsets differ", async () => {
+    await request(app).put("/api/v1/health/consent")
+      .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+    const epoch = (await status()).body.sync_epoch;
+    const source = { name: "Synthetic", bundle_identifier: "synthetic" };
+    const samples = [
+      { external_id: "early", start_at: "2027-01-03T02:00:00+14:00", end_at: "2027-01-03T05:00:00+14:00" },
+      { external_id: "late", start_at: "2027-01-03T01:00:00Z", end_at: "2027-01-03T04:00:00Z" },
+    ].map((sample) => ({ operation: "upsert", observation: {
+      ...sample, metric: "sleep_analysis", category: "asleep_deep", source,
+    } }));
+    await request(app).post("/api/v1/health/observations/batch")
+      .send({ schema_version: "1.0", provider: "apple_health", sync_epoch: epoch, events: samples })
+      .expect(200);
+    const summary = await dailySummary(db, "synthetic-a", "apple_health",
+      { from: "2027-01-03", to: "2027-01-03", timezone: "Pacific/Kiritimati" },
+      new Date("2027-01-04T15:00:00Z"));
+    expect(summary.items[0].measurements.find((item) => item.window_type === "calendar_day"))
+      .toMatchObject({ latest_measurement_at: "2027-01-03T04:00:00Z", stale: false });
+  });
 
   test("disabled consent is the default and independent coaching sharing is retained", async () => {
     const initial = await status();

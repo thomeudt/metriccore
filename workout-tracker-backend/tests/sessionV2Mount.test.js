@@ -15,7 +15,7 @@ describe("new installation session API integration", () => {
     jest.doMock("../db/connection", () => db);
     jest.doMock("../config/auth", () => ({
       requireUser: async (req, res) => req.get("X-Test-User")
-        ? { userId: req.get("X-Test-User") } : (res.sendStatus(401), null),
+        ? { userId: req.get("X-Test-User"), authMethod: "oidc_browser" } : (res.sendStatus(401), null),
       requireCsrf: async (req, res) => req.get("X-Test-Csrf") === "valid"
         ? true : (res.sendStatus(403), false),
     }));

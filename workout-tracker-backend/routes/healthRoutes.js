@@ -28,7 +28,16 @@ module.exports = function createHealthRouter(db) {
       res.status(503).json({ error: "Health observation storage unavailable" });
       return null;
     }
-    return requireUser(req, res);
+    const user = await requireUser(req, res);
+    if (!user) return null;
+    const scope = ["GET", "HEAD"].includes(req.method) ? "health:read" : "health:write";
+    if (user.authMethod !== "oidc_browser" &&
+        (user.authMethod !== "oidc_access_token" ||
+         !Array.isArray(user.scopes) || !user.scopes.includes(scope))) {
+      res.status(403).json({ error: "Forbidden" });
+      return null;
+    }
+    return user;
   }
 
   router.get("/api/v1/health/status", async (req, res) => {
@@ -50,7 +59,7 @@ module.exports = function createHealthRouter(db) {
     if (!exactKeys(req.body, ["provider", "upload_enabled", "coaching_share_enabled"])) {
       return res.status(400).json({ error: "Invalid consent payload" });
     }
-const provider = req.body.provider;
+    const provider = req.body.provider;
     if (!validProvider(provider) ||
         (req.body.upload_enabled !== undefined && typeof req.body.upload_enabled !== "boolean") ||
         (req.body.coaching_share_enabled !== undefined && typeof req.body.coaching_share_enabled !== "boolean")) {

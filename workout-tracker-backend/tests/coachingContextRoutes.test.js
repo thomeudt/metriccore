@@ -137,6 +137,13 @@ test("refuses duplicate v2 identities across days rather than inferring links or
   expect((await get().expect(409)).body.code).toBe("SESSION_V2_AMBIGUOUS_IDENTITY");
 });
 
+test("initializes health storage before building an authorized context", async () => {
+  const response = await get().set("X-Health-Read", "1").timeout({ deadline: 2000 }).expect(200);
+  expect(response.body).not.toHaveProperty("health");
+  expect(await all("SELECT name FROM sqlite_master WHERE name = 'health_provider_states'"))
+    .toHaveLength(1);
+});
+
 test("adds derived health only to authorized coaching responses", async () => {
   await initializeHealth(db);
   await run(`

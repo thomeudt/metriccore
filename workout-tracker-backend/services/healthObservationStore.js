@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { transaction } = require("./dailyPlanStore");
 
 const SUPPORTED_METRICS = Object.freeze({
   hrv_sdnn: "ms",
@@ -210,36 +211,25 @@ async function status(db, userId, provider) {
 }
 
 async function consent(db, userId, provider, { upload_enabled, coaching_share_enabled }) {
-  const state = await ensureProviderState(db, userId, provider);
-  const upload = upload_enabled === undefined ? state.uploadEnabled === 1 : Boolean(upload_enabled);
-  const coaching = coaching_share_enabled === undefined
-    ? state.coachingShareEnabled === 1
-    : Boolean(coaching_share_enabled);
-  const epoch = crypto.randomUUID();
-  await run(db, `
-    UPDATE health_provider_states
-    SET upload_enabled = ?, coaching_share_enabled = ?, sync_epoch = ?, updated_at = datetime('now')
-    WHERE user_id = ? AND provider = ?
-  `, [upload ? 1 : 0, coaching ? 1 : 0, epoch, userId, provider]);
-  if (upload) {
-    await run(db, `
+  return transaction(db, async (conn) => {
+    await ensureProviderState(conn, userId, provider);
+    await run(conn, `
+      UPDATE health_provider_states
+      SET upload_enabled = COALESCE(?, upload_enabled),
+        coaching_share_enabled = COALESCE(?, coaching_share_enabled),
+        sync_epoch = ?, updated_at = datetime('now')
+      WHERE user_id = ? AND provider = ?
+    `, [upload_enabled === undefined ? null : Number(upload_enabled),
+      coaching_share_enabled === undefined ? null : Number(coaching_share_enabled),
+      crypto.randomUUID(), userId, provider]);
+    await run(conn, `
       DELETE FROM health_observation_tombstones
       WHERE user_id = ? AND provider = ? AND reason = 'provider_delete'
-    `, [userId, provider]);
-  }
-  return status(db, userId, provider);
-}
-
-async function withImmediateTransaction(db, operation) {
-  await run(db, "BEGIN IMMEDIATE");
-  try {
-    const result = await operation();
-    await run(db, "COMMIT");
-    return result;
-  } catch (error) {
-    await run(db, "ROLLBACK").catch(() => {});
-    throw error;
-  }
+        AND EXISTS (SELECT 1 FROM health_provider_states
+          WHERE user_id = ? AND provider = ? AND upload_enabled = 1)
+    `, [userId, provider, userId, provider]);
+    return status(conn, userId, provider);
+  });
 }
 
 function immutableEqual(left, right) {
@@ -265,7 +255,7 @@ async function batch(db, userId, provider, body) {
     throw Object.assign(new Error("Synchronization epoch is outdated"), { status: 409, code: "SYNC_EPOCH_OUTDATED" });
   }
 
-  return withImmediateTransaction(db, async () => {
+  return transaction(db, async (db) => {
     const authoritative = await get(db, `
       SELECT upload_enabled AS uploadEnabled, sync_epoch AS syncEpoch
       FROM health_provider_states WHERE user_id = ? AND provider = ?
@@ -480,7 +470,7 @@ async function deleteProvider(db, userId, provider, body) {
   if (typeof body.expected_sync_epoch !== "string" || body.expected_sync_epoch !== state.syncEpoch) {
     throw Object.assign(new Error("Synchronization epoch is outdated"), { status: 409, code: "SYNC_EPOCH_OUTDATED" });
   }
-  return withImmediateTransaction(db, async () => {
+  return transaction(db, async (db) => {
     const authoritative = await get(db, `
       SELECT sync_epoch AS syncEpoch FROM health_provider_states
       WHERE user_id = ? AND provider = ?
@@ -678,7 +668,7 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
       const hours = unionDuration(intervals.map(({ start, end }) => ({ start, end })));
       if (hours === null) return null;
       const sourceRows = intervals.map((item) => item.row);
-const latest = sourceRows.reduce((current, row) =>
+      const latest = sourceRows.reduce((current, row) =>
         Date.parse(row.end_at) > Date.parse(current) ? row.end_at : current, sourceRows[0].end_at);
       const coverageIntervals = rows.filter((row) => row.metric === "sleep_analysis")
         .map((row) => ({
@@ -725,7 +715,6 @@ const latest = sourceRows.reduce((current, row) =>
 }
 
 async function coachingSummary(db, userId, from, to, timezone) {
-  await initialize(db);
   const states = await all(db, `
     SELECT provider FROM health_provider_states
     WHERE user_id = ? AND coaching_share_enabled = 1
