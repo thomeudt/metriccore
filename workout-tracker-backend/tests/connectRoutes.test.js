@@ -112,6 +112,14 @@ describe("MetricCore Connect", () => {
     expect(row.count).toBe(0);
   });
 
+  test("accepts a single-element resource audience array", async () => {
+    const response = await request(app).get("/api/v1/connect/status")
+      .set("Authorization", `Bearer ${sign(pair, {
+        ...claims, aud: ["https://metriccore.example/api"],
+      })}`).expect(200);
+    expect(response.body.connected).toBe(true);
+  });
+
   test.each([
     ["wrong group", { groups: ["other"] }, "account_not_allowed"],
     ["group before scope", { groups: ["other"], scope: "" }, "account_not_allowed"],
@@ -128,6 +136,7 @@ describe("MetricCore Connect", () => {
 
   test.each([
     ["wrong audience", { aud: "https://other.example/api", groups: ["other"] }],
+    ["multiple audiences", { aud: ["https://metriccore.example/api", "https://other.example/api"] }],
     ["browser client", { client_id: "browser-client" }],
     ["other client", { client_id: "mcp-client" }],
     ["other client with disallowed group", { client_id: "mcp-client", groups: ["other"] }],

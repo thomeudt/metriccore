@@ -334,7 +334,8 @@ async function verifyConnectAccessToken(token, options = {}) {
   if (!claims) return "invalid_token";
   const nativeClientId = process.env.METRICCORE_CONNECT_CLIENT_ID?.trim();
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!nativeClientId || nativeClientId === config.clientId ||
+  if (audiences.length !== 1 || audiences[0] !== config.audience ||
+      !nativeClientId || nativeClientId === config.clientId ||
       claims.client_id !== nativeClientId || audiences.includes(nativeClientId) ||
       claims.token_use === "id") {
     return "invalid_token";

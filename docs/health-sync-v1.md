@@ -17,6 +17,8 @@ for 300 seconds; errors are not cached.
 
 After authorization, `GET /api/v1/connect/status` accepts only an OIDC bearer
 access token whose `client_id` matches the configured, distinct native client.
+A Connect access token must have exactly one audience: the configured
+`METRICCORE_OIDC_AUDIENCE` resource URI. A multi-audience token is rejected.
 A missing or non-distinct native client configuration is rejected as
 `invalid_token`. A public client ID does not authenticate an app installation.
 The endpoint returns `schema_version: "1.0"`, `connected: true` and
