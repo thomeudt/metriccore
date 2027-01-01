@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import GoogleLoginButton from "../components/GoogleLoginButton.jsx";
 import { todayIso } from "../helpers/todayIso.js";
+import { API_BASE_URL } from "../apiConfig.js";
 
 export default function IntegrationsSettings({
   getJson, putJson, postJson, deleteJson,
@@ -17,6 +19,43 @@ export default function IntegrationsSettings({
   const [healthStatus, setHealthStatus] = useState(null);
   const [healthObservations, setHealthObservations] = useState([]);
   const [healthSummary, setHealthSummary] = useState(null);
+  const [connect, setConnect] = useState({ state: "loading" });
+  const [copyMessage, setCopyMessage] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadConnect() {
+      try {
+        const response = await fetch(`${API_BASE_URL}/.well-known/metriccore-connect`, {
+          signal: controller.signal,
+          credentials: "omit",
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          setConnect({ state: data.code === "connect_not_configured" ? "unconfigured" : "error" });
+          return;
+        }
+        const url = new URL(data.server_url);
+        if (!["http:", "https:"].includes(url.protocol) || url.origin !== data.server_url) {
+          throw new Error("Invalid server address");
+        }
+        setConnect({ state: "ready", serverUrl: data.server_url });
+      } catch (loadError) {
+        if (loadError.name !== "AbortError") setConnect({ state: "error" });
+      }
+    }
+    loadConnect();
+    return () => controller.abort();
+  }, []);
+
+  async function copyServerAddress() {
+    try {
+      await navigator.clipboard.writeText(connect.serverUrl);
+      setCopyMessage("Server address copied.");
+    } catch {
+      setCopyMessage("Could not copy the server address.");
+    }
+  }
   const healthLoadId = useRef(0);
 
   async function load() {
@@ -233,6 +272,35 @@ export default function IntegrationsSettings({
       <section className="block" aria-labelledby="health-heading">
         <h2 id="health-heading">Apple Health</h2>
         <div className="block-body">
+          <h3>Connect iPhone</h3>
+          {connect.state === "loading" ? <p role="status">Loading Connect settings...</p> : null}
+          {connect.state === "unconfigured" ? (
+            <p>Ask your server administrator to set up MetricCore Connect.</p>
+          ) : null}
+          {connect.state === "error" ? (
+            <p className="notice is-error" role="alert">Could not load Connect settings.</p>
+          ) : null}
+          {connect.state === "ready" ? (
+            <div>
+              <QRCodeSVG
+                value={`com.metriccore.connect:/connect?server=${encodeURIComponent(connect.serverUrl)}`}
+                title="Scan to connect your iPhone to this MetricCore server"
+                size={200}
+                marginSize={4}
+                bgColor="#ffffff"
+                fgColor="#000000"
+                role="img"
+              />
+              <p>{connect.serverUrl}</p>
+              <div className="button-row">
+                <button type="button" onClick={copyServerAddress}>Copy server address</button>
+                {/iPhone/i.test(navigator.userAgent) ? (
+                  <a href={`com.metriccore.connect:/connect?server=${encodeURIComponent(connect.serverUrl)}`}>Open in Connect</a>
+                ) : null}
+              </div>
+              {copyMessage ? <p role="status">{copyMessage}</p> : null}
+            </div>
+          ) : null}
           <p>Apple Health observations stay separate from manual training entries. Upload and coaching sharing are controlled independently.</p>
           <p role="status">
             {healthStatus

@@ -14,6 +14,93 @@ security:
   - oidcUserAccessToken: []
   - browserSession: []
 paths:
+  /.well-known/metriccore-connect:
+    get:
+      operationId: getConnectConfiguration
+      summary: Discover public MetricCore Connect configuration
+      description: Returns configured values, never derived from the request Host. Successful responses are cached for five minutes; errors are not cached.
+      security: []
+      responses:
+        '200':
+          description: Public native-client configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [schema_version, service, name, server_url, issuer, client_id, resource, scopes]
+                properties:
+                  schema_version: { type: string, const: '1.0' }
+                  service: { type: string, const: metriccore }
+                  name: { type: string }
+                  server_url: { type: string, format: uri }
+                  issuer: { type: string, format: uri }
+                  client_id: { type: string }
+                  resource: { type: string, format: uri }
+                  scopes:
+                    type: array
+                    items: { type: string }
+        '503':
+          description: OIDC or a distinct native client is not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, error, code]
+                properties:
+                  service: { type: string, const: metriccore }
+                  error: { type: string }
+                  code: { type: string, const: connect_not_configured }
+        '429':
+          description: Rate limit exceeded.
+      tags:
+        - Health
+  /api/v1/connect/status:
+    get:
+      operationId: getConnectStatus
+      summary: Verify a native OIDC access token and health permissions
+      description: Requires a single exact configured resource audience, the configured distinct native client ID, an allowed group and both health scopes; browser sessions and Google ID tokens are not accepted. Multi-audience tokens or missing native client configuration are rejected as invalid_token. A public client ID does not authenticate an app installation. Responses are not cached and do not enable health uploads.
+      security:
+        - oidcUserAccessToken: []
+      responses:
+        '200':
+          description: Token is authorized
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [schema_version, connected, server_name]
+                properties:
+                  schema_version: { type: string, const: '1.0' }
+                  connected: { type: boolean, const: true }
+                  server_name: { type: string }
+        '401':
+          description: Invalid token. WWW-Authenticate advertises resource metadata when configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string }
+                  code: { type: string, const: invalid_token }
+        '403':
+          description: Valid token with a disallowed account or insufficient health scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code]
+                properties:
+                  error: { type: string }
+                  code:
+                    type: string
+                    enum: [account_not_allowed, insufficient_scope]
+        '429':
+          description: Rate limit exceeded.
+      tags:
+        - Health
   /api/v1/health/status:
     get:
       operationId: getHealthStatus

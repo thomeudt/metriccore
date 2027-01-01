@@ -59,18 +59,20 @@ const createPhotosRouter = require("./routes/photosRoutes.js");
 const createCheckinRouter = require("./routes/checkinRoutes.js");
 const createExerciseRegistryRouter = require("./routes/exerciseRegistryRoutes");
 const createHealthRouter = require("./routes/healthRoutes");
+const createConnectRouter = require("./routes/connectRoutes");
 const app = express();
 const PORT = process.env.PORT || 8000;
 
 // Middleware
-app.use(async (_req, res, next) => {
-  if (!(await databaseReady)) return res.status(503).json({ error: "Database migration failed" });
-  next();
-});
 const webOrigin = process.env.METRICCORE_WEB_ORIGIN;
 app.use(webOrigin
   ? cors({ origin: webOrigin, credentials: true, allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token", "If-Match"] })
   : cors());
+app.use(createConnectRouter());
+app.use(async (_req, res, next) => {
+  if (!(await databaseReady)) return res.status(503).json({ error: "Database migration failed" });
+  next();
+});
 app.get("/api/session-policy", async (req, res) => {
   if (!(await requireUser(req, res))) return;
   try {
