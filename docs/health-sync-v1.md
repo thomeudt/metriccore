@@ -17,8 +17,10 @@ for 300 seconds; errors are not cached.
 
 After authorization, `GET /api/v1/connect/status` accepts only an OIDC bearer
 access token whose `client_id` matches the configured, distinct native client.
-A Connect access token must have exactly one audience: the configured
-`METRICCORE_OIDC_AUDIENCE` resource URI. A multi-audience token is rejected.
+A Connect access token must include the configured `METRICCORE_OIDC_AUDIENCE`
+resource URI in its `aud` claim. The exact configured OIDC issuer is the only
+permitted additional audience; either order is accepted. An issuer-only token
+or any token containing another audience is rejected.
 A missing or non-distinct native client configuration is rejected as
 `invalid_token`. A public client ID does not authenticate an app installation.
 The endpoint returns `schema_version: "1.0"`, `connected: true` and
@@ -28,9 +30,9 @@ HTTP 403 `account_not_allowed` for a disallowed group, or HTTP 403
 checked before scopes, after token verification. Responses are not cached.
 This check does not enable uploads or change health consent.
 
-- User-delegated OIDC access tokens must have the exact MetricCore resource
-  audience, expiration, signed allowed `groups` claim and one of:
-  `health:read` or `health:write`.
+- User-delegated OIDC access tokens must include the exact MetricCore resource
+  audience, have a valid expiration and signed allowed `groups` claim, and
+  include the scopes required by the endpoint.
 - GET status, observations and daily summaries require `health:read`.
 - PUT consent, batch upload and provider deletion require `health:write`.
 - First-party browser sessions use their own CSRF-protected session mechanism

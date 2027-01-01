@@ -18,6 +18,7 @@ describe("MetricCore Connect", () => {
     "METRICCORE_OIDC_ISSUER", "METRICCORE_OIDC_AUDIENCE", "METRICCORE_OIDC_JWKS_URI",
     "OIDC_ALLOWED_GROUPS", "OIDC_ADMIN_GROUPS", "METRICCORE_OIDC_CLIENT_ID",
     "METRICCORE_OIDC_CLIENT_SECRET", "METRICCORE_CONNECT_CLIENT_ID", "METRICCORE_CONNECT_SERVER_NAME",
+    "METRICCORE_OIDC_DIAGNOSTICS",
   ];
   const original = Object.fromEntries(env.map((key) => [key, process.env[key]]));
   let app;
@@ -112,11 +113,14 @@ describe("MetricCore Connect", () => {
     expect(row.count).toBe(0);
   });
 
-  test("accepts a single-element resource audience array", async () => {
+  test.each([
+    ["resource audience string", "https://metriccore.example/api"],
+    ["resource-only audience array", ["https://metriccore.example/api"]],
+    ["resource followed by issuer", ["https://metriccore.example/api", "https://id.example"]],
+    ["issuer followed by resource", ["https://id.example", "https://metriccore.example/api"]],
+  ])("accepts %s", async (_name, aud) => {
     const response = await request(app).get("/api/v1/connect/status")
-      .set("Authorization", `Bearer ${sign(pair, {
-        ...claims, aud: ["https://metriccore.example/api"],
-      })}`).expect(200);
+      .set("Authorization", `Bearer ${sign(pair, { ...claims, aud })}`).expect(200);
     expect(response.body.connected).toBe(true);
   });
 
@@ -136,7 +140,13 @@ describe("MetricCore Connect", () => {
 
   test.each([
     ["wrong audience", { aud: "https://other.example/api", groups: ["other"] }],
-    ["multiple audiences", { aud: ["https://metriccore.example/api", "https://other.example/api"] }],
+    ["issuer without resource audience", { aud: ["https://id.example"] }],
+    ["resource and foreign audience", {
+      aud: ["https://metriccore.example/api", "https://other.example/api"],
+    }],
+    ["resource, issuer, and foreign audience", {
+      aud: ["https://metriccore.example/api", "https://id.example", "https://other.example/api"],
+    }],
     ["browser client", { client_id: "browser-client" }],
     ["other client", { client_id: "mcp-client" }],
     ["other client with disallowed group", { client_id: "mcp-client", groups: ["other"] }],
@@ -155,6 +165,19 @@ describe("MetricCore Connect", () => {
     expect(response.headers["www-authenticate"]).toBe(
       'Bearer resource_metadata="https://metriccore.example/.well-known/oauth-protected-resource/api"',
     );
+  });
+
+  test.each([
+    ["audience", { aud: ["https://metriccore.example/api", "https://other.example/api"] }],
+    ["client_id", { client_id: "other-client" }],
+    ["token_type", { token_use: "id" }],
+  ])("logs only the fixed %s rejection reason when diagnostics are enabled", async (reason, patch) => {
+    process.env.METRICCORE_OIDC_DIAGNOSTICS = "true";
+    const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
+    await request(app).get("/api/v1/connect/status")
+      .set("Authorization", `Bearer ${sign(pair, { ...claims, ...patch })}`).expect(401);
+    expect(warning).toHaveBeenCalledWith(`[AUTH] Connect access token rejected: ${reason}`);
+    expect(warning.mock.calls).toHaveLength(1);
   });
 
   test.each(["missing", "empty", "same as browser"])(

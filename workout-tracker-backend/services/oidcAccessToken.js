@@ -280,9 +280,9 @@ async function validateOidcAccessToken(token, {
 
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (claims.iss !== config.issuer) return rejectAccessToken("issuer");
-  if (!audiences.includes(config.audience) ||
-      (config.clientId && audiences.includes(config.clientId)) ||
-      claims.nonce !== undefined) return rejectAccessToken("audience_or_token_type");
+  if (!audiences.includes(config.audience)) return rejectAccessToken("audience");
+  if (config.clientId && audiences.includes(config.clientId)) return rejectAccessToken("client_id");
+  if (claims.nonce !== undefined) return rejectAccessToken("token_type");
   if (typeof claims.sub !== "string" || !claims.sub ||
       typeof claims.client_id !== "string" || !claims.client_id ||
       !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) return rejectAccessToken("required_claims");
@@ -332,14 +332,22 @@ async function verifyConnectAccessToken(token, options = {}) {
   const config = options.config === undefined ? getOidcResourceConfig() : options.config;
   const claims = await validateOidcAccessToken(token, { ...options, config });
   if (!claims) return "invalid_token";
+
+  const reject = (reason) => {
+    if (process.env.METRICCORE_OIDC_DIAGNOSTICS === "true") {
+      console.warn(`[AUTH] Connect access token rejected: ${reason}`);
+    }
+    return "invalid_token";
+  };
   const nativeClientId = process.env.METRICCORE_CONNECT_CLIENT_ID?.trim();
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (audiences.length !== 1 || audiences[0] !== config.audience ||
-      !nativeClientId || nativeClientId === config.clientId ||
-      claims.client_id !== nativeClientId || audiences.includes(nativeClientId) ||
-      claims.token_use === "id") {
-    return "invalid_token";
+  if (!audiences.includes(config.audience) ||
+      audiences.some((audience) => audience !== config.audience && audience !== config.issuer)) {
+    return reject("audience");
   }
+  if (!nativeClientId || nativeClientId === config.clientId ||
+      claims.client_id !== nativeClientId || audiences.includes(nativeClientId)) return reject("client_id");
+  if (claims.token_use === "id") return reject("token_type");
   if (!hasAllowedGroup(claims, config.allowedGroups)) return "account_not_allowed";
   if (!hasScope(claims, SCOPES.healthRead) || !hasScope(claims, SCOPES.healthWrite)) {
     return "insufficient_scope";
