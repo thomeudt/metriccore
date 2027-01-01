@@ -15,7 +15,7 @@ describe("new installation session API integration", () => {
     jest.doMock("../db/connection", () => db);
     jest.doMock("../config/auth", () => ({
       requireUser: async (req, res) => req.get("X-Test-User")
-        ? { userId: req.get("X-Test-User") } : (res.sendStatus(401), null),
+        ? { userId: req.get("X-Test-User"), authMethod: "oidc_browser" } : (res.sendStatus(401), null),
       requireCsrf: async (req, res) => req.get("X-Test-Csrf") === "valid"
         ? true : (res.sendStatus(403), false),
     }));
@@ -72,5 +72,19 @@ describe("new installation session API integration", () => {
     expect(other.body).toEqual({ day: null, revision: 0 });
     const legacy = await request(app).get("/api/actuals").set("X-Test-User", "owner").expect(409);
     expect(legacy.body.code).toBe("SESSION_V2_UPGRADE_REQUIRED");
+  });
+
+  test("parses authenticated provider DELETE JSON after CSRF validation", async () => {
+    const url = "/api/v1/health/providers/apple_health";
+    const status = await request(app).get("/api/v1/health/status")
+      .set("X-Test-User", "health-owner").expect(200);
+    const payload = { confirmed: true, expected_sync_epoch: status.body.sync_epoch };
+    await request(app).delete(url).send(payload).expect(401);
+    await request(app).delete(url).set("X-Test-User", "health-owner").send(payload).expect(403);
+    await request(app).delete(url).set("X-Test-User", "health-owner")
+      .set("X-Test-Csrf", "valid").send(payload).expect(200)
+      .expect(({ body }) => expect(body.deleted).toBe(true));
+    await request(app).delete(url).set("X-Test-User", "health-owner")
+      .set("X-Test-Csrf", "valid").set("Content-Type", "application/json").send("{").expect(400);
   });
 });

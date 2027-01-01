@@ -15,12 +15,14 @@ const { assertRetainedFields } = require("./services/retainedFields");
 const { all, run, transaction } = require("./services/dailyPlanStore");
 const { initializeActualRevisions } = require("./services/actualRevisions");
 const { getPolicy, initializePolicy, assertNewDayFormat, assertLegacyCutoverWrite } = require("./services/sessionCutover");
+const { initialize: initializeHealthObservations } = require("./services/healthObservationStore");
 
 const db = require("./db/connection");
 const { migrateCoachChat } = require("./services/identityStore");
 const databaseReady = migrateCoachChat(db).then(() => transaction(db, initializePolicy)).then(async () => {
   await require("./services/dailyPlanStore").initialize(db);
   await require("./services/sessionV2Store").initialize(db);
+  await initializeHealthObservations(db);
   return true;
 }).catch((error) => {
   console.error("[DB] Initialization failed:", error.message);
@@ -56,6 +58,7 @@ const createMeasurementsRouter = require("./routes/measurementsRoutes.js");
 const createPhotosRouter = require("./routes/photosRoutes.js");
 const createCheckinRouter = require("./routes/checkinRoutes.js");
 const createExerciseRegistryRouter = require("./routes/exerciseRegistryRoutes");
+const createHealthRouter = require("./routes/healthRoutes");
 const app = express();
 const PORT = process.env.PORT || 8000;
 
@@ -93,6 +96,7 @@ const parseJson = express.json({ limit: "256kb" });
 const parseImport = express.json({ limit: "8mb" });
 const parseAiJson = express.json({ limit: "32kb" });
 const parseLargeApiJson = express.json({ limit: "2mb" });
+const parseHealthBatchJson = express.json({ limit: "64kb" });
 const aiPaths = new Set(["/nutrition/estimate"]);
 
 // Authenticate before allocating memory for API request bodies.
@@ -103,10 +107,12 @@ app.use("/api", async (req, res, next) => {
   }
   if (!(await requireUser(req, res))) return;
   if (requireCsrf && !(await requireCsrf(req, res))) return;
-  if (!["POST", "PUT", "PATCH"].includes(req.method) || !req.is("application/json")) return next();
+  if (!req.is("application/json")) return next();
   const route = req.path.toLowerCase().replace(/\/$/, "");
   const parser = route === "/actuals/import"
     ? parseImport
+    : route === "/v1/health/observations/batch"
+      ? parseHealthBatchJson
     : route === "/integrations/intervals/events" || /^\/planner\/workouts\/[^/]+$/.test(route)
       ? parseLargeApiJson
       : aiPaths.has(route) ? parseAiJson : parseJson;
@@ -144,6 +150,7 @@ app.use("/api/training/masterplan", createMasterplanRouter(db));
 app.use("/api/daily-plans", createDailyPlanRouter(db, actualsReady));
 app.use("/api/exercises", createExerciseRegistryRouter(db, actualsReady));
 app.use("/api/v2/sessions", require("./routes/sessionV2Routes")(db, actualsReady));
+mountRouter(createHealthRouter(db));
 mountRouter(createTrainingRouter(db));
 mountRouter(createCoachingContextRouter(db));
 mountRouter(createNutritionRouter(db));

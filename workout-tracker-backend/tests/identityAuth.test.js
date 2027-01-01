@@ -450,6 +450,15 @@ describe("identity migration foundations", () => {
     expect(getRequiredScope(method, `/api/coach${suffix}`)).toBe(scope);
   });
 
+  test("uses dedicated health scopes for health routes", () => {
+    expect(getRequiredScope("GET", "/api/v1/health/status")).toBe("health:read");
+    expect(getRequiredScope("GET", "/api/v1/health/observations")).toBe("health:read");
+    expect(getRequiredScope("GET", "/api/v1/health/daily-summary")).toBe("health:read");
+    expect(getRequiredScope("PUT", "/api/v1/health/consent")).toBe("health:write");
+    expect(getRequiredScope("POST", "/api/v1/health/observations/batch")).toBe("health:write");
+    expect(getRequiredScope("DELETE", "/api/v1/health/providers/apple_health")).toBe("health:write");
+  });
+
   test("requires explicit issuer, audience, JWKS URI, and group allowlist configuration", () => {
     expect(getOidcResourceConfig({})).toBeNull();
     const config = {
@@ -470,7 +479,10 @@ describe("identity migration foundations", () => {
     })).toEqual({
       resource: config.METRICCORE_OIDC_AUDIENCE,
       authorization_servers: [config.METRICCORE_OIDC_ISSUER],
-      scopes_supported: ["metriccore:read", "metriccore:write", "intervals:read", "intervals:write"],
+      scopes_supported: [
+        "metriccore:read", "metriccore:write", "health:read", "health:write",
+        "intervals:read", "intervals:write",
+      ],
       bearer_methods_supported: ["header"],
     });
   });

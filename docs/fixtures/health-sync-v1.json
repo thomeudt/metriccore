@@ -1,0 +1,40 @@
+{
+  "status": {
+    "schema_version": "1.0",
+    "provider": "apple_health",
+    "connected": true,
+    "upload_enabled": true,
+    "coaching_share_enabled": false,
+    "sync_epoch": "00000000-0000-4000-8000-000000000001",
+    "latest_successful_import": "2027-01-03T08:00:00Z",
+    "observation_coverage": []
+  },
+  "batch": {
+    "schema_version": "1.0",
+    "provider": "apple_health",
+    "sync_epoch": "00000000-0000-4000-8000-000000000001",
+    "events": [
+      {
+        "operation": "upsert",
+        "observation": {
+          "external_id": "synthetic-sample-1",
+          "metric": "hrv_sdnn",
+          "start_at": "2027-01-03T05:30:00Z",
+          "end_at": "2027-01-03T05:30:00Z",
+          "timezone": "Europe/Berlin",
+          "value": 48,
+          "unit": "ms",
+          "source": {
+            "name": "Synthetic Watch",
+            "bundle_identifier": "example.synthetic",
+            "version": null
+          }
+        }
+      }
+    ]
+  },
+  "provider_delete": {
+    "confirmed": true,
+    "expected_sync_epoch": "00000000-0000-4000-8000-000000000001"
+  }
+}

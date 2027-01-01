@@ -14,9 +14,9 @@ const root = path.join(__dirname, "..");
 const spec = yaml.safeLoad(fs.readFileSync(path.join(root, "openapi.yaml"), "utf8"));
 const methods = ["get", "put", "post", "patch", "delete", "options", "head", "trace"];
 const tags = [
-  "Session days", "Planned workouts", "Exercises", "Masterplan",
-  "Dashboard and statistics", "Nutrition", "Body and photos", "Intervals.icu",
-  "Planner", "Sign-in and account", "Legacy v1 days", "Deprecated",
+  "Health", "Session days", "Planned workouts", "Exercises", "Masterplan",
+  "Dashboard and statistics", "Nutrition", "Body and photos",
+  "Intervals.icu", "Planner", "Sign-in and account", "Legacy v1 days", "Deprecated",
 ];
 const clone = (value) => JSON.parse(JSON.stringify(value));
 

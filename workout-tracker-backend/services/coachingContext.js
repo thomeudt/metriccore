@@ -5,6 +5,7 @@ const { transaction } = require("./dailyPlanStore");
 const { assertNoMisfiled } = require("./sessionVersionGuard");
 const { validateSessionDay } = require("../schemas/sessionV2");
 const { mixedTrainingSummary, classifySport } = require("./mixedTrainingSummary");
+const { initialize: initializeHealth, coachingSummary } = require("./healthObservationStore");
 
 const all = (db, sql, args = []) => new Promise((resolve, reject) =>
   db.all(sql, args, (error, rows) => error ? reject(error) : resolve(rows)));
@@ -195,16 +196,17 @@ function strategy(plan, date, end) {
   };
 }
 
-async function buildCoachingContext(db, userId, date, historyDays, planningDays, includeActuals) {
+async function buildCoachingContext(db, userId, date, historyDays, planningDays, includeActuals, includeHealth = false, timezone = "UTC") {
   const from = addDays(date, 1 - historyDays), end = addDays(date, planningDays - 1);
+  if (includeHealth && includeActuals) await initializeHealth(db);
   return transaction(db, async (conn) => {
     await assertNoMisfiled(conn, all, userId, "plan", from, end);
     if (includeActuals) await assertNoMisfiled(conn, all, userId, "actual", from, date);
-    return buildLegacyCoachingContext(conn, userId, date, from, end, includeActuals);
+    return buildLegacyCoachingContext(conn, userId, date, from, end, includeActuals, includeHealth, timezone);
   }, "DEFERRED");
 }
 
-async function buildLegacyCoachingContext(db, userId, date, from, end, includeActuals) {
+async function buildLegacyCoachingContext(db, userId, date, from, end, includeActuals, includeHealth = false, timezone = "UTC") {
   const tables = new Set((await all(db, "SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name));
   const [plan, rawActuals, rawPlans, ftpRows, measurementRows, rawV2] = await Promise.all([
     getUserPlanVariantReadOnly(db, userId),
@@ -420,9 +422,13 @@ async function buildLegacyCoachingContext(db, userId, date, from, end, includeAc
     }
     mixedSummary = { ...mixed, coverage_from: from, incomplete: mixed.week.incomplete || mixed.month.incomplete };
   }
+  const health = includeHealth && includeActuals
+    ? await coachingSummary(db, userId, from, date, timezone)
+    : null;
   return {
     as_of: date, history: { from, to: date }, planning_horizon: { from: date, to: end },
     strategy: strategy(plan, date, end), readiness,
+    ...(health !== null ? { health } : {}),
     strength: includeActuals ? { ...strength(legacyRows, date, from, [
       ...duplicates.map((item) => item.date),
       ...invalidRecords.filter((item) => item.id !== undefined).map((item) => item.date),
