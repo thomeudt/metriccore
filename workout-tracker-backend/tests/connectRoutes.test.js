@@ -128,6 +128,9 @@ describe("MetricCore Connect", () => {
 
   test.each([
     ["wrong audience", { aud: "https://other.example/api", groups: ["other"] }],
+    ["browser client", { client_id: "browser-client" }],
+    ["other client", { client_id: "mcp-client" }],
+    ["other client with disallowed group", { client_id: "mcp-client", groups: ["other"] }],
     ["expired", { exp: 1, groups: ["other"] }],
     ["ID token", { aud: "browser-client", nonce: "test-nonce" }],
     ["ID token with resource audience", { nonce: "test-nonce" }],
@@ -144,6 +147,21 @@ describe("MetricCore Connect", () => {
       'Bearer resource_metadata="https://metriccore.example/.well-known/oauth-protected-resource/api"',
     );
   });
+
+  test.each(["missing", "empty", "same as browser"])(
+    "rejects a valid token when the native client configuration is %s", async (scenario) => {
+      if (scenario === "missing") delete process.env.METRICCORE_CONNECT_CLIENT_ID;
+      if (scenario === "empty") process.env.METRICCORE_CONNECT_CLIENT_ID = " ";
+      if (scenario === "same as browser") {
+        process.env.METRICCORE_CONNECT_CLIENT_ID = "browser-client";
+        claims.client_id = "browser-client";
+      }
+      const response = await request(app).get("/api/v1/connect/status")
+        .set("Authorization", `Bearer ${sign(pair, claims)}`).expect(401);
+      expect(response.body.code).toBe("invalid_token");
+      expect(response.headers["cache-control"]).toBe("no-store");
+    },
+  );
 
   test("rejects incorrect signatures, Google tokens, browser sessions and missing authorization", async () => {
     const otherPair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });

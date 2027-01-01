@@ -16,7 +16,10 @@ configuration or a missing/non-distinct native client returns HTTP 503 with
 for 300 seconds; errors are not cached.
 
 After authorization, `GET /api/v1/connect/status` accepts only an OIDC bearer
-access token. It returns `schema_version: "1.0"`, `connected: true` and
+access token whose `client_id` matches the configured, distinct native client.
+A missing or non-distinct native client configuration is rejected as
+`invalid_token`. A public client ID does not authenticate an app installation.
+The endpoint returns `schema_version: "1.0"`, `connected: true` and
 `server_name` on success; HTTP 401 `invalid_token` for invalid authentication,
 HTTP 403 `account_not_allowed` for a disallowed group, or HTTP 403
 `insufficient_scope` if either health scope is missing. Group membership is

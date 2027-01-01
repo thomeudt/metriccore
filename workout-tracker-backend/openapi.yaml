@@ -59,7 +59,7 @@ paths:
     get:
       operationId: getConnectStatus
       summary: Verify a native OIDC access token and health permissions
-      description: Requires an allowed group and both health scopes; browser sessions and Google ID tokens are not accepted. Responses are not cached and do not enable health uploads.
+      description: Requires the configured distinct native client ID, an allowed group and both health scopes; browser sessions and Google ID tokens are not accepted. Missing native client configuration is rejected as invalid_token. A public client ID does not authenticate an app installation. Responses are not cached and do not enable health uploads.
       security:
         - oidcUserAccessToken: []
       responses:

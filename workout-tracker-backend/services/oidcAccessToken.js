@@ -333,7 +333,10 @@ async function verifyConnectAccessToken(token, options = {}) {
   const claims = await validateOidcAccessToken(token, { ...options, config });
   if (!claims) return "invalid_token";
   const nativeClientId = process.env.METRICCORE_CONNECT_CLIENT_ID?.trim();
-  if (!nativeClientId || claims.client_id !== nativeClientId || claims.token_use === "id") {
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!nativeClientId || nativeClientId === config.clientId ||
+      claims.client_id !== nativeClientId || audiences.includes(nativeClientId) ||
+      claims.token_use === "id") {
     return "invalid_token";
   }
   if (!hasAllowedGroup(claims, config.allowedGroups)) return "account_not_allowed";
