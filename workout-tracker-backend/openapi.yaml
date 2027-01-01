@@ -59,7 +59,7 @@ paths:
     get:
       operationId: getConnectStatus
       summary: Verify a native OIDC access token and health permissions
-      description: Requires a single exact configured resource audience, the configured distinct native client ID, an allowed group and both health scopes; browser sessions and Google ID tokens are not accepted. Multi-audience tokens or missing native client configuration are rejected as invalid_token. A public client ID does not authenticate an app installation. Responses are not cached and do not enable health uploads.
+      description: Requires the configured resource audience and permits only the exact configured issuer as an additional audience, in either order. Any other audience, a missing resource audience, or a missing or non-distinct native client configuration is rejected as invalid_token. Also requires the configured distinct native client ID, an allowed group and both health scopes; browser sessions and Google ID tokens are not accepted. A public client ID does not authenticate an app installation. Responses are not cached and do not enable health uploads.
       security:
         - oidcUserAccessToken: []
       responses:
@@ -4255,7 +4255,8 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >-
-        User-delegated access token for the exact MetricCore resource audience. MetricCore routes require
+        User-delegated access token whose audience includes the exact MetricCore resource. Connect status also
+        permits only the exact configured issuer as an additional audience. MetricCore routes require
         metriccore:read or metriccore:write; health routes require health:read or health:write; Intervals routes
         require intervals:read or intervals:write. The signed groups claim must be allowlisted. ID tokens are
         not API credentials.
