@@ -30,7 +30,7 @@ module.exports = function createHealthRouter(db) {
     }
     const user = await requireUser(req, res);
     if (!user) return null;
-    const scope = req.method === "GET" ? "health:read" : "health:write";
+    const scope = ["GET", "HEAD"].includes(req.method) ? "health:read" : "health:write";
     if (user.authMethod !== "oidc_browser" &&
         (user.authMethod !== "oidc_access_token" ||
          !Array.isArray(user.scopes) || !user.scopes.includes(scope))) {

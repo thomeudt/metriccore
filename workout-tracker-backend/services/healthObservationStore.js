@@ -211,24 +211,25 @@ async function status(db, userId, provider) {
 }
 
 async function consent(db, userId, provider, { upload_enabled, coaching_share_enabled }) {
-  const state = await ensureProviderState(db, userId, provider);
-  const upload = upload_enabled === undefined ? state.uploadEnabled === 1 : Boolean(upload_enabled);
-  const coaching = coaching_share_enabled === undefined
-    ? state.coachingShareEnabled === 1
-    : Boolean(coaching_share_enabled);
-  const epoch = crypto.randomUUID();
-  await run(db, `
-    UPDATE health_provider_states
-    SET upload_enabled = ?, coaching_share_enabled = ?, sync_epoch = ?, updated_at = datetime('now')
-    WHERE user_id = ? AND provider = ?
-  `, [upload ? 1 : 0, coaching ? 1 : 0, epoch, userId, provider]);
-  if (upload) {
-    await run(db, `
+  return transaction(db, async (conn) => {
+    await ensureProviderState(conn, userId, provider);
+    await run(conn, `
+      UPDATE health_provider_states
+      SET upload_enabled = COALESCE(?, upload_enabled),
+        coaching_share_enabled = COALESCE(?, coaching_share_enabled),
+        sync_epoch = ?, updated_at = datetime('now')
+      WHERE user_id = ? AND provider = ?
+    `, [upload_enabled === undefined ? null : Number(upload_enabled),
+      coaching_share_enabled === undefined ? null : Number(coaching_share_enabled),
+      crypto.randomUUID(), userId, provider]);
+    await run(conn, `
       DELETE FROM health_observation_tombstones
       WHERE user_id = ? AND provider = ? AND reason = 'provider_delete'
-    `, [userId, provider]);
-  }
-  return status(db, userId, provider);
+        AND EXISTS (SELECT 1 FROM health_provider_states
+          WHERE user_id = ? AND provider = ? AND upload_enabled = 1)
+    `, [userId, provider, userId, provider]);
+    return status(conn, userId, provider);
+  });
 }
 
 function immutableEqual(left, right) {
@@ -714,7 +715,6 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
 }
 
 async function coachingSummary(db, userId, from, to, timezone) {
-  await initialize(db);
   const states = await all(db, `
     SELECT provider FROM health_provider_states
     WHERE user_id = ? AND coaching_share_enabled = 1

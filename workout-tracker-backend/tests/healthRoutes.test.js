@@ -65,6 +65,8 @@ describe("health observations v1", () => {
       .set("X-Auth-Method", "oidc_browser").set("X-Scopes", "")
       .send({ provider: "apple_health", upload_enabled: true }).expect(200);
     await request(app).get("/api/v1/health/status").set("X-Scopes", "health:read").expect(200);
+    await request(app).head("/api/v1/health/status").set("X-Scopes", "health:read").expect(200);
+    await request(app).head("/api/v1/health/status").set("X-Scopes", "health:write").expect(403);
     await request(app).put("/api/v1/health/consent").set("X-Scopes", "health:write")
       .send({ provider: "apple_health", upload_enabled: true }).expect(200);
   });
@@ -74,6 +76,21 @@ describe("health observations v1", () => {
     await request(app).put("/api/v1/health/consent").send({}).expect(400);
     await request(app).put("/api/v1/health/consent").send({ upload_enabled: true }).expect(400);
     expect((await status()).body.sync_epoch).toBe(before);
+  });
+
+  test("preserves independent concurrent consent changes", async () => {
+    const before = (await status()).body.sync_epoch;
+    const results = await Promise.all([
+      request(app).put("/api/v1/health/consent")
+        .send({ provider: "apple_health", upload_enabled: true }),
+      request(app).put("/api/v1/health/consent")
+        .send({ provider: "apple_health", coaching_share_enabled: true }),
+    ]);
+    expect(results.map((response) => response.status)).toEqual([200, 200]);
+    expect(results[0].body.sync_epoch).not.toBe(results[1].body.sync_epoch);
+    const after = (await status()).body;
+    expect(after).toMatchObject({ upload_enabled: true, coaching_share_enabled: true });
+    expect(after.sync_epoch).not.toBe(before);
   });
 
   test("serializes concurrent batches and provider deletions", async () => {
@@ -99,8 +116,15 @@ describe("health observations v1", () => {
     fileApp.use(express.json());
     fileApp.use(createHealthRouter(fileDb));
     try {
-      const consent = await request(fileApp).put("/api/v1/health/consent")
-        .send({ provider: "apple_health", upload_enabled: true }).expect(200);
+      const updates = await Promise.all([
+        request(fileApp).put("/api/v1/health/consent")
+          .send({ provider: "apple_health", upload_enabled: true }),
+        request(fileApp).put("/api/v1/health/consent")
+          .send({ provider: "apple_health", coaching_share_enabled: true }),
+      ]);
+      expect(updates.map((result) => result.status)).toEqual([200, 200]);
+      const consent = await request(fileApp).get("/api/v1/health/status").expect(200);
+      expect(consent.body).toMatchObject({ upload_enabled: true, coaching_share_enabled: true });
       const results = await Promise.all(Array.from({ length: 3 }, (_, index) =>
         request(fileApp).post("/api/v1/health/observations/batch").send({
           schema_version: "1.0", provider: "apple_health", sync_epoch: consent.body.sync_epoch,

@@ -5,7 +5,7 @@ const { transaction } = require("./dailyPlanStore");
 const { assertNoMisfiled } = require("./sessionVersionGuard");
 const { validateSessionDay } = require("../schemas/sessionV2");
 const { mixedTrainingSummary, classifySport } = require("./mixedTrainingSummary");
-const { coachingSummary } = require("./healthObservationStore");
+const { initialize: initializeHealth, coachingSummary } = require("./healthObservationStore");
 
 const all = (db, sql, args = []) => new Promise((resolve, reject) =>
   db.all(sql, args, (error, rows) => error ? reject(error) : resolve(rows)));
@@ -198,6 +198,7 @@ function strategy(plan, date, end) {
 
 async function buildCoachingContext(db, userId, date, historyDays, planningDays, includeActuals, includeHealth = false, timezone = "UTC") {
   const from = addDays(date, 1 - historyDays), end = addDays(date, planningDays - 1);
+  if (includeHealth && includeActuals) await initializeHealth(db);
   return transaction(db, async (conn) => {
     await assertNoMisfiled(conn, all, userId, "plan", from, end);
     if (includeActuals) await assertNoMisfiled(conn, all, userId, "actual", from, date);

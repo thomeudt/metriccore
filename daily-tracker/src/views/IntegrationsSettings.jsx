@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import GoogleLoginButton from "../components/GoogleLoginButton.jsx";
 import { todayIso } from "../helpers/todayIso.js";
 
@@ -17,6 +17,7 @@ export default function IntegrationsSettings({
   const [healthStatus, setHealthStatus] = useState(null);
   const [healthObservations, setHealthObservations] = useState([]);
   const [healthSummary, setHealthSummary] = useState(null);
+  const healthLoadId = useRef(0);
 
   async function load() {
     const result = await getJson("/integrations/intervals");
@@ -25,15 +26,32 @@ export default function IntegrationsSettings({
     setWorkoutType(result.workoutType || "WORKOUT");
   }
 
-  async function loadHealth() {
-    const status = await getJson("/v1/health/status");
-    setHealthStatus(status);
-    const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10&order=desc");
-    setHealthObservations(observations.items || []);
-    const date = todayIso();
-    const summary = await getJson(`/v1/health/daily-summary?provider=apple_health&from=${date}&to=${date}&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`);
-    setHealthSummary(summary);
-  }
+  const loadHealth = useCallback(async () => {
+    const loadId = ++healthLoadId.current;
+    setHealthStatus(null);
+    setHealthObservations([]);
+    setHealthSummary(null);
+    try {
+      const status = await getJson("/v1/health/status");
+      if (loadId !== healthLoadId.current) return;
+      const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10&order=desc");
+      if (loadId !== healthLoadId.current) return;
+      const date = todayIso();
+      const summary = await getJson(`/v1/health/daily-summary?provider=apple_health&from=${date}&to=${date}&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`);
+      if (loadId === healthLoadId.current) {
+        setHealthStatus(status);
+        setHealthObservations(observations.items || []);
+        setHealthSummary(summary);
+      }
+    } catch (error) {
+      if (loadId === healthLoadId.current) {
+        setHealthStatus(null);
+        setHealthObservations([]);
+        setHealthSummary(null);
+      }
+      throw error;
+    }
+  }, [getJson]);
 
   useEffect(() => {
     let active = true;
@@ -50,21 +68,14 @@ export default function IntegrationsSettings({
 
   useEffect(() => {
     let active = true;
-    getJson("/v1/health/status").then(async (status) => {
-      if (!active) return;
-      setHealthStatus(status);
-      const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10&order=desc");
-      if (!active) return;
-      setHealthObservations(observations.items || []);
-      const date = todayIso();
-      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-      const summary = await getJson(`/v1/health/daily-summary?provider=apple_health&from=${date}&to=${date}&timezone=${encodeURIComponent(timezone)}`);
-      if (active) setHealthSummary(summary);
-    }).catch(() => {
-      if (active) setHealthStatus(null);
-    });
-    return () => { active = false; };
-  }, [getJson]);
+    Promise.resolve().then(() => {
+      if (active) return loadHealth();
+    }).catch(() => {});
+    return () => {
+      active = false;
+      healthLoadId.current += 1;
+    };
+  }, [loadHealth, user?.userId]);
 
   async function save(event) {
     event.preventDefault();
@@ -128,15 +139,16 @@ export default function IntegrationsSettings({
   }
 
   async function saveHealthConsent(patch) {
+    const loadId = healthLoadId.current;
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const next = await putJson("/v1/health/consent", {
+      await putJson("/v1/health/consent", {
         provider: "apple_health",
         ...patch,
       });
-      setHealthStatus(next);
+      if (loadId !== healthLoadId.current) return;
       await loadHealth();
       setMessage("Health consent settings saved.");
     } catch (saveError) {
@@ -150,6 +162,7 @@ export default function IntegrationsSettings({
     if (!healthStatus?.sync_epoch || !window.confirm(
       "All synchronized Apple Health observations for this account will be deleted. Continue?",
     )) return;
+    const loadId = healthLoadId.current;
     setBusy(true);
     setError("");
     setMessage("");
@@ -158,6 +171,7 @@ export default function IntegrationsSettings({
         confirmed: true,
         expected_sync_epoch: healthStatus.sync_epoch,
       });
+      if (loadId !== healthLoadId.current) return;
       await loadHealth();
       setMessage("Synchronized Apple Health observations deleted.");
     } catch (deleteError) {
