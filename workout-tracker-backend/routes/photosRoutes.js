@@ -139,6 +139,13 @@ module.exports = function createPhotosRouter(
   router.post("/api/photos/upload", authenticate, upload.single("photo"), async (req, res) => {
     let tmpPath;
     let finalPath;
+    const rejectUpload = async (status, error) => {
+      await removeFile(tmpDir, tmpPath);
+      tmpPath = undefined;
+      await removeFile(root, finalPath);
+      finalPath = undefined;
+      return res.status(status).json({ error });
+    };
     try {
       if (req.file?.path) {
         const candidate = path.resolve(req.file.path);
@@ -146,13 +153,13 @@ module.exports = function createPhotosRouter(
         tmpPath = candidate;
       }
       const { date, kind, redacted } = req.body || {};
-      if (!validDate(date)) return res.status(400).json({ error: "Valid date required (YYYY-MM-DD)" });
-      if (!photoKinds.has(kind)) return res.status(400).json({ error: "Invalid photo kind" });
-      if (redacted !== "1") return res.status(400).json({ error: "Only redacted photos are accepted" });
-      if (!tmpPath) return res.status(400).json({ error: "Photo file required" });
+      if (!validDate(date)) return await rejectUpload(400, "Valid date required (YYYY-MM-DD)");
+      if (!photoKinds.has(kind)) return await rejectUpload(400, "Invalid photo kind");
+      if (redacted !== "1") return await rejectUpload(400, "Only redacted photos are accepted");
+      if (!tmpPath) return await rejectUpload(400, "Photo file required");
       const mime = await imageMime(tmpDir, tmpPath);
       if (!mime || mime !== req.file.mimetype) {
-        return res.status(415).json({ error: "Expected a JPEG or PNG image" });
+        return await rejectUpload(415, "Expected a JPEG or PNG image");
       }
 
       const hash = createHash("sha256");
@@ -182,7 +189,7 @@ module.exports = function createPhotosRouter(
         [userId, date, kind, storedPath, mime, hash.digest("hex"),
           previous?.path, userId, date, kind, previous?.path, previous?.path],
       );
-      if (!saved) return res.status(409).json({ error: "Photo changed during upload. Please try again." });
+      if (!saved) return await rejectUpload(409, "Photo changed during upload. Please try again.");
       finalPath = undefined;
       if (previous) {
         const realRoot = await fs.realpath(root);
