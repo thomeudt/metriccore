@@ -1,5 +1,90 @@
 # Health Sync API v1
 
+## Additive v1.1 architecture
+
+The v1 request envelope, scopes, consent, epochs, durable acknowledgements and
+deletion behavior remain unchanged. Existing clients keep the original metric
+names in `observation_coverage`, unfiltered observation listings and daily
+`measurements`. New clients negotiate using additive `supported_metrics` and
+`extended_observation_coverage` status fields; an absent capability list means
+only the original five metrics. Never send new types to an old server.
+
+Recovery, sleep stages, source-aware activity and personal baselines are derived
+only in MetricCore. MCP validates and forwards aggregate fields, never raw
+observations or an independent calculation. References exclude the current day.
+No readiness score, clinical interpretation or conversion into cycling TSS is
+introduced. New measurements require explicit selection and read authorization.
+
+Synchronization remains foreground/manual only, as explicitly decided for this
+increment. There is no background consent expansion, entitlement or delivery.
+The generic observation tables require no destructive schema migration; the
+additive `health_user_preferences` table stores only an explicit sleep goal. Test
+only with synthetic, isolated databases. Production migration, Pocket ID changes
+and deployment require separate approval.
+
+### New types and units
+
+| Metric | Unit |
+| --- | --- |
+| heart_rate, heart_rate_recovery_one_minute | bpm |
+| sleeping_wrist_temperature | degC |
+| oxygen_saturation, body_fat_percentage | % (0–100, not fractions) |
+| step_count, flights_climbed | count |
+| active_energy_burned, basal_energy_burned | kcal |
+| walking_running_distance | m |
+| workout_effort_score, estimated_workout_effort_score | apple_effort_score |
+
+The optional effort quantities require iOS 18; the other added HealthKit types
+are available at the companion's iOS 17 floor. An unavailable type is skipped,
+not failed. Apple effort is a captured workout quantity, not a readiness score.
+
+### Derivation and uncertainty
+
+- Recovery values use only samples intersecting the union of actual asleep
+  intervals in the existing local 18:00–12:00 overnight window. Intervals that
+  only touch are excluded; instantaneous samples use half-open sleep intervals.
+  Equal values at
+  identical instants are deduplicated. Medians and linearly interpolated p10
+  describe recorded samples, not clinical thresholds; fewer than three samples
+  have `limited` confidence. SDNN stays SDNN; wrist temperature is not core.
+- Sleep totals union all asleep intervals. A known phase refines unspecified
+  sleep; simultaneous conflicting specific phases remain unclassified and are
+  reported as conflicting minutes. They never count twice. In-bed-only intervals
+  provide opportunity, not sleep. Efficiency needs sufficient in-bed duration.
+  Awake-after-onset unions explicitly recorded awake intervals between first and
+  last asleep instants, excluding overlaps with sleep; missing awake data is
+  null. An awakening is a distinct such interval lasting at least 60 seconds.
+  Midpoint is the midpoint of the overnight first/last asleep envelope, not a
+  claim that the rolling window contains exactly one session. Reliable nap
+  classification is not inferred from ambiguous intervals.
+- Activity chooses the source with greatest unioned captured interval duration,
+  ties by bundle/name. Within that source, chronological non-overlapping samples
+  are retained; conflicting duplicates/overlaps are excluded without prorating
+  counts or inventing uniform movement. Partial capture exposes `observed_value`
+  but leaves `value` null. A full captured-interval day can expose the recorded
+  total; even this does not establish wear-time or absence of other activity.
+  Source/exclusion counts explain the decision. Never add overlapping imported
+  training energy or interpret night-only watch capture as low activity.
+- References use prior local days only, windows 7/14/28, minimum
+  `max(4, ceil(window/2))` valid days, median and MAD. Missing days do not become
+  zero. Midpoint clock minutes use a noon cut outside the overnight midpoint
+  range; percent deviation is omitted for timing and temperature. Trend compares
+  the last three valid days with earlier valid days (at least three), with a
+  neutral band of 0.1 MAD. Confidence describes data support, not health.
+- `GET/PUT /api/v1/health/preferences` uses health read/write respectively and
+  stores nullable `sleep_goal_minutes` (integer 1–1440). No population goal is
+  supplied. Seven-day deficit is `max(0, 7*goal - sum(sleep))`, only with seven
+  measured nights and an explicit goal; it is arithmetic, not a recovery claim.
+  The seven-day average requires at least four measured nights and averages only
+  those nights; `sleep_duration_7d_valid_nights` exposes the actual count.
+- Summary root adds `recovery`, `sleep`, `activity`, `body_composition`,
+  `baselines`, `trends` (at most 28 daily points) and `data_quality` for the last
+  requested day. Legacy daily `items` stay unchanged. MCP keeps these sections
+  per provider, under the existing independent sharing/scope gates.
+  `data_quality.sources` and `latest_by_metric` expose allowlisted per-metric
+  provenance and freshness, never sample IDs. Source metadata includes all
+  contributing sleep/vital sources and the selected body/activity sources.
+
 This document is the integration contract for MetricCore and native health
 clients. `APPLE_HEALTH` is the initial provider identifier; the API is
 provider-neutral and must not be redesigned around Apple-specific fields.

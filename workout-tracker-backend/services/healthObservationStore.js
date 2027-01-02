@@ -1,12 +1,28 @@
 const crypto = require("node:crypto");
 const { transaction } = require("./dailyPlanStore");
 
-const SUPPORTED_METRICS = Object.freeze({
+const LEGACY_METRICS = Object.freeze({
   hrv_sdnn: "ms",
   resting_heart_rate: "bpm",
   respiratory_rate: "breaths/min",
   body_mass: "kg",
 });
+const SUPPORTED_METRICS = Object.freeze({
+  ...LEGACY_METRICS,
+  heart_rate: "bpm",
+  sleeping_wrist_temperature: "degC",
+  oxygen_saturation: "%",
+  step_count: "count",
+  active_energy_burned: "kcal",
+  basal_energy_burned: "kcal",
+  walking_running_distance: "m",
+  flights_climbed: "count",
+  body_fat_percentage: "%",
+  heart_rate_recovery_one_minute: "bpm",
+  workout_effort_score: "apple_effort_score",
+  estimated_workout_effort_score: "apple_effort_score",
+});
+const legacyMetric = (metric) => metric === "sleep_analysis" || Object.hasOwn(LEGACY_METRICS, metric);
 const SLEEP_CATEGORIES = new Set([
   "in_bed",
   "awake",
@@ -77,8 +93,32 @@ async function initialize(db) {
       deleted_at TEXT NOT NULL,
       PRIMARY KEY (user_id, provider, external_id)
     );
+    CREATE TABLE IF NOT EXISTS health_user_preferences (
+      user_id TEXT PRIMARY KEY,
+      sleep_goal_minutes INTEGER
+    );
   `, (error) => error ? reject(error) : resolve()));
   return true;
+}
+
+async function preferences(db, userId, body) {
+  if (body !== undefined) {
+    if (!body || Object.keys(body).some((key) => key !== "sleep_goal_minutes") ||
+        !Object.hasOwn(body, "sleep_goal_minutes") ||
+        (body.sleep_goal_minutes !== null &&
+          (!Number.isInteger(body.sleep_goal_minutes) || body.sleep_goal_minutes < 1 || body.sleep_goal_minutes > 1440))) {
+      throw Object.assign(new Error("Invalid individual sleep goal"), { status: 400 });
+    }
+    await run(db, `INSERT INTO health_user_preferences (user_id, sleep_goal_minutes) VALUES (?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET sleep_goal_minutes = excluded.sleep_goal_minutes`,
+    [userId, body.sleep_goal_minutes]);
+  }
+  const row = await get(db, "SELECT sleep_goal_minutes FROM health_user_preferences WHERE user_id = ?", [userId]);
+  if (row?.sleep_goal_minutes != null &&
+      (!Number.isInteger(row.sleep_goal_minutes) || row.sleep_goal_minutes < 1 || row.sleep_goal_minutes > 1440)) {
+    throw new Error("Invalid stored health preferences");
+  }
+  return { sleep_goal_minutes: row?.sleep_goal_minutes ?? null };
 }
 
 function validProvider(provider) {
@@ -159,7 +199,9 @@ function validateObservation(observation) {
   if (observation.category !== undefined && observation.category !== null) {
     return { error: "Numeric observations must not include category" };
   }
-  if (typeof observation.value !== "number" || !Number.isFinite(observation.value) || observation.value < 0) {
+  if (typeof observation.value !== "number" || !Number.isFinite(observation.value) ||
+      (observation.value < 0 && observation.metric !== "sleeping_wrist_temperature") ||
+      (unit === "%" && observation.value > 100)) {
     return { error: "Invalid numeric value" };
   }
   return { observation: {
@@ -202,12 +244,19 @@ async function status(db, userId, provider) {
     coaching_share_enabled: state.coachingShareEnabled === 1,
     sync_epoch: state.syncEpoch,
     latest_successful_import: state.latestSuccessfulImport,
-    observation_coverage: coverage.map((row) => ({
+    supported_metrics: ["sleep_analysis", ...Object.keys(SUPPORTED_METRICS)],
+    summary_capabilities: ["recovery", "sleep_stages", "activity", "baselines", "sleep_goal"],
+    observation_coverage: coverage.filter((row) => legacyMetric(row.metric)).map((row) => ({
       metric: row.metric,
       count: row.count,
       latest_at: row.latestAt,
     })),
+    extended_observation_coverage: coverage.filter((row) => !legacyMetric(row.metric)).map((row) => ({
+      metric: row.metric, count: row.count, latest_at: row.latestAt,
+    })),
   };
+  latestByMetric[field] = kept.reduce((latest, row) =>
+    latest === null || Date.parse(row.end_at) > Date.parse(latest) ? row.end_at : latest, null);
 }
 
 async function consent(db, userId, provider, { upload_enabled, coaching_share_enabled }) {
@@ -410,6 +459,10 @@ async function observations(db, userId, provider, query) {
     }
     where.push("metric = ?");
     params.push(query.metric);
+  } else if (query.include_extended !== "true") {
+    const legacy = ["sleep_analysis", ...Object.keys(LEGACY_METRICS)];
+    where.push(`metric IN (${legacy.map(() => "?").join(",")})`);
+    params.push(...legacy);
   }
   let limit = 30;
   if (query.limit !== undefined) {
@@ -516,11 +569,16 @@ function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+const timeFormatters = new Map();
 function isoTimeParts(date, timezone) {
-  const parts = new Intl.DateTimeFormat("en-US", {
+  if (!timeFormatters.has(timezone)) {
+    if (timeFormatters.size >= 64) timeFormatters.delete(timeFormatters.keys().next().value);
+    timeFormatters.set(timezone, new Intl.DateTimeFormat("en-US", {
     timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  }).formatToParts(date);
+    }));
+  }
+  const parts = timeFormatters.get(timezone).formatToParts(date);
   return Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
 }
 
@@ -578,6 +636,231 @@ function sourceInfo(rows) {
   return sources;
 }
 
+function extendedDay(rows, date, timezone) {
+  const start = zonedBoundary(addDate(date, -1), 18, timezone);
+  const end = zonedBoundary(date, 12, timezone);
+  const clips = rows.filter((row) => row.metric === "sleep_analysis").map((row) => ({
+    start: Math.max(Date.parse(row.start_at), start),
+    end: Math.min(Date.parse(row.end_at), end), row,
+  })).filter((interval) => interval.end > interval.start);
+  const asleep = clips.filter(({ row }) => ASLEEP_CATEGORIES.has(row.category));
+  const minutes = (intervals) => {
+    const hours = unionDuration(intervals);
+    return hours === null ? null : hours * 60;
+  };
+  const total = minutes(asleep);
+  const first = asleep.length ? Math.min(...asleep.map((item) => item.start)) : null;
+  const last = asleep.length ? Math.max(...asleep.map((item) => item.end)) : null;
+  const stages = Object.fromEntries([...ASLEEP_CATEGORIES].map((category) => [category, null]));
+  const points = [...new Set(asleep.flatMap(({ start, end }) => [start, end]))].sort((a, b) => a - b);
+  let conflicts = 0;
+  for (let index = 1; index < points.length; index++) {
+    const categories = new Set(asleep.filter((interval) =>
+      interval.start < points[index] && interval.end > points[index - 1])
+      .map(({ row }) => row.category));
+    const specific = [...categories].filter((category) => category !== "asleep_unspecified");
+    const category = specific.length === 1 ? specific[0]
+      : specific.length === 0 && categories.size ? "asleep_unspecified" : null;
+    const duration = (points[index] - points[index - 1]) / 60000;
+    if (category) stages[category] = (stages[category] ?? 0) + duration;
+    else if (specific.length > 1) conflicts += duration;
+  }
+  const awake = clips.filter(({ row }) => row.category === "awake" && first !== null)
+    .map((interval) => ({ start: Math.max(interval.start, first), end: Math.min(interval.end, last) }))
+    .filter((interval) => interval.end > interval.start);
+  const awakePoints = [...new Set([...awake, ...asleep].flatMap(({ start, end }) => [start, end]))]
+    .sort((a, b) => a - b);
+  const awakeOnly = [];
+  for (let index = 1; index < awakePoints.length; index++) {
+    const a = awakePoints[index - 1], b = awakePoints[index];
+    if (awake.some((item) => item.start < b && item.end > a) &&
+        !asleep.some((item) => item.start < b && item.end > a)) {
+      const previous = awakeOnly.at(-1);
+      if (previous?.end === a) previous.end = b;
+      else awakeOnly.push({ start: a, end: b });
+    }
+  }
+  const opportunity = minutes(clips.filter(({ row }) => row.category === "in_bed"));
+  const recovery = {};
+  const sampleCounts = {};
+  const latestByMetric = {};
+  const sourcesByMetric = {};
+  let latest = null;
+  for (const [metric, field, count] of [
+    ["heart_rate", "sleeping_heart_rate_median_bpm", "sleeping_heart_rate_sample_count"],
+    ["hrv_sdnn", "sleeping_hrv_sdnn_median_ms", "sleeping_hrv_sample_count"],
+    ["respiratory_rate", "sleeping_respiratory_rate_median", "sleeping_respiratory_rate_sample_count"],
+    ["oxygen_saturation", "sleeping_spo2_median_percent", "sleeping_spo2_sample_count"],
+    ["sleeping_wrist_temperature", "sleeping_wrist_temperature_c", "sleeping_wrist_temperature_sample_count"],
+  ]) {
+    const selected = rows.filter((row) => {
+      if (row.metric !== metric) return false;
+      const sampleStart = Date.parse(row.start_at), sampleEnd = Date.parse(row.end_at);
+      return asleep.some((interval) => sampleStart === sampleEnd
+        ? sampleStart >= interval.start && sampleStart < interval.end
+        : sampleStart < interval.end && sampleEnd > interval.start);
+    });
+    const unique = [...new Map(selected.map((row) => [
+      `${Date.parse(row.start_at)}\0${Date.parse(row.end_at)}\0${row.value}`, row,
+    ])).values()];
+    recovery[field] = median(unique.map((row) => row.value));
+    recovery[count] = unique.length;
+    sampleCounts[field] = unique.length;
+    sourcesByMetric[field] = sourceInfo(selected);
+    latestByMetric[field] = unique.reduce((value, row) =>
+      value === null || Date.parse(row.end_at) > Date.parse(value) ? row.end_at : value, null);
+    for (const row of unique) if (latest === null || Date.parse(row.end_at) > Date.parse(latest)) latest = row.end_at;
+    if (metric === "heart_rate") {
+      const values = unique.map((row) => row.value).sort((a, b) => a - b);
+      const position = (values.length - 1) * 0.1;
+      recovery.sleeping_heart_rate_p10_bpm = values.length
+        ? values[Math.floor(position)] + (values[Math.ceil(position)] - values[Math.floor(position)]) *
+          (position - Math.floor(position)) : null;
+      sourcesByMetric.sleeping_heart_rate_p10_bpm = sourcesByMetric[field];
+      latestByMetric.sleeping_heart_rate_p10_bpm = latestByMetric[field];
+    }
+  }
+  const dayStart = zonedBoundary(date, 0, timezone);
+  const dayEnd = zonedBoundary(addDate(date, 1), 0, timezone);
+  const activity = {};
+  for (const [metric, field] of [
+    ["step_count", "steps_total"], ["active_energy_burned", "active_energy_kcal"],
+    ["basal_energy_burned", "basal_energy_kcal"], ["walking_running_distance", "walking_running_distance_m"],
+    ["flights_climbed", "flights_climbed"],
+  ]) {
+    const candidates = rows.filter((row) => row.metric === metric &&
+      Date.parse(row.start_at) >= dayStart && Date.parse(row.start_at) < dayEnd &&
+      Date.parse(row.end_at) <= dayEnd);
+    const groups = new Map();
+    for (const row of candidates) {
+      const key = `${row.source_bundle_identifier}\0${row.source_name}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    const sources = [...groups.entries()].map(([key, samples]) => ({
+      key, samples, coverage: unionDuration(samples.map((row) =>
+        ({ start: Date.parse(row.start_at), end: Date.parse(row.end_at) }))) ?? 0,
+    })).sort((a, b) => b.coverage - a.coverage || a.key.localeCompare(b.key));
+    const chosen = sources[0];
+    const kept = [];
+    for (const row of (chosen?.samples ?? []).sort((a, b) =>
+      Date.parse(a.start_at) - Date.parse(b.start_at) ||
+      Date.parse(b.end_at) - Date.parse(a.end_at) || a.id - b.id)) {
+      if (!kept.some((other) => Date.parse(row.start_at) < Date.parse(other.end_at) &&
+          Date.parse(row.end_at) > Date.parse(other.start_at) ||
+          Date.parse(row.start_at) === Date.parse(other.start_at) &&
+          Date.parse(row.end_at) === Date.parse(other.end_at))) kept.push(row);
+    }
+    const coverage = (unionDuration(kept.map((row) =>
+      ({ start: Date.parse(row.start_at), end: Date.parse(row.end_at) }))) ?? 0) * 3600000 / (dayEnd - dayStart);
+    const observed = kept.length ? kept.reduce((sum, row) => sum + row.value, 0) : null;
+    activity[field] = {
+      value: coverage >= 1 ? observed : null, observed_value: observed,
+      unit: SUPPORTED_METRICS[metric], coverage: coverage >= 1 ? "complete" : kept.length ? "partial" : "missing",
+      captured_interval_fraction: coverage, sample_count: kept.length,
+      excluded_sample_count: candidates.length - kept.length, sources: sourceInfo(kept),
+      aggregation_method: "single_source_non_overlapping_intervals",
+    };
+    sourcesByMetric[field] = activity[field].sources;
+    latestByMetric[field] = kept.reduce((value, row) =>
+      value === null || Date.parse(row.end_at) > Date.parse(value) ? row.end_at : value, null);
+    for (const row of kept) if (latest === null || Date.parse(row.end_at) > Date.parse(latest)) latest = row.end_at;
+  }
+  const body = {};
+  for (const [metric, field] of [["body_mass", "body_mass_kg"], ["body_fat_percentage", "body_fat_percent"],
+    ["resting_heart_rate", "resting_heart_rate_bpm"], ["heart_rate_recovery_one_minute", "heart_rate_recovery_one_minute_bpm"]]) {
+    const samples = rows.filter((row) => row.metric === metric &&
+      Date.parse(row.end_at) >= dayStart && Date.parse(row.end_at) < dayEnd)
+      .sort((a, b) => Date.parse(b.end_at) - Date.parse(a.end_at) ||
+        a.source_bundle_identifier.localeCompare(b.source_bundle_identifier) || a.id - b.id);
+    body[field] = samples[0]?.value ?? null;
+    sampleCounts[field] = samples.length;
+    latestByMetric[field] = samples[0]?.end_at ?? null;
+    sourcesByMetric[field] = sourceInfo(samples.slice(0, 1));
+  }
+  for (const row of rows.filter((row) => row.localEndDate === date)) {
+    if (latest === null || Date.parse(row.end_at) > Date.parse(latest)) latest = row.end_at;
+  }
+  sampleCounts.total_sleep_minutes = asleep.length;
+  latestByMetric.total_sleep_minutes = last === null ? null : new Date(last).toISOString();
+  latestByMetric.sleep_midpoint_minutes = latestByMetric.total_sleep_minutes;
+  sourcesByMetric.total_sleep_minutes = sourceInfo(asleep.map(({ row }) => row));
+  sourcesByMetric.sleep_midpoint_minutes = sourcesByMetric.total_sleep_minutes;
+  sampleCounts.sleeping_heart_rate_p10_bpm = sampleCounts.sleeping_heart_rate_median_bpm;
+  return {
+    date, recovery, activity, body_composition: body,
+    sleep: {
+      sleep_start_at: first === null ? null : new Date(first).toISOString(),
+      sleep_end_at: last === null ? null : new Date(last).toISOString(),
+      total_sleep_minutes: total, sleep_opportunity_minutes: opportunity,
+      awake_after_sleep_onset_minutes: awake.length ? minutes(awakeOnly) ?? 0 : null,
+      awakening_count: awake.length ? awakeOnly.filter((item) => item.end - item.start >= 60000).length : null,
+      core_sleep_minutes: stages.asleep_core, deep_sleep_minutes: stages.asleep_deep,
+      rem_sleep_minutes: stages.asleep_rem, unspecified_sleep_minutes: stages.asleep_unspecified,
+      conflicting_stage_minutes: conflicts,
+      sleep_efficiency_percent: opportunity !== null && total !== null && opportunity >= total
+        ? total / opportunity * 100 : null,
+      sleep_midpoint: first === null ? null : new Date((first + last) / 2).toISOString(),
+      sleep_deficit_7d_minutes: null,
+    },
+    data_quality: { sample_counts: sampleCounts, latest_measurement_at: latest,
+      latest_by_metric: latestByMetric, sources: sourcesByMetric,
+      sample_confidence: Object.fromEntries(Object.entries(sampleCounts).map(([field, count]) =>
+        [field, count === 0 ? "missing" : count < 3 ? "limited" : "recorded"])),
+      sleep_stage_conflict: conflicts > 0, night_has_sleep_intervals: asleep.length > 0 },
+  };
+}
+
+function personalBaselines(contexts, current, timezone) {
+  const referenceMetrics = new Set([
+    "sleeping_hrv_sdnn_median_ms", "sleeping_heart_rate_median_bpm", "resting_heart_rate_bpm",
+    "sleeping_respiratory_rate_median", "sleeping_wrist_temperature_c", "total_sleep_minutes",
+    "sleep_midpoint_minutes", "steps_total", "body_mass_kg",
+  ]);
+  const values = (context) => {
+    const midpoint = context.sleep.sleep_midpoint && isoTimeParts(new Date(context.sleep.sleep_midpoint), timezone);
+    const clock = midpoint ? Number(midpoint.hour) * 60 + Number(midpoint.minute) : null;
+    return {
+      ...context.recovery, ...context.body_composition,
+      total_sleep_minutes: context.sleep.total_sleep_minutes,
+      sleep_midpoint_minutes: clock === null ? null : clock >= 720 ? clock - 1440 : clock,
+      steps_total: context.activity.steps_total.value,
+    };
+  };
+  const result = {};
+  for (const [metric, value] of Object.entries(values(current))) {
+    if (!referenceMetrics.has(metric)) continue;
+    result[metric] = [7, 14, 28].map((days) => {
+      const history = contexts.filter((item) => item.date < current.date &&
+        item.date >= addDate(current.date, -days) && Number.isFinite(values(item)[metric]));
+      const samples = history.map((item) => values(item)[metric]);
+      const minimum = Math.max(4, Math.ceil(days / 2));
+      const reference = samples.length >= minimum ? median(samples) : null;
+      const mad = reference === null ? null : median(samples.map((sample) => Math.abs(sample - reference)));
+      const deviation = reference === null || value === null ? null : value - reference;
+      const previous = samples.slice(0, -Math.min(3, samples.length));
+      const recent = samples.slice(-3);
+      const trend = previous.length >= 3 && recent.length >= 3 && reference !== null
+        ? median(recent) - median(previous) : null;
+      return {
+        current_value: value, baseline_value: reference, deviation_absolute: deviation,
+        deviation_percent: deviation === null || reference === 0 || metric.includes("temperature") || metric === "sleep_midpoint_minutes"
+          ? null : deviation / Math.abs(reference) * 100,
+        median_absolute_deviation: mad, trend: trend === null ? "insufficient_data"
+          : Math.abs(trend) <= (mad ?? 0) * 0.1 ? "stable" : trend > 0 ? "rising" : "falling",
+        baseline_window_days: days, valid_days: samples.length, sample_count: history.reduce((sum, item) =>
+          sum + (item.data_quality.sample_counts[metric] ??
+            (metric === "sleep_midpoint_minutes" ? item.data_quality.sample_counts.total_sleep_minutes
+              : metric === "steps_total" ? item.activity.steps_total.sample_count : 0)), 0),
+        coverage: samples.length / days, confidence: reference === null ? "building"
+          : samples.length === days ? "supported" : "limited",
+        latest_measurement_at: current.data_quality.latest_by_metric[metric] ?? null,
+      };
+    });
+  }
+  return result;
+}
+
 async function dailySummary(db, userId, provider, query, now = new Date()) {
   if (!validDate(query.from) || !validDate(query.to) || query.from > query.to) {
     throw Object.assign(new Error("Invalid date range"), { status: 400 });
@@ -600,27 +883,25 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
       AND julianday(end_at) >= ?
     ORDER BY end_at ASC, id ASC
   `, [userId, provider, (toTime + 2 * 86400000) / 86400000 + 2440587.5,
-    (fromTime - 2 * 86400000) / 86400000 + 2440587.5]);
+    (fromTime - 30 * 86400000) / 86400000 + 2440587.5]);
+  for (const row of rows) {
+    for (const [field, timestamp] of [["localStartDate", row.start_at], ["localEndDate", row.end_at]]) {
+      const parts = isoTimeParts(new Date(timestamp), timezone);
+      row[field] = `${parts.year}-${parts.month}-${parts.day}`;
+    }
+  }
 
   const items = [];
-  for (let date = query.from; date <= query.to; date = addDate(date, 1)) {
+  const contexts = [];
+  for (let date = addDate(query.from, -28); date <= query.to; date = addDate(date, 1)) {
     const next = addDate(date, 1);
-    const hrv = rows.filter((row) => row.metric === "hrv_sdnn" && isoTimeParts(new Date(row.start_at), timezone).year &&
-      isoTimeParts(new Date(row.start_at), timezone).month &&
-      `${isoTimeParts(new Date(row.start_at), timezone).year}-${isoTimeParts(new Date(row.start_at), timezone).month}-${isoTimeParts(new Date(row.start_at), timezone).day}` === date);
-    const resting = rows.filter((row) => row.metric === "resting_heart_rate").filter((row) => {
-      const p = isoTimeParts(new Date(row.end_at), timezone);
-      return `${p.year}-${p.month}-${p.day}` === date;
-    }).sort((a, b) => Date.parse(b.end_at) - Date.parse(a.end_at) ||
+    const hrv = rows.filter((row) => row.metric === "hrv_sdnn" && row.localStartDate === date);
+    const resting = rows.filter((row) => row.metric === "resting_heart_rate" && row.localEndDate === date)
+      .sort((a, b) => Date.parse(b.end_at) - Date.parse(a.end_at) ||
       a.source_bundle_identifier.localeCompare(b.source_bundle_identifier) || a.external_id?.localeCompare(b.external_id) || a.id - b.id);
-    const respiratory = rows.filter((row) => row.metric === "respiratory_rate").filter((row) => {
-      const p = isoTimeParts(new Date(row.start_at), timezone);
-      return `${p.year}-${p.month}-${p.day}` === date;
-    });
-    const body = rows.filter((row) => row.metric === "body_mass").filter((row) => {
-      const p = isoTimeParts(new Date(row.end_at), timezone);
-      return `${p.year}-${p.month}-${p.day}` === date;
-    }).sort((a, b) => Date.parse(b.end_at) - Date.parse(a.end_at) ||
+    const respiratory = rows.filter((row) => row.metric === "respiratory_rate" && row.localStartDate === date);
+    const body = rows.filter((row) => row.metric === "body_mass" && row.localEndDate === date)
+      .sort((a, b) => Date.parse(b.end_at) - Date.parse(a.end_at) ||
       a.source_bundle_identifier.localeCompare(b.source_bundle_identifier) || a.id - b.id);
 
     function numeric(metric, values, aggregation, sourceRows, latestTimestamp = null) {
@@ -709,9 +990,33 @@ async function dailySummary(db, userId, provider, query, now = new Date()) {
       missing,
       stale: measurements.filter((item) => item.stale).map((item) => item.metric),
     });
+    contexts.push(extendedDay(rows, date, timezone));
     if (date === query.to) break;
   }
-  return { schema_version: "1.0", provider, timezone, items };
+  const current = contexts.at(-1);
+  current.data_quality.stale = current.data_quality.latest_measurement_at === null ||
+    now.valueOf() - Date.parse(current.data_quality.latest_measurement_at) > 36 * 3600000;
+  const goal = (await preferences(db, userId)).sleep_goal_minutes;
+  const baselines = personalBaselines(contexts, current, timezone);
+  const recentSleep = contexts.filter((item) => item.date >= addDate(current.date, -6))
+    .map((item) => item.sleep.total_sleep_minutes).filter(Number.isFinite);
+  current.sleep.sleep_duration_7d_average = recentSleep.length >= 4
+    ? recentSleep.reduce((sum, value) => sum + value, 0) / recentSleep.length : null;
+  current.sleep.sleep_duration_7d_valid_nights = recentSleep.length;
+  current.sleep.sleep_goal_minutes = goal;
+  current.sleep.sleep_deficit_7d_minutes = goal !== null && recentSleep.length === 7
+    ? Math.max(0, goal * 7 - recentSleep.reduce((sum, value) => sum + value, 0)) : null;
+  const temperature = baselines.sleeping_wrist_temperature_c.find((item) => item.baseline_window_days === 28);
+  current.recovery.sleeping_wrist_temperature_deviation_c = temperature.deviation_absolute;
+  return {
+    schema_version: "1.0", provider, timezone, items: items.filter((item) => item.date >= query.from),
+    recovery: current.recovery, sleep: current.sleep, activity: current.activity,
+    body_composition: current.body_composition, baselines, data_quality: current.data_quality,
+    trends: contexts.filter((item) => item.date >= addDate(current.date, -27)).map((item) => ({
+      date: item.date, recovery: item.recovery, total_sleep_minutes: item.sleep.total_sleep_minutes,
+      body_mass_kg: item.body_composition.body_mass_kg, steps_total: item.activity.steps_total.value,
+    })),
+  };
 }
 
 async function coachingSummary(db, userId, from, to, timezone) {
@@ -724,7 +1029,8 @@ async function coachingSummary(db, userId, from, to, timezone) {
   for (const state of states) {
     const summary = await dailySummary(db, userId, state.provider,
       { from, to, timezone }, new Date());
-    summaries.push({ provider: state.provider, timezone, items: summary.items });
+    const { schema_version: _version, ...derived } = summary;
+    summaries.push(derived);
   }
   return {
     sharing_enabled: true,
@@ -738,6 +1044,7 @@ module.exports = {
   initialize,
   status,
   consent,
+  preferences,
   batch,
   observations,
   deleteProvider,

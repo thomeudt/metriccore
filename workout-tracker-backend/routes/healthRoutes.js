@@ -4,6 +4,7 @@ const {
   initialize,
   status,
   consent,
+  preferences,
   batch,
   observations,
   deleteProvider,
@@ -72,6 +73,25 @@ module.exports = function createHealthRouter(db) {
       res.status(500).json({ error: "Could not update health consent" });
     }
   });
+
+  async function healthPreferences(req, res) {
+    const user = await current(req, res);
+    if (!user) return;
+    if (req.method === "PUT" && req.body === undefined) {
+      return res.status(400).json({ error: "Invalid individual sleep goal" });
+    }
+    try {
+      res.set("Cache-Control", "no-store").json(
+        await preferences(db, user.userId, req.method === "PUT" ? req.body : undefined),
+      );
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      console.error("[HEALTH] Preferences failed");
+      res.status(500).json({ error: "Could not save health preferences" });
+    }
+  }
+  router.get("/api/v1/health/preferences", healthPreferences);
+  router.put("/api/v1/health/preferences", healthPreferences);
 
   router.post("/api/v1/health/observations/batch", async (req, res) => {
     const user = await current(req, res);

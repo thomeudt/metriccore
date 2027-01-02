@@ -105,6 +105,7 @@ paths:
     get:
       operationId: getHealthStatus
       summary: Read provider connection, consent and synchronization status
+      description: Additive v1.1 fields supported_metrics, extended_observation_coverage and summary_capabilities negotiate new types without changing legacy observation_coverage.
       parameters:
         - name: provider
           in: query
@@ -124,6 +125,53 @@ paths:
           description: The bearer or browser session lacks the required health scope or consent.
       tags:
         - Health
+  /api/v1/health/preferences:
+    get:
+      operationId: getHealthPreferences
+      summary: Read the authenticated user's explicit individual sleep goal
+      responses:
+        '200':
+          description: sleep_goal_minutes is null when no goal was configured
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sleep_goal_minutes:
+                    type: integer
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Requires health read access.
+      tags: [Health]
+    put:
+      operationId: setHealthPreferences
+      summary: Set or clear the authenticated user's individual sleep goal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sleep_goal_minutes]
+              properties:
+                sleep_goal_minutes:
+                  type: integer
+                  nullable: true
+                  minimum: 1
+                  maximum: 1440
+      responses:
+        '200':
+          description: Confirmed individual preference
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Requires health write access.
+      tags: [Health]
   /api/v1/health/consent:
     put:
       operationId: setHealthConsent
@@ -239,6 +287,24 @@ paths:
               - respiratory_rate
               - body_mass
               - sleep_analysis
+              - heart_rate
+              - sleeping_wrist_temperature
+              - oxygen_saturation
+              - step_count
+              - active_energy_burned
+              - basal_energy_burned
+              - walking_running_distance
+              - flights_climbed
+              - body_fat_percentage
+              - heart_rate_recovery_one_minute
+              - workout_effort_score
+              - estimated_workout_effort_score
+        - name: include_extended
+          in: query
+          description: Opt into new metric types in an unfiltered listing; legacy listings remain unchanged.
+          schema:
+            type: boolean
+            default: false
         - name: limit
           in: query
           schema:
@@ -278,7 +344,7 @@ paths:
     get:
       operationId: getHealthDailySummary
       summary: Read deterministic derived daily health measurements
-      description: The requested date range may contain at most 366 inclusive days.
+      description: The requested date range may contain at most 366 inclusive days. Additive v1.1 fields recovery, sleep, activity, body_composition, baselines, trends and data_quality summarize the latest requested day with 28 prior calendar days for references. Legacy items and measurements remain unchanged.
       parameters:
         - name: provider
           in: query
