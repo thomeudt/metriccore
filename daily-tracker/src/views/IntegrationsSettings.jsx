@@ -19,6 +19,8 @@ export default function IntegrationsSettings({
   const [healthStatus, setHealthStatus] = useState(null);
   const [healthObservations, setHealthObservations] = useState([]);
   const [healthSummary, setHealthSummary] = useState(null);
+  const [trendWindow, setTrendWindow] = useState(28);
+  const [sleepGoal, setSleepGoal] = useState("");
   const [connect, setConnect] = useState({ state: "loading" });
   const [copyMessage, setCopyMessage] = useState("");
 
@@ -73,7 +75,7 @@ export default function IntegrationsSettings({
     try {
       const status = await getJson("/v1/health/status");
       if (loadId !== healthLoadId.current) return;
-      const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10&order=desc");
+      const observations = await getJson("/v1/health/observations?provider=apple_health&limit=10&order=desc&include_extended=true");
       if (loadId !== healthLoadId.current) return;
       const date = todayIso();
       const summary = await getJson(`/v1/health/daily-summary?provider=apple_health&from=${date}&to=${date}&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`);
@@ -81,6 +83,7 @@ export default function IntegrationsSettings({
         setHealthStatus(status);
         setHealthObservations(observations.items || []);
         setHealthSummary(summary);
+        setSleepGoal(summary.sleep?.sleep_goal_minutes == null ? "" : String(summary.sleep.sleep_goal_minutes));
       }
     } catch (error) {
       if (loadId === healthLoadId.current) {
@@ -109,7 +112,9 @@ export default function IntegrationsSettings({
     let active = true;
     Promise.resolve().then(() => {
       if (active) return loadHealth();
-    }).catch(() => {});
+    }).catch(() => {
+      if (active) setError("Could not load health data.");
+    });
     return () => {
       active = false;
       healthLoadId.current += 1;
@@ -220,6 +225,19 @@ export default function IntegrationsSettings({
     }
   }
 
+  async function saveSleepGoal(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await putJson("/v1/health/preferences", { sleep_goal_minutes: sleepGoal === "" ? null : Number(sleepGoal) });
+      await loadHealth();
+      setMessage("Individual sleep goal saved.");
+    } catch (saveError) {
+      setError(saveError.message || "Could not save the individual sleep goal.");
+    } finally { setBusy(false); }
+  }
+
   return (
     <section className="page">
       <header className="page-head"><h1>Integrations</h1></header>
@@ -320,7 +338,7 @@ export default function IntegrationsSettings({
           ) : <p className="quiet">No successful health import.</p>}
           {healthStatus?.observation_coverage?.length ? (
             <ul>
-              {healthStatus.observation_coverage.map((item) => (
+              {[...healthStatus.observation_coverage, ...(healthStatus.extended_observation_coverage || [])].map((item) => (
                 <li key={item.metric}>{item.metric}: {item.count} observations · latest {item.latest_at}</li>
               ))}
             </ul>
@@ -353,6 +371,98 @@ export default function IntegrationsSettings({
                 </div>
               ))}
             </details>
+          ) : null}
+          {healthSummary?.recovery ? (
+            <section aria-label="Recovery and activity context">
+              <h3>Last night</h3>
+              <p>{healthSummary.sleep.total_sleep_minutes == null ? "No sleep data available"
+                : `${healthSummary.sleep.total_sleep_minutes.toFixed(0)} minutes of recorded sleep`}</p>
+              <p className="quiet">Overnight window: 18:00 yesterday to 12:00 today. Calendar-day sleep is separate.</p>
+              <dl>
+                {[
+                  ["sleeping_heart_rate_median_bpm", "Sleeping heart rate", "bpm"],
+                  ["sleeping_hrv_sdnn_median_ms", "Sleeping HRV (SDNN)", "ms"],
+                  ["sleeping_respiratory_rate_median", "Sleeping respiratory rate", "breaths/min"],
+                  ["sleeping_spo2_median_percent", "Sleeping oxygen saturation", "%"],
+                  ["sleeping_wrist_temperature_c", "Wrist temperature (not core temperature)", "°C"],
+                  ["sleeping_wrist_temperature_deviation_c", "Wrist temperature deviation", "°C"],
+                ].map(([field, label, unit]) => (
+                  <div key={field}><dt>{label}</dt><dd>{healthSummary.recovery[field] == null
+                    ? "Not available" : `${healthSummary.recovery[field].toFixed(1)} ${unit}`}
+                    {healthSummary.data_quality?.sample_confidence?.[field] === "limited"
+                      ? " · Limited sample basis" : ""}</dd></div>
+                ))}
+              </dl>
+              <details>
+                <summary>Sleep stages and interruptions</summary>
+                <p>Recorded sleep: {healthSummary.sleep.sleep_start_at ?? "Not available"} to {healthSummary.sleep.sleep_end_at ?? "Not available"}</p>
+                <p>Sleep midpoint: {healthSummary.sleep.sleep_midpoint ?? "Not available"}</p>
+                <p>Sleep opportunity: {healthSummary.sleep.sleep_opportunity_minutes ?? "Not available"} minutes · efficiency: {healthSummary.sleep.sleep_efficiency_percent ?? "Not available"} %</p>
+                <p>Seven-day sleep average: {healthSummary.sleep.sleep_duration_7d_average == null
+                  ? "Not available" : `${healthSummary.sleep.sleep_duration_7d_average.toFixed(0)} minutes`}
+                  {" · "}{healthSummary.sleep.sleep_duration_7d_valid_nights ?? "Unknown"}/7 measured nights</p>
+                {[
+                  ["core_sleep_minutes", "Core"], ["deep_sleep_minutes", "Deep"],
+                  ["rem_sleep_minutes", "REM"], ["unspecified_sleep_minutes", "Unspecified"],
+                  ["awake_after_sleep_onset_minutes", "Awake after sleep onset"],
+                ].map(([field, label]) => <p key={field}>{label}: {healthSummary.sleep[field] == null
+                  ? "Not available" : `${healthSummary.sleep[field].toFixed(0)} minutes`}</p>)}
+                <p>Recorded awakenings: {healthSummary.sleep.awakening_count ?? "Not available"}</p>
+                <p className="quiet">Sleep stages have limited measurement accuracy; this is not a clinical assessment.</p>
+                {healthSummary.data_quality?.sleep_stage_conflict ? <p className="notice">Overlapping sources disagree on some sleep stages.</p> : null}
+              </details>
+              {healthStatus?.summary_capabilities?.includes("sleep_goal") ? (
+                <form onSubmit={saveSleepGoal} className="form-section">
+                  <label>Individual sleep goal (minutes, optional)
+                    <input type="number" min="1" max="1440" step="1" value={sleepGoal}
+                      onChange={(event) => setSleepGoal(event.target.value)} />
+                  </label>
+                  <button type="submit" disabled={busy}>Save sleep goal</button>
+                  <p>Seven-day sleep deficit: {healthSummary.sleep.sleep_deficit_7d_minutes == null
+                    ? "Requires an explicit goal and seven measured nights"
+                    : `${healthSummary.sleep.sleep_deficit_7d_minutes.toFixed(0)} minutes`}</p>
+                </form>
+              ) : null}
+              <h3>Daily activity</h3>
+              {Object.entries(healthSummary.activity).map(([field, item]) => (
+                <p key={field}>{field.replaceAll("_", " ")}: {item.value == null ? "Total unavailable"
+                  : `${item.value.toFixed(0)} ${item.unit}`}
+                  {item.observed_value != null && item.value == null
+                    ? ` · ${item.observed_value.toFixed(0)} ${item.unit} in recorded intervals` : ""}
+                </p>
+              ))}
+              <p className="quiet">Incomplete recording, including night-only watch wear, does not establish low activity. Activity and training energy must not be added.</p>
+              <h3>Body composition</h3>
+              <p>Weight: {healthSummary.body_composition.body_mass_kg ?? "Not available"} kg</p>
+              <p>Body fat: {healthSummary.body_composition.body_fat_percent ?? "Not available"} %</p>
+              <h3>Personal references and trends</h3>
+              <div className="button-row">
+                {[7, 14, 28].map((days) => <button key={days} type="button" aria-pressed={trendWindow === days}
+                  onClick={() => setTrendWindow(days)}>{days} days</button>)}
+              </div>
+              {Object.entries(healthSummary.baselines).map(([field, windows]) => {
+                const reference = windows.find((item) => item.baseline_window_days === trendWindow);
+                return reference ? <p key={field}>{field.replaceAll("_", " ")}: {reference.baseline_value == null
+                  ? `Building reference (${reference.valid_days}/${trendWindow} valid days)`
+                  : `${reference.baseline_value.toFixed(1)} · deviation ${reference.deviation_absolute?.toFixed(1) ?? "unavailable"} · ${reference.trend} · ${reference.valid_days}/${trendWindow} days`}</p> : null;
+              })}
+              <details>
+                <summary>{trendWindow}-day recorded history</summary>
+                <table><thead><tr><th>Date</th><th>Sleeping HRV (SDNN)</th><th>Sleep minutes</th><th>Weight kg</th></tr></thead>
+                  <tbody>{healthSummary.trends.slice(-trendWindow).map((day) => (
+                    <tr key={day.date}><td>{day.date}</td><td>{day.recovery.sleeping_hrv_sdnn_median_ms ?? "Missing"}</td>
+                      <td>{day.total_sleep_minutes ?? "Missing"}</td><td>{day.body_mass_kg ?? "Missing"}</td></tr>
+                  ))}</tbody></table>
+              </details>
+              <p className="quiet">Latest measurement: {healthSummary.data_quality?.latest_measurement_at ?? "Not available"}. Reference medians exclude today; coverage describes recorded data, not health.</p>
+              <details>
+                <summary>Measurement sources and freshness</summary>
+                {Object.entries(healthSummary.data_quality?.sources || {}).map(([field, sources]) => (
+                  <p key={field}>{field.replaceAll("_", " ")}: {sources.map((source) => source.name).join(", ") || "Not available"}
+                    {" · latest "}{healthSummary.data_quality?.latest_by_metric?.[field] ?? "Not available"}</p>
+                ))}
+              </details>
+            </section>
           ) : null}
           <button type="button" className="text-button" disabled={busy || !healthStatus} onClick={deleteHealthProvider}>
             Delete synchronized health data

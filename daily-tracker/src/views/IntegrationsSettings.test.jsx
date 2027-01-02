@@ -33,6 +33,53 @@ function renderSettings() {
   />);
 }
 
+function syntheticExtendedSummary() {
+  return {
+    items: [], recovery: { sleeping_hrv_sdnn_median_ms: 42, sleeping_spo2_median_percent: 0 },
+    sleep: { total_sleep_minutes: 420, sleep_goal_minutes: null, sleep_deficit_7d_minutes: null,
+      sleep_duration_7d_average: 420, sleep_duration_7d_valid_nights: 4 },
+    activity: { steps_total: { value: null, observed_value: 30, unit: "count" } },
+    body_composition: { body_mass_kg: null, body_fat_percent: 0 },
+    baselines: { sleeping_hrv_sdnn_median_ms: [
+      { baseline_window_days: 7, baseline_value: null, valid_days: 2 },
+      { baseline_window_days: 28, baseline_value: 42, valid_days: 27, deviation_absolute: 1, trend: "stable" },
+    ] },
+    trends: [{ date: "2027-01-02", recovery: { sleeping_hrv_sdnn_median_ms: null },
+      total_sleep_minutes: null, body_mass_kg: null }],
+    data_quality: { sample_confidence: { sleeping_hrv_sdnn_median_ms: "limited" },
+      sources: { sleeping_hrv_sdnn_median_ms: [{ name: "Synthetic watch" }] },
+      latest_by_metric: { sleeping_hrv_sdnn_median_ms: "2027-01-02T05:30:00Z" } },
+  };
+}
+
+it("shows recorded activity as partial, preserves zero values and switches personal reference windows", async () => {
+  const summary = syntheticExtendedSummary();
+  const getJson = vi.fn(async (url) => url.includes("daily-summary") ? summary
+    : url.includes("/health/status") ? { upload_enabled: true } : { items: [] });
+  render(<IntegrationsSettings getJson={getJson} putJson={vi.fn()} />);
+  expect(await screen.findByRole("heading", { name: "Last night" })).toBeInTheDocument();
+  expect(screen.getByText(/0.0 %/)).toBeInTheDocument();
+  expect(screen.getByText(/30 count in recorded intervals/)).toBeInTheDocument();
+  expect(screen.getByText(/Limited sample basis/)).toBeInTheDocument();
+  expect(screen.getByText(/4\/7 measured nights/)).toBeInTheDocument();
+  expect(screen.getByText(/Synthetic watch.*2027-01-02T05:30:00Z/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+  expect(screen.getByText(/Building reference \(2\/7 valid days\)/)).toBeInTheDocument();
+});
+
+it("saves an explicit optional sleep goal through the separate health preferences endpoint", async () => {
+  const summary = syntheticExtendedSummary();
+  const getJson = vi.fn(async (url) => url.includes("daily-summary") ? summary
+    : url.includes("/health/status") ? { upload_enabled: true, summary_capabilities: ["sleep_goal"] } : { items: [] });
+  const putJson = vi.fn(async (_url, body) => { summary.sleep.sleep_goal_minutes = body.sleep_goal_minutes; });
+  render(<IntegrationsSettings getJson={getJson} putJson={putJson} />);
+  const input = await screen.findByLabelText("Individual sleep goal (minutes, optional)");
+  fireEvent.change(input, { target: { value: "480" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save sleep goal" }));
+  await waitFor(() => expect(putJson).toHaveBeenCalledWith("/v1/health/preferences", { sleep_goal_minutes: 480 }));
+  expect(await screen.findByText("Individual sleep goal saved.")).toBeInTheDocument();
+});
+
 it("renders the server-only QR content, copies the address and offers the iPhone link", async () => {
   const serverUrl = "https://metriccore.example";
   const uri = `com.metriccore.connect:/connect?server=${encodeURIComponent(serverUrl)}`;

@@ -11,6 +11,15 @@ the API, and
 
 ## At a glance
 
+Health Sync v1.1 adds `health_user_preferences` with a user-scoped, nullable
+integer `sleep_goal_minutes` (1–1440, explicitly configured, no default).
+The existing generic observation tables support the new metrics without a
+rewrite or destructive migration. All recovery, sleep-stage, activity and
+baseline aggregates are computed on read and are never copied into masterplans,
+daily plans or general training documents. Startup initialization creates the
+new table only when an operator deploys the approved version; no production
+database migration was executed during development.
+
 - One SQLite file: `workout-tracker-backend/db/database.db`.
 - Photo files live outside the database in the upload directory. The database
   stores only their paths.

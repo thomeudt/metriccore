@@ -48,6 +48,8 @@ describe("health observations v1", () => {
   test("requires health scopes for access tokens while allowing browser sessions", async () => {
     const routes = [
       ["get", "/api/v1/health/status"],
+      ["get", "/api/v1/health/preferences"],
+      ["put", "/api/v1/health/preferences"],
       ["get", "/api/v1/health/observations"],
       ["get", "/api/v1/health/daily-summary"],
       ["put", "/api/v1/health/consent"],
